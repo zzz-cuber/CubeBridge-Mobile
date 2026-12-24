@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>CubeBridge 测试版 · z的三次方</title><style>/*STYLE*/</style></head>
+<body>
+<main>
+<header>
+ <svg width="31" height="34" viewBox="0 0 38 41" aria-hidden="true">
+ <path fill="#ed5057" d="M1 10 19 0 37 10 19 20Z"/><path fill="#12ac80" d="M1 12 18 22V40L1 30Z"/><path fill="#346ee9" d="M20 22 37 12V30L20 40Z"/></svg>
+ <div class="identity"><div><strong>CubeBridge</strong><span class="ver">测试版</span></div><span id="creator">制作者：z的三次方</span></div><button class="chip" id="ble" data-cmd="permissions"><i></i><span id="bt">读取中</span></button>
+</header>
+<section class="hero">
+ <div id="drawing"></div><div id="mode">手机转译</div>
+ <h1><span id="left">魔域</span><span id="arrow">→</span><span id="right">魔方星球</span></h1>
+ <div id="how">手机连接实体，平板使用官方 App。</div>
+ <div class="steps" id="steps"><span>实体魔方</span><b></b><span>手机广播</span><b></b><span>平板订阅</span></div>
+</section>
+<section id="idle">
+ <h2><em>01</em> 手上的魔方</h2>
+ <div id="brands" class="brands" role="group" aria-label="实体魔方"></div>
+ <h2><em>02</em> 平板上的 App</h2>
+ <div id="apps" class="apps" role="group" aria-label="目标应用"></div>
+ <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
+</section>
+<section id="running" hidden>
+ <section class="box" id="search">
+  <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
+  <p id="detail"></p><div id="devices"></div>
+  <button id="rescan" class="link" data-cmd="stop">返回重新选择</button>
+ </section>
+ <div id="approve" class="box confirm" hidden>
+  <h3>平板请求复原同步</h3><p>请先核对六面实物已复原。确认会改写魔方芯片记住的状态，15 秒内未确认将取消。</p>
+  <div class="buttons"><button class="light" data-cmd="reject">取消</button><button class="primary" data-cmd="approve">实物已复原，写回</button></div>
+ </div>
+ <p id="reset" class="alert" hidden></p>
+ <section class="box" id="state" hidden>
+  <div class="row"><h3>实体跟转</h3><span id="solved"></span></div>
+  <div class="live"><div id="net" aria-label="魔方六面示意"></div>
+  <div class="stats"><div><strong id="turns"></strong> 步</div><div id="sent"></div><button class="link" data-cmd="refresh">重新读状态</button></div></div>
+  <div id="moves">等待转动</div>
+  <p id="loop" hidden></p>
+ </section>
+ <section class="box" id="out" hidden>
+  <h3 id="stage"></h3><p id="outInfo"></p><button id="retry" class="link" data-cmd="retry">重新开启广播</button>
+ </section>
+</section>
+<section id="aliasCard" class="box compact" hidden>
+ <div class="row"><h3 id="alias"></h3><button class="link" data-cmd="copy">复制名称</button></div>
+ <p id="nameHint"></p>
+ <button class="link" data-cmd="settings">打开蓝牙设置</button>
+</section>
+<div class="alert" id="msg" role="status"></div>
+<div class="buttons" id="launch">
+ <button class="light" data-cmd="solo" id="solo">单机验转</button>
+ <button class="primary" disabled data-cmd="start" id="start">搜索魔方</button>
+</div>
+<button class="stop" data-cmd="stop" id="stop" hidden>停止并释放蓝牙</button>
+<p id="hint">只有一部手机时，选择单机验转。</p>
+<section class="box diagnostics">
+ <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
+ <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
+ <details><summary>如何测试和排查连接问题</summary>
+ <p>先断开魔方与其他 App 的连接，手机旁只唤醒一只。输入端支持魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。</p>
+ <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。做 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
+ <p>双设备转译时，在平板的官方 App 里选择手机广播的虚拟魔方。手机和平板不需要在系统蓝牙里互相配对。广播成功不代表官方 App 已认可设备。</p>
+ <p>若搜不到广播，可在系统里临时改用建议的蓝牙名。部分手机会同时更改系统设备名称，请先记下原名，测试后恢复。重新开启广播后刷新设备列表。</p>
+ <p>首次测试建议手机亮屏、保留本页面。请勿绑定账号、升级固件或改写未复原的魔方。失败时先查看本次摘要再开始下一次测试。</p>
+ <button class="link" data-cmd="permissions">检查本机权限</button>
+ </details>
+</section>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.1.0-beta.1　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+</main>
+<script>/*SCRIPT*/</script>
+</body></html>

@@ -1,0 +1,15 @@
+/release/
+/build/
+/.cubebridge-mobile/
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.key
+*.pem
+*.apk
+*.idsig
+*.zip
+local.properties
+.env
+*.log

@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Ported from CubeBridge3/main/cube_client.c and gan_source.c.
+// Copyright (C) 2026 The cubebridge authors.
+package cn.cubebridge.mobile;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * One physical connection. Wire frames never leave the session. A malformed
+ * notification aborts its whole batch and the caller must start a new session.
+ */
+final class InputCodec {
+    static final class Move {
+        final int face, turn;
+        final long timeMs;
+        Move(int code, long ms) {
+            face = code >> 1;
+            turn = (code & 1) * 2;
+            timeMs = ms;
+        }
+    }
+
+    static final class Batch {
+        Cube state;
+        int battery = -1;
+        boolean resetConfirmed, unsupportedSlice, mismatch;
+        final List<Move> moves = new ArrayList<>();
+        final List<byte[]> writes = new ArrayList<>();
+    }
+
+    private static final int STATE = 0, BATTERY = 1, INFO = 2, RESET = 3, HISTORY = 4;
+    private static final int[] GEN2 = {4, 9, 5, 10};
+    private static final int[] GEN3 = {1, 7, 4, 5, 3};
+    private static final int[][] GEN4 = {{0xdd,4,0,0xed}, {0xdd,4,0,0xef}, {0xdf,3}, {0xd2,13}, {0xd1,4}};
+    private static final int[] MASKS = {2,32,8,1,16,4};
+    private static final int[] HISTORY_FACE = {3,0,5,2,4,1};
+    private static final int[] SOLVED = {5,0x39,0x77,0,0,1,0x23,0x45,0x67,0x89,0xab,0,0};
+    private static final long U32 = 0xffffffffL;
+
+    private final boolean moyu, qiyi;
+    private final int gen;
+    private final byte[] mac;
+    private final Wire.Codec wire;
+    private boolean gyroOff, stateWanted, resetPending, readAfterReset, discarded;
+    private int serial = -1, battery = -1;
+    private Cube shadow;
+    private long ms, qyTicks, rawTime = -1;
+    // GAN Gen3/4. Only release a contiguous prefix, never fill holes with guesses.
+    private int pending;
+    private final int[] future = new int[16]; // code + 1, zero if absent
+    private final long[] timestamps = new long[16]; // -1 for untimed history
+
+    InputCodec(String brand, int generation, byte[] displayMac, boolean ai) {
+        require(displayMac != null && displayMac.length == 6);
+        mac = displayMac.clone();
+        moyu = "moyu".equals(brand);
+        qiyi = "qiyi".equals(brand);
+        require(moyu || qiyi || ("gan".equals(brand) && generation >= 2 && generation <= 4));
+        gen = (moyu || qiyi) ? 0 : generation;
+        wire = qiyi ? null : moyu ? Wire.moyu(mac) : Wire.gan(mac, ai);
+    }
+
+    private static void require(boolean valid) {
+        if (!valid) throw new IllegalArgumentException("invalid frame");
+    }
+
+    boolean ready() { return !discarded && shadow != null; }
+    boolean verifying() { return resetPending; }
+    int battery() { return battery; }
+    int anchor() { return serial; }
+    boolean missing() { return pending != 0; }
+
+    List<byte[]> begin() {
+        List<byte[]> out = new ArrayList<>();
+        if (qiyi) {
+            byte[] hello = {0,0x6b,1,0,0,0x22,6,0,2,8,0,0,0,0,0,0,0};
+            for (int i=0; i<6; i++) hello[11+i] = mac[5-i];
+            out.add(Wire.qySeal(hello));
+        } else {
+            out.add(moyu ? myCommand(0xa1) : ganCommand(INFO));
+            out.add(stateRequest());
+            out.add(batteryRequest());
+        }
+        return out;
+    }
+
+    byte[] stateRequest() {
+        stateWanted = true;
+        if (resetPending) readAfterReset = true;
+        if (qiyi) return Wire.qySeal(new byte[]{5,5,5,5,5});
+        return moyu ? myCommand(0xa3) : ganCommand(STATE);
+    }
+
+    byte[] batteryRequest() {
+        if (qiyi) return stateRequest();
+        return moyu ? myCommand(0xa4) : ganCommand(BATTERY);
+    }
+
+    /** Only the caller's explicit, confirmed reset may request a physical write. */
+    byte[] reset() {
+        if (!ready() || resetPending || missing()) return null;
+        resetPending = true;
+        readAfterReset = stateWanted = false;
+        if (qiyi) {
+            byte[] payload = new byte[34];
+            payload[0] = 4;
+            payload[1] = 0x17;
+            payload[2] = (byte)0x88;
+            payload[3] = (byte)0x8b;
+            payload[4] = 0x1d;
+            Wire.qyPack(payload, 5, new Cube());
+            return Wire.qySeal(payload);
+        }
+        if (moyu) {
+            byte[] payload = Wire.moyuState(new Cube(),0);
+            payload[0] = (byte)0xa2;
+            return wire.encrypt(payload);
+        }
+        return ganCommand(RESET);
+    }
+
+    byte[] historyRequest() {
+        return pending == 0 || resetPending ? null : ganCommand(HISTORY);
+    }
+
+    private byte[] myCommand(int opcode) {
+        byte[] out = new byte[20];
+        out[0] = (byte)opcode;
+        return wire.encrypt(out);
+    }
+
+    private byte[] ganCommand(int command) {
+        byte[] out = new byte[gen == 3 ? 16 : 20];
+        if (gen == 2) out[0] = (byte) GEN2[command];
+        else if (gen == 3) {
+            out[0] = 0x68;
+            out[1] = (byte) GEN3[command];
+        } else {
+            int[] prefix = GEN4[command];
+            for (int i=0; i<prefix.length; ++i) out[i] = (byte)prefix[i];
+        }
+        if (command == RESET) {
+            int offset = gen == 2 ? 1 : 2;
+            for (int i=0; i<SOLVED.length; ++i) out[offset+i] = (byte)SOLVED[i];
+        } else if (command == HISTORY) {
+            int first = (serial + 1) & 255;
+            int last = first;
+            while (last < 255 && last-first+1 < pending && future[last-first+1] == 0) ++last;
+            out[2] = (byte)(last | 1);
+            out[4] = (byte)((last | 1) - (first & ~1) + 1);
+        }
+        return wire.encrypt(out);
+    }
+
+    Batch feed(byte[] packet) {
+        require(!discarded && packet != null && packet.length >= 16 && packet.length <= 96);
+        Batch out = new Batch();
+        if (qiyi) {
+            byte[] frame = Wire.qyOpen(packet);
+            // Optional gyro packets and invalid CRCs are never interpreted as state.
+            if (frame != null) qiyiFrame(frame, out);
+        } else {
+            if (moyu || gen == 2) require(packet.length == 20);
+            byte[] frame = wire.decrypt(packet);
+            if (moyu) moyuFrame(frame, out);
+            else if (gen == 2) gan2Frame(frame, out);
+            else modernFrame(frame, out);
+        }
+        if (out.unsupportedSlice || out.mismatch) {
+            // Invalidates all moves in this notification, including any valid
+            // prefix. A new connection must establish an absolute baseline.
+            discarded = true;
+            out.moves.clear();
+            out.writes.clear();
+            out.state = null;
+        }
+        return out;
+    }
+
+    private void reportBattery(int level, Batch b) {
+        if (level <= 100 && level >= 0 && level != battery) {
+            battery = level;
+            b.battery = level;
+        }
+    }
+
+    private void snapshot(Cube state, int count, Batch b) {
+        require(state != null);
+        if (resetPending) {
+            if (!readAfterReset || !state.solved()) return;
+            resetPending = readAfterReset = false;
+            b.resetConfirmed = true;
+        } else if (ready()) {
+            if (!stateWanted || count != serial) return;
+            if (!state.facelets().equals(shadow.facelets())) {
+                // A delayed snapshot must never roll the displayed model back.
+                b.mismatch = true;
+                stateWanted = false;
+                return;
+            }
+        }
+        stateWanted = false;
+        shadow = state.copy();
+        serial = count;
+        b.state = state;
+    }
+
+    private void append(int code, Batch b) {
+        require(code >= 0 && code < 12);
+        // A query predating this live move may still respond with older state.
+        stateWanted = false;
+        Move m = new Move(code,ms);
+        shadow.move(m.face,m.turn);
+        b.moves.add(m);
+    }
+
+    private boolean expectedSnapshot(int count, Batch b) {
+        if (!ready() || resetPending) return true;
+        if (!stateWanted) return false;
+        int distance = (count-serial)&255;
+        if (distance == 0) return true;
+        // The last turn can be lost with no subsequent move to carry history.
+        // A requested, leading snapshot means that the visible state cannot
+        // be trusted. Never advance the move counter from a snapshot alone.
+        if (distance <= 128) b.mismatch = true;
+        return false; // older packets cannot roll the counter back
+    }
+
+    private void moyuFrame(byte[] d, Batch b) {
+        switch (d[0] & 255) {
+            case 0xa3:
+                if (!expectedSnapshot(d[19]&255,b)) return;
+                snapshot(Wire.moyuUnpack(d),d[19]&255,b);
+                break;
+            case 0xa4:
+                reportBattery(d[1]&255,b);
+                if (!gyroOff) {
+                    b.writes.add(myCommand(0xac));
+                    gyroOff = true;
+                }
+                break;
+            case 0xa5:
+                buffered(d,d[11]&255,5,96,8,b);
+                break;
+            default: break; // Info, gyro and A2 acknowledgements don't prove a state change.
+        }
+    }
+
+    private void gan2Frame(byte[] d, Batch b) {
+        int count = Wire.get(d,4,8);
+        switch ((d[0]&255) >> 4) {
+            case 4:
+                if (!expectedSnapshot(count,b)) return;
+                snapshot(Wire.ganUnpack(d,12,true),count,b);
+                break;
+            case 2: buffered(d,count,7,12,47,b); break;
+            case 9: reportBattery(d[1]&255,b); break;
+            case 13: throw new IllegalStateException("disconnect");
+            default: break;
+        }
+    }
+
+    private void buffered(byte[] d, int count, int depth, int codeBit, int timeBit, Batch b) {
+        if (!ready()) return;
+        int diff = (count - serial) & 255;
+        if (diff == 0 || diff >= 128) return;
+        require(!resetPending && diff <= depth);
+        for (int i=diff-1; i>=0; --i) {
+            int raw = Wire.get(d,codeBit+5*i,5);
+            ms += Wire.get(d,timeBit+16*i,16);
+            if (moyu && raw >= 12 && raw <= 17) {
+                b.unsupportedSlice = true;
+                return;
+            }
+            append(moyu ? Wire.moyuMove(raw) : raw,b);
+        }
+        serial = count;
+    }
+
+    private static long ticks(byte[] data, int offset) {
+        return Wire.get(data,offset*8,32) & U32;
+    }
+
+    private void qiyiFrame(byte[] d, Batch b) {
+        require(d.length >= 9);
+        int op = d[2]&255;
+        if (op != 2 && op != 3 && op != 4 && op != 5) return;
+        require(d.length >= (op == 3 ? 94 : 38));
+        if (op == 2 || (op == 3 && d[91] == 1))
+            b.writes.add(Wire.qySeal(Arrays.copyOfRange(d,2,7)));
+        if (!ready() && op != 2) return;
+        reportBattery(d[35]&255,b);
+        Cube target = Wire.qyUnpack(d,7);
+        require(target != null);
+        long ts = ticks(d,3);
+        if (op != 3) {
+            // 04 echoes a token supplied by the app, not the cube's clock.
+            if (op == 4 || (resetPending && op != 5)) return;
+            if (ready() && !resetPending && ((ts-rawTime)&U32) >= 0x80000000L) return;
+            boolean setClock = !ready() || resetPending;
+            snapshot(target,0,b);
+            if (setClock && b.state != null) rawTime = ts;
+            return;
+        }
+        require(!resetPending);
+        long frameDelta = (ts-rawTime)&U32;
+        if (frameDelta >= 0x80000000L ||
+            (frameDelta == 0 && target.facelets().equals(shadow.facelets()))) return;
+
+        // Sort history by unsigned offset from the last accepted frame. Some
+        // cubes include a mirror of the current move among the eleven slots.
+        long[] delta = new long[12];
+        int[] code = new int[12];
+        int n = 0;
+        for (int i=0; i<11; ++i) {
+            int off = 36 + i*5;
+            int mapped = Wire.qyMove(d[off+4]&255);
+            if (mapped < 0) continue;
+            long dt = (ticks(d,off)-rawTime)&U32;
+            if (dt == 0 || dt > frameDelta) continue;
+            int j = n++;
+            while (j > 0 && dt < delta[j-1]) {
+                code[j] = code[j-1];
+                delta[j] = delta[j-1];
+                --j;
+            }
+            delta[j] = dt;
+            code[j] = mapped;
+        }
+        int live = Wire.qyMove(d[34]&255);
+        int mirror = -1;
+        if (live >= 0) {
+            for (int i=0; i<n; ++i) if (code[i] == live && delta[i] == frameDelta) mirror = i;
+            delta[n] = frameDelta;
+            code[n++] = live;
+        }
+        for (int i=0; i<n; ++i) if (i != mirror) {
+            ms = (qyTicks + delta[i]) * 1000 / 1600;
+            append(code[i],b);
+        }
+        require(shadow.facelets().equals(target.facelets()));
+        qyTicks += frameDelta;
+        rawTime = ts;
+    }
+
+    private void modernFrame(byte[] d, Batch b) {
+        if (gen == 3) {
+            int len = d[2]&255;
+            require((d[0]&255) == 0x55 && len > 0 && len <= d.length-3);
+            record(d[1]&255,d,3,len,b);
+            return;
+        }
+        int end = d.length-2;
+        require(Wire.ccitt(d,0,end) == ((d[end]&255) | ((d[end+1]&255)<<8)));
+        for (int pos=0; pos<end && d[pos] != 0;) {
+            require(end-pos >= 2);
+            int len = d[pos+1]&255;
+            require(len > 0 && len <= end-pos-2);
+            record(d[pos]&255,d,pos+2,len,b);
+            pos += 2+len;
+        }
+    }
+
+    private void record(int op, byte[] d, int pos, int len, Batch b) {
+        boolean v3 = gen == 3;
+        if (op == (v3 ? 2 : 0xed)) {
+            require(len >= 14);
+            int count = d[pos]&255;
+            if (ready() && !resetPending && count != serial) {
+                int diff = (count-serial)&255;
+                if (count != 0 && diff < 128) {
+                    require(diff <= future.length);
+                    pending = Math.max(pending,diff);
+                } else if (count == 0 && stateWanted && diff < 128) b.mismatch = true;
+                return;
+            }
+            // A Gen4 frame may bundle several records. A snapshot after a
+            // move already contains that move, so it cannot precede it in
+            // the listener's state-then-moves callback sequence.
+            if (b.moves.isEmpty()) snapshot(Wire.ganUnpack(d,pos*8+16,false),count,b);
+        } else if (op == (v3 ? 0x10 : 0xef)) {
+            require(len >= (v3 ? 1 : 2));
+            reportBattery(d[pos+(v3 ? 0 : 1)]&255,b);
+        } else if (op == (v3 ? 0x11 : 0xea)) {
+            throw new IllegalStateException("disconnect");
+        } else if (ready() && op == 1) {
+            require(len >= 7 && !resetPending);
+            int diff = (d[pos+4]-serial)&255;
+            if (diff == 0 || diff >= 128) return;
+            int bits = d[pos+6]&255, face = 0;
+            while (face < 6 && MASKS[face] != (bits&63)) ++face;
+            require(diff <= future.length && bits < 128 && face < 6);
+            future[diff-1] = 1 + face*2 + (bits>>6);
+            timestamps[diff-1] = (d[pos]&255L) | ((d[pos+1]&255L)<<8)
+                    | ((d[pos+2]&255L)<<16) | ((d[pos+3]&255L)<<24);
+            pending = Math.max(diff,pending);
+            drain(b);
+        } else if (pending > 0 && op == (v3 ? 6 : 0xd1)) {
+            require(len >= 2);
+            for (int i=0; i<2*(len-1); ++i) {
+                int diff = (d[pos]-i-serial)&255;
+                if (diff == 0 || diff > pending || future[diff-1] != 0) continue;
+                int raw = Wire.get(d,(pos+1)*8+i*4,4);
+                require(raw < 12);
+                future[diff-1] = 1 + 2*HISTORY_FACE[raw>>1] + (raw&1);
+                timestamps[diff-1] = -1;
+            }
+            drain(b);
+        }
+    }
+
+    private void drain(Batch b) {
+        int n = 0;
+        while (n < pending && future[n] != 0) {
+            if (timestamps[n] != -1) {
+                long dt = rawTime == -1 ? 0 : (timestamps[n]-rawTime)&U32;
+                require(dt < 0x80000000L);
+                ms += dt;
+                rawTime = timestamps[n];
+            }
+            append(future[n++]-1,b);
+        }
+        if (n == 0) return;
+        serial = (serial+n)&255;
+        pending -= n;
+        System.arraycopy(future,n,future,0,pending);
+        System.arraycopy(timestamps,n,timestamps,0,pending);
+        Arrays.fill(future,pending,pending+n,0);
+    }
+}

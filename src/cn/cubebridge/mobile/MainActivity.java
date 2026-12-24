@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package cn.cubebridge.mobile;
+
+import android.Manifest;
+import android.app.*;
+import android.bluetooth.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.webkit.*;
+import android.widget.Toast;
+import org.json.JSONObject;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+public final class MainActivity extends Activity {
+    private RelayService service;
+    private WebView web;
+    private boolean bound,loaded,here,asking,local;
+    private String suggestion="",health="",cachedCap="",cachedAlias="";
+    private long nextCheck;
+    private final Runnable redraw=this::render;
+    private final ServiceConnection link=new ServiceConnection(){
+        public void onServiceConnected(ComponentName n,IBinder b){
+            service=((RelayService.Access)b).service();
+            service.observe(redraw); render();
+        }
+        public void onServiceDisconnected(ComponentName n){
+            service=null;toast("转译服务已断开，请重新打开应用。");
+        }
+    };
+
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b);
+        web=new WebView(this);
+        web.setBackgroundColor(0xfff4f6fa);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s=web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setAllowContentAccess(false);s.setAllowFileAccess(false);
+        s.setBlockNetworkLoads(true);s.setSupportMultipleWindows(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
+                return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+            }
+            @Override public void onPageFinished(WebView w,String u){loaded=true;render();}
+        });
+        web.addJavascriptInterface(new Actions(),"Native");
+        android.widget.FrameLayout base=new android.widget.FrameLayout(this);
+        base.addView(web);
+        if(Build.VERSION.SDK_INT>=35){
+            base.setOnApplyWindowInsetsListener((v,i)->{
+                android.graphics.Insets inset=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                v.setPadding(inset.left,inset.top,inset.right,inset.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(base);
+        try {
+            String html=asset("index.html").replace("/*STYLE*/",asset("style.css")).replace("/*SCRIPT*/",asset("panel.js"));
+            web.loadDataWithBaseURL("https://appassets.androidplatform.net/",html,"text/html","UTF-8",null);
+        }catch(IOException e){toast("安装包资源缺失，请重新安装。");finish();return;}
+        bound=bindService(new Intent(this,RelayService.class),link,BIND_AUTO_CREATE);
+    }
+    private String asset(String file)throws IOException{
+        try(InputStream in=getAssets().open(file);ByteArrayOutputStream b=new ByteArrayOutputStream()){
+            byte[] bytes=new byte[4096];int n;while((n=in.read(bytes))>0)b.write(bytes,0,n);
+            return new String(b.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
+    @Override protected void onResume(){super.onResume();here=true;nextCheck=0;render();}
+    @Override protected void onPause(){here=false;super.onPause();}
+    @Override protected void onDestroy(){
+        loaded=here=false;
+        if(service!=null)service.unobserve(redraw);
+        if(bound)unbindService(link);
+        if(web!=null){
+            web.removeJavascriptInterface("Native");
+            ((ViewGroup)web.getParent()).removeView(web);web.destroy();web=null;
+        }
+        super.onDestroy();
+    }
+    private void render(){
+        if(!here||!loaded||service==null||web==null)return;
+        try{
+            JSONObject v=new JSONObject(service.view());
+            if(SystemClock.elapsedRealtime()>=nextCheck) {
+                cachedCap=RelayService.capability(this);cachedAlias="";
+                if(cachedCap.equals("ON")||cachedCap.equals("SCAN_ONLY")){
+                    try {cachedAlias=getSystemService(BluetoothManager.class).getAdapter().getName();}catch(RuntimeException ignore){}
+                }
+                nextCheck=SystemClock.elapsedRealtime()+3500;
+            }
+            String cap=cachedCap;
+            boolean needAlias=!v.getString("brand").equals(v.getString("app"))&&!(v.getBoolean("running")&&v.getBoolean("solo"));
+            if(needAlias){
+                suggestion=v.optString("alias","");
+                if(suggestion.isEmpty())suggestion=service.previewName();
+                boolean match=suggestion.equals(cachedAlias);
+                v.put("match",match).put("suggestion",suggestion);
+            }else suggestion="";
+            v.put("cap",cap).put("health",health);
+            String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
+            web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
+        }catch(Exception e){toast("暂时无法更新画面，请回到应用重试。");}
+    }
+    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    private boolean permitted(String p){return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED;}
+    private void scan(boolean only,boolean mayAsk){
+        if(service==null||asking)return;
+        local=only;
+        ArrayList<String> required=new ArrayList<>();
+        if(Build.VERSION.SDK_INT>=31){
+            required.add(Manifest.permission.BLUETOOTH_SCAN);
+            required.add(Manifest.permission.BLUETOOTH_CONNECT);
+            if(!only)required.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+        }else required.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        required.removeIf(this::permitted);
+        if(!required.isEmpty()){
+            if(!mayAsk){
+                toast(Build.VERSION.SDK_INT>=31?"需要允许附近设备权限。":"旧版安卓搜索蓝牙需要定位权限。");
+                render();return;
+            }
+            if(Build.VERSION.SDK_INT>=33&&!permitted(Manifest.permission.POST_NOTIFICATIONS))
+                required.add(Manifest.permission.POST_NOTIFICATIONS);
+            asking=true;requestPermissions(required.toArray(new String[0]),91);return;
+        }
+        String cap=RelayService.capability(this);
+        if(cap.equals("OFF")){toast("请先开启蓝牙，再点搜索。");settings(false);return;}
+        if(cap.equals("NONE")||cap.equals("PERMISSION")){toast("无法访问手机蓝牙，请检查系统权限。");return;}
+        if(Build.VERSION.SDK_INT<31 && Settings.Secure.getInt(getContentResolver(),Settings.Secure.LOCATION_MODE,0)==0){
+            toast("旧版安卓请先打开定位开关，再搜索蓝牙。");return;
+        }
+        if(!only&&cap.equals("SCAN_ONLY")){toast("手机未提供广播能力，可先用单机验转。");render();return;}
+        service.scan(only);
+    }
+    @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){
+        super.onRequestPermissionsResult(req,p,g);
+        if(req==91){
+            if(!asking||service==null){asking=false;toast("授权已返回，请再次点击原来的测试方式。");return;}
+            asking=false;nextCheck=0;scan(local,false);
+        }
+    }
+    private void settings(boolean app){
+        try{startActivity(app?new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:"+getPackageName())):new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));}
+        catch(RuntimeException e){toast("请手动打开系统设置。");}
+    }
+    private void copy(String text,String result){
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("CubeBridge",text));
+        toast(result);
+    }
+    private void report(){
+        final String value=service.report()+"本机自检  "+(health.isEmpty()?"未测":health)+"\n";
+        new AlertDialog.Builder(this).setTitle("本次连接摘要")
+            .setMessage("只含版本、阶段和统计。发送前可核对下方文字。\n\n"+value)
+            .setPositiveButton("选择分享方式",(d,w)->{
+                Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT,"CubeBridge 测试反馈").putExtra(Intent.EXTRA_TEXT,value);
+                try{startActivity(Intent.createChooser(send,"分享连接摘要"));}catch(RuntimeException ex){toast("请改用复制摘要。");}
+            }).setNeutralButton("复制摘要",(d,w)->copy(value,"已复制摘要")).setNegativeButton("关闭",null).show();
+    }
+    private void command(String action,String argument){
+        if(service==null||!here||isFinishing()||isDestroyed())return;
+        switch(action){
+            case "select":
+                String[] s=argument.split("\\|",-1);if(s.length==3)service.choose(s[0],s[1],s[2]);break;
+            case "start":scan(false,true);break;
+            case "solo":scan(true,true);break;
+            case "connect":service.connect(argument);break;
+            case "stop":service.stop();break;
+            case "retry":service.retryOutput();break;
+            case "refresh":service.refresh();break;
+            case "reject":service.sync(false);break;
+            case "approve":service.sync(true);break;
+            case "report":report();break;
+            case "settings":settings(false);break;
+            case "permissions":settings(true);break;
+            case "copy":if(!suggestion.isEmpty())copy(suggestion,"已复制建议名称。");break;
+            case "self":health=SelfCheck.run();render();break;
+            default:break;
+        }
+    }
+    private final class Actions {
+        @JavascriptInterface public void send(String action,String argument){
+            if(action==null||argument==null||action.length()>22||argument.length()>64)return;
+            runOnUiThread(()->{try{command(action,argument);}catch(RuntimeException e){toast("操作未完成，请检查蓝牙、权限和当前连接。");}});
+        }
+    }
+}
