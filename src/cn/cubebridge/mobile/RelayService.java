@@ -22,10 +22,12 @@ public final class RelayService extends Service {
     private Virtual output;
     private String brand="moyu",app="gan",profile="B",phase="IDLE",stage="OFF",detail="",outDetail="",alias="";
     private String selected="",resetMessage="",notice="";
-    private long started,lastTurn,lastQuery,resetTicket;
-    private boolean running,solo,ready,seenPhone,approval,writing,nameOkay;
+    private long started,lastTurn,lastQuery;
+    private int order=3,reportOrder;
+    private final ResetGate gate=new ResetGate(SystemClock.elapsedRealtime());
+    private boolean running,solo,ready,seenPhone,writing,nameOkay;
     private int level=-1,turns,tx;
-    private Cube cube;
+    private Cube cube,rawCube,baseline;
     private LocalCheck verifier;
     private final LinkedHashMap<String,Device> devices=new LinkedHashMap<>();
     private final LinkedHashMap<String,Integer> counts=new LinkedHashMap<>();
@@ -37,12 +39,13 @@ public final class RelayService extends Service {
         final String address; String name;int rssi;
         Device(String address){this.address=address;}
     }
-    static boolean valid(String value) {return "gan".equals(value)||"qiyi".equals(value)||"moyu".equals(value);}
     static String name(String brand){return "gan".equals(brand)?"GAN":"qiyi".equals(brand)?"奇艺":"魔域";}
     @Override public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
+        order=prefs.getInt("order",3);
+        if(!InputProfile.route(order,brand,app)){order=3;brand="moyu";app="gan";}
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CH,"转译状态",NotificationManager.IMPORTANCE_LOW));
     }
@@ -70,7 +73,7 @@ public final class RelayService extends Service {
         PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),flags);
         PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,RelayService.class).setAction(STOP),flags);
         return new Notification.Builder(this,CH).setSmallIcon(R.drawable.status)
-            .setContentTitle(solo?"CubeBridge · 单机验转":"CubeBridge · "+name(brand)+" → "+name(app))
+            .setContentTitle("CubeBridge · "+order+"×"+order+" "+(solo?"单机验转":name(brand)+" → "+name(app)))
             .setContentText(ready?("SUBSCRIBED".equals(stage)?"平板已订阅，正在转译":solo?"实体已同步，正在读转动":"实体已同步，打开控制台查看平板连接"):"正在查找或连接实体魔方")
             .setContentIntent(open).addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,R.drawable.status),"停止",stop).build())
             .setOnlyAlertOnce(true).setOngoing(true).build();
@@ -83,21 +86,21 @@ public final class RelayService extends Service {
         if(Build.VERSION.SDK_INT>=29) startForeground(NOTIFY,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         else startForeground(NOTIFY,notification());
     }
-    void choose(String b,String a,String p){
-        if(running||!valid(b)||!valid(a)||!("A".equals(p)||"B".equals(p)))return;
-        brand=b;app=a;profile=p;
-        prefs.edit().putString("brand",brand).putString("app",app).putString("profile",profile).apply();
+    void choose(String b,String a,String p,int size){
+        if(running||!InputProfile.route(size,b,a)||!("A".equals(p)||"B".equals(p)))return;
+        brand=b;app=a;profile=p;order=size;
+        prefs.edit().putString("brand",brand).putString("app",app).putString("profile",profile).putInt("order",order).apply();
         phase="IDLE";detail="";outDetail="";stage="OFF";alias="";resetMessage="";notice="";
         changedNow();
     }
     private void deviceReset(){
         devices.clear();selected="";ready=false;level=-1;cube=null;
-        turns=tx=0; history.clear();approval=writing=false;
+        turns=tx=0; history.clear();gate.invalidate();writing=false;rawCube=baseline=null;
     }
     void scan(boolean local){
         if(running || (!local && brand.equals(app)))return;
         deviceReset();counts.clear();phases.clear();seenPhone=false;
-        sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=local||!app.equals("moyu")?"":profile;
+        reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=local||!app.equals("moyu")?"":profile;
         started=SystemClock.elapsedRealtime();lastTurn=lastQuery=0;
         solo=local;verifier=local && !brand.equals(app)?new LocalCheck(app):null;running=true;stage="OFF";phase="SCAN";outDetail=detail=alias=notice=resetMessage="";
         final int session=++generation;
@@ -118,8 +121,14 @@ public final class RelayService extends Service {
                     if(!phase.equals(p))trace("IN_"+p);
                     phase=p;detail=info==null?"":info;
                     if(!p.equals("RUN")){
-                        if(ready){ready=false;closeOutput();cube=null;level=-1;}
-                        if(approval||writing)cancelReset("实体连接已变化，已取消同步。");
+                        if(ready){
+                            ready=false;closeOutput();cube=rawCube=null;level=-1;
+                            if(baseline!=null) resetMessage="上次校准已结束，重连后请重新核对。";
+                            else if("实体回读已确认复原。".equals(resetMessage)) resetMessage="";
+                            baseline=null;
+                        }
+                        if(writing)cancelReset("实体连接变化，写回结果未知，请核对实物。");
+                        else if(gate.pending)cancelReset("实体连接已变化，已取消同步。");
                     }
                     if(p.equals("ERROR")){fail(detail);return;}
                     notifyState();changed();
@@ -128,8 +137,9 @@ public final class RelayService extends Service {
                     if(!live()||s==null)return;
                     if(battery>=0 && battery<=100)level=battery;
                     boolean first=!ready;
-                    if(first){prefs.edit().putString("pair_"+brand,selected).apply();trace("STATE_READY");notice="";}
-                    ready=true;phase="RUN";cube=s.copy();count("SNAPSHOT");
+                    if(first){prefs.edit().putString(pairKey(),selected).apply();trace("STATE_READY");notice="";}
+                    if(s.order!=order){fail("魔方阶数与当前模式不符。");return;}
+                    ready=true;phase="RUN";rawCube=s.copy();cube=s.relativeTo(baseline);count("SNAPSHOT");
                     if(verifier!=null)verifier.seed(cube,level);
                     if(!solo){
                         if(first && output==null)openOutput();
@@ -139,9 +149,10 @@ public final class RelayService extends Service {
                 }
                 @Override public void onMove(int face,int turn,long ms){
                     if(!live()||!ready||cube==null||face<0||face>5||turn<0||turn>2)return;
-                    if(approval)cancelReset("魔方已转动，请重新发起同步。");
+                    if(gate.pending)cancelReset("魔方已转动，请重新发起同步。");
+                    else if(!writing)resetMessage="";
                     lastTurn=SystemClock.elapsedRealtime();turns+=turn==1?2:1;
-                    cube.move(face,turn);
+                    rawCube.move(face,turn);cube.move(face,turn);
                     if(history.size()==9)history.removeFirst();
                     history.addLast("URFDLB".substring(face,face+1)+(turn==1?"2":turn==2?"′":""));
                     if(verifier!=null)verifier.verify(face,turn,ms,cube);
@@ -164,7 +175,7 @@ public final class RelayService extends Service {
                 }
             });
             trace(local?"SCAN_ONLY":"SCAN_RELAY");
-            input.scan(brand);
+            input.scan(brand,order);
         }catch(RuntimeException ex){fail("无法启动蓝牙，请检查附近设备权限、蓝牙开关及系统设置。");}
         changedNow();
     }
@@ -177,7 +188,7 @@ public final class RelayService extends Service {
     }
     private void proposeName(){
         try{
-            alias=new Virtual(this,nullListener()).suggestedName(app,profile);
+            alias=new Virtual(this,nullListener(),order).suggestedName(app,profile);
             BluetoothManager m=getSystemService(BluetoothManager.class);
             nameOkay=alias.equals(m.getAdapter().getName());
         }catch(RuntimeException ignored){nameOkay=false;}
@@ -189,7 +200,7 @@ public final class RelayService extends Service {
         };
     }
     String previewName(){
-        if(alias.isEmpty())alias=new Virtual(this,nullListener()).suggestedName(app,profile);
+        if(alias.isEmpty())alias=new Virtual(this,nullListener(),order).suggestedName(app,profile);
         return alias;
     }
     private void openOutput(){
@@ -204,7 +215,7 @@ public final class RelayService extends Service {
                     if(!p.equals(stage))trace("OUT_"+p);
                     stage=p;outDetail=info==null?"":info;
                     if("SUBSCRIBED".equals(p))seenPhone=true;
-                    if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&approval)
+                    if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&gate.pending&&!gate.phone)
                         cancelReset("平板已断开，未发送同步。");
                     notifyState();changed();
                 }
@@ -212,26 +223,23 @@ public final class RelayService extends Service {
                     if(!live())return;
                     count("OUT_"+e);
                     if("TX".equals(e))tx++;
-                    if(("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))&&approval)
+                    if(("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))&&gate.pending&&!gate.phone)
                         cancelReset("平板已断开，未发送同步。");
                     changed();
                 }
                 @Override public void onReset(){
-                    if(!live()||approval)return;
-                    if(writing){if(output!=null)output.cancelReset();return;}
-                    if(!stage.equals("SUBSCRIBED")||SystemClock.elapsedRealtime()-lastTurn<900){
-                        cancelReset("请停手两秒再在平板上点复原同步。");return;
+                    if(!live())return;
+                    if(writing || gate.pending) {
+                        if(output!=null)output.cancelReset();
+                        return;
                     }
-                    approval=true;long req=++resetTicket;
-                    resetMessage="平板请求复原同步。请先核对实体已经复原。";
-                    ui.postDelayed(()->{if(live()&&approval&&req==resetTicket)cancelReset("确认超时，未写入实体。");},15000);
-                    changedNow();
+                    requestReset(false);
                 }
                 @Override public void onQuery(){
-                    if(!live()||writing||approval)return;
+                    if(!live()||writing||gate.pending)return;
                     requestState(false);
                 }
-            });
+            },order);
             alias=output.suggestedName(app,profile);
             nameOkay=alias.equals(getSystemService(BluetoothManager.class).getAdapter().getName());
             output.start(app,profile,cube.copy(),level);
@@ -239,30 +247,56 @@ public final class RelayService extends Service {
         changed();
     }
     void retryOutput(){
-        if(!running||solo||!ready||approval||writing||stage.equals("SUBSCRIBED"))return;
+        if(!running||solo||!ready||gate.pending||writing||stage.equals("SUBSCRIBED"))return;
         closeOutput();int token=revision;
         stage="STARTING";ui.postDelayed(()->{if(token==revision)openOutput();},700);changed();
     }
     private void requestState(boolean manual){
         long n=SystemClock.elapsedRealtime();
-        if(!ready||input==null||writing||approval||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
+        if(!ready||input==null||writing||gate.pending||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
         lastQuery=n;input.query();count("STATE_REQUEST");changed();
     }
-    void sync(boolean yes){
-        if(!approval)return;
-        if(!yes||!running||!ready||input==null||!stage.equals("SUBSCRIBED")){
-            cancelReset("未写入实体。");return;
+    private boolean sessionOnly(){return order==2 && "moyu".equals(brand);}
+    private boolean canConfirm(){return running && ready && cube!=null && rawCube!=null && input!=null && input.stable();}
+
+    void requestReset(boolean manual){
+        if(gate.pending||writing)return;
+        long clock=SystemClock.elapsedRealtime();
+        if(!gate.open(manual,clock,lastTurn,canConfirm(),"SUBSCRIBED".equals(stage))){
+            cancelReset("请等待实体同步，停手两秒后再点复原同步。");return;
         }
-        approval=false;writing=true;long req=++resetTicket;
+        final long req=gate.id;
+        count(manual?"PHONE_RESET":"APP_RESET");
+        resetMessage="请确认六面都已复原。";
+        ui.postDelayed(()->{
+            if(gate.pending && gate.id==req)cancelReset("确认超时，未执行同步。");
+        },ResetGate.TIMEOUT);
+        changedNow();
+    }
+    void sync(boolean yes,String ticket){
+        ResetGate.Action action=gate.answer(yes,ticket,SystemClock.elapsedRealtime(),canConfirm(),
+                "SUBSCRIBED".equals(stage),sessionOnly());
+        if(action==ResetGate.Action.IGNORE)return;
+        if(action==ResetGate.Action.CANCEL){cancelReset("已取消，未执行同步。");return;}
+        if(action==ResetGate.Action.LOCAL){
+            baseline=rawCube.copy();
+            cube=rawCube.relativeTo(baseline);
+            if(verifier!=null)verifier.seed(cube,level);
+            if(output!=null){output.confirmReset();output.state(cube.copy(),level);}
+            resetMessage="本次连接已校准。未写入魔方，重连后请重新核对。";
+            count("SESSION_CALIBRATED");trace("SESSION_CALIBRATED");changedNow();
+            return;
+        }
+        writing=true;long req=gate.id;
         resetMessage="已请求写回，等待实体读回确认…";
         if(!input.reset()){cancelReset("实体暂时不能同步，未确认写入。");return;}
         ui.postDelayed(()->{
-            if(req==resetTicket&&writing)cancelReset("实体回读超时，请检查实际状态。");
+            if(req==gate.id&&writing)cancelReset("实体回读超时，请检查实际状态。");
         },7000);
         changedNow();
     }
     private void cancelReset(String message){
-        resetTicket++;writing=approval=false;resetMessage=message;
+        gate.invalidate();writing=false;resetMessage=message;
         if(output!=null)output.cancelReset();changedNow();
     }
     private void closeOutput(){
@@ -271,8 +305,8 @@ public final class RelayService extends Service {
         stage="OFF";outDetail="";
     }
     private void end(){
-        generation++;resetTicket++;
-        running=ready=approval=writing=false;
+        generation++;gate.invalidate();rawCube=baseline=null;
+        running=ready=writing=false;
         closeOutput();Physical previous=input;input=null;
         if(previous!=null)try{previous.stop();}catch(RuntimeException ignored){}
         devices.clear();selected="";level=-1;cube=null;alias="";resetMessage="";
@@ -287,6 +321,7 @@ public final class RelayService extends Service {
         trace("END_ERROR");end();phase="ERROR";detail=msg;
         stopSelf();changedNow();
     }
+    private String pairKey(){return (order==2?"pair_2_":"pair_")+brand;}
     void refresh(){if(running)requestState(true);changed();}
     private String sourceOfReport, targetOfReport, profileOfReport;
     static String capability(Context context){
@@ -300,10 +335,10 @@ public final class RelayService extends Service {
         }catch(RuntimeException e){return "PERMISSION";}
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.1.0-beta.1 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.1 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
-        s.append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
+        s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
         s.append("收取步数 ").append(turns).append("  通知次数 ").append(tx).append("  曾订阅 ").append(seenPhone?"是":"否").append('\n');
         if(verifier!=null)s.append("本机核对 ").append(verifier.checked()).append(" 步  异常 ").append(verifier.failed()?"是":"否").append('\n');
         for(String line:phases)s.append(line).append('\n');
@@ -318,11 +353,12 @@ public final class RelayService extends Service {
               .put("alias",alias).put("nameOkay",nameOkay).put("ready",ready).put("battery",level)
               .put("checked",verifier==null?-1:verifier.checked()).put("fault",verifier!=null&&verifier.failed())
               .put("turns",turns).put("tx",tx).put("moves",new JSONArray(history)).put("reset",resetMessage)
-              .put("approval",approval).put("writing",writing).put("note",notice).put("faces",cube==null?"":cube.facelets())
+              .put("order",order).put("fromPhone",gate.phone).put("localReset",sessionOnly())
+              .put("ticket",gate.id).put("approval",gate.pending).put("writing",writing).put("note",notice).put("faces",cube==null?"":cube.facelets())
               .put("solved",cube!=null&&cube.solved()).put("lastTest",sourceOfReport!=null);
             JSONArray list=new JSONArray();
             if(phase.equals("SCAN")){
-                String prior=prefs.getString("pair_"+brand,"");
+                String prior=prefs.getString(pairKey(),"");
                 for(Device d:devices.values())list.put(new JSONObject().put("address",d.address).put("name",d.name)
                     .put("rssi",d.rssi).put("known",prior.equals(d.address)));
             }

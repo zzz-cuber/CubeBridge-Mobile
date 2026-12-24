@@ -171,15 +171,18 @@ public final class MainActivity extends Activity {
         if(service==null||!here||isFinishing()||isDestroyed())return;
         switch(action){
             case "select":
-                String[] s=argument.split("\\|",-1);if(s.length==3)service.choose(s[0],s[1],s[2]);break;
+                String[] s=argument.split("\\|",-1);if(s.length==4 && ("2".equals(s[3])||"3".equals(s[3])))
+                    service.choose(s[0],s[1],s[2],Integer.parseInt(s[3]));
+                break;
             case "start":scan(false,true);break;
             case "solo":scan(true,true);break;
             case "connect":service.connect(argument);break;
             case "stop":service.stop();break;
             case "retry":service.retryOutput();break;
             case "refresh":service.refresh();break;
-            case "reject":service.sync(false);break;
-            case "approve":service.sync(true);break;
+            case "reset":service.requestReset(true);break;
+            case "reject":service.sync(false,argument);break;
+            case "approve":service.sync(true,argument);break;
             case "report":report();break;
             case "settings":settings(false);break;
             case "permissions":settings(true);break;

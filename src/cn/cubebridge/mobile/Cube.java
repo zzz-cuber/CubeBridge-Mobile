@@ -2,13 +2,14 @@
 // Port of CubeBridge3/main/cube_state.c, Copyright (C) 2026 The cubebridge authors
 package cn.cubebridge.mobile;
 
-/** A 3x3 in the fixed URFDLB reference frame used by the bridge. */
+/** A corner-only 2x2 or a 3x3 in the fixed URFDLB reference frame used by the bridge. */
 final class Cube {
     static final String FACES = "URFDLB";
 
     // ca = corner | (twist << 3), ea = (edge << 1) | flip
     final int[] ca = new int[8];
-    final int[] ea = new int[12];
+    final int[] ea;
+    final int order;
 
     private static final int[][] CW_CORNERS = {
         {3, 0, 1, 2, 4, 5, 6, 7},
@@ -36,19 +37,44 @@ final class Cube {
         {23, 12}, {21, 41}, {50, 39}, {48, 14}
     };
 
-    Cube() {
+    Cube() { this(3); }
+
+    Cube(int order) {
+        if (order != 2 && order != 3) throw new IllegalArgumentException("order");
+        this.order = order;
+        ea = new int[order == 2 ? 0 : 12];
         for (int i = 0; i < ca.length; i++) ca[i] = i;
         for (int i = 0; i < ea.length; i++) ea[i] = i * 2;
     }
 
     Cube copy() {
-        Cube other = new Cube();
+        Cube other = new Cube(order);
         System.arraycopy(ca, 0, other.ca, 0, ca.length);
         System.arraycopy(ea, 0, other.ea, 0, ea.length);
         return other;
     }
 
+    // Anchor the current corner labels and twists to a user-confirmed solved
+    // pose. Every subsequent snapshot and live turn uses the same basis.
+    Cube relativeTo(Cube baseline) {
+        if (baseline == null) return copy();
+        if (order != 2 || baseline.order != 2) throw new IllegalArgumentException("order");
+        Cube out = new Cube(2);
+        int[] slots = new int[8];
+        for (int i=0; i<8; i++) slots[baseline.ca[i]&7] = i;
+        for (int i=0; i<8; i++) {
+            int home = slots[ca[i]&7];
+            out.ca[i] = home | ((((ca[i]>>3) + 3 - (baseline.ca[home]>>3)) % 3) << 3);
+        }
+        return out;
+    }
+
     boolean solved() {
+        if (order == 2) {
+            String faces = facelets();
+            for (int i=0; i<24; ++i) if (faces.charAt(i) != faces.charAt(i - i%4)) return false;
+            return true;
+        }
         for (int i = 0; i < ca.length; i++) if (ca[i] != i) return false;
         for (int i = 0; i < ea.length; i++) if (ea[i] != i * 2) return false;
         return true;
@@ -85,7 +111,25 @@ final class Cube {
             for (int n = 0; n < 2; n++)
                 s[EDGES[i][n ^ flip]] = FACES.charAt(EDGES[piece][n] / 9);
         }
+        if (order == 2) {
+            StringBuilder result = new StringBuilder(24);
+            for (int f=0;f<6;f++) for (int k:QUAD) result.append(s[9*f+k]);
+            return result.toString();
+        }
         return new String(s);
+    }
+
+    private static final int[] QUAD = {0,2,6,8};
+
+    static Cube fromPocket(String faces) {
+        if (faces == null || faces.length() != 24) return null;
+        char[] expanded = new char[54];
+        for (int i=0;i<24;i++) expanded[9*(i/4)+QUAD[i%4]] = faces.charAt(i);
+        String data = new String(expanded);
+        char[] colors = FACES.toCharArray();
+        Cube result = new Cube(2);
+        for (int i=0;i<8;i++) result.ca[i] = pieceAt(data,colors,CORNERS,i);
+        return result.valid() ? result : null;
     }
 
     // Compare every sticker in cyclic order. A mirrored corner must fail.
@@ -134,6 +178,6 @@ final class Cube {
             flips ^= ea[i] & 1;
             for (int j = 0; j < i; j++) if ((ea[j] >> 1) > piece) parity ^= 1;
         }
-        return twists % 3 == 0 && flips == 0 && parity == 0;
+        return twists % 3 == 0 && (order == 2 || (flips == 0 && parity == 0));
     }
 }

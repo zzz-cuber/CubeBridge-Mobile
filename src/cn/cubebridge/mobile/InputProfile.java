@@ -40,9 +40,30 @@ final class InputProfile {
         throw new IllegalArgumentException("brand");
     }
 
-    static String classify(String name) {
-        if (name == null) return "";
-        String n = name.toUpperCase(Locale.ROOT);
+    static final UUID GAN251_ALT = UUID.fromString("0000fff7"+SIG);
+
+    static boolean route(int order, String brand, String app) {
+        return (order == 2 || order == 3) && family(order,brand) && family(order,app);
+    }
+    private static boolean family(int order,String name) {
+        return "gan".equals(name) || "moyu".equals(name) || (order == 3 && "qiyi".equals(name));
+    }
+
+    static InputProfile[] profiles(String brand,int order) {
+        if (!route(order,brand,brand)) throw new IllegalArgumentException("profile");
+        return order==2 && "gan".equals(brand) ? new InputProfile[]{GAN4} : profiles(brand);
+    }
+
+    static String classify(String name) { return classify(name,3); }
+
+    static String classify(String name, int order) {
+        if (name==null) return "";
+        String model=name.trim().toUpperCase(Locale.ROOT);
+        if (model.startsWith("GAN251UI") || model.startsWith("GANIC251"))
+            return order==2 ? "gan" : "";
+        if (order == 2) return model.matches("WCU_MY22(?:_.*)?") ? "moyu" : "";
+        if (order != 3) return "";
+        String n = model;
         if (n.startsWith("WCU_MY3")) return "moyu";
         if (n.startsWith("QY-QYSC") || n.startsWith("XMD-TORNADOV4-I")) return "qiyi";
         if (n.startsWith("GAN") || n.startsWith("MG") || n.startsWith("AICUBE")) return "gan";

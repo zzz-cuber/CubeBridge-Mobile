@@ -18,7 +18,7 @@ final class LocalCheck {
         if(fault)return;
         try{
             sender=new OutputCodec(target,FIXTURE,source,level);
-            receiver=new InputCodec(target,2,FIXTURE,false);
+            receiver=new InputCodec(target,source.order==2?4:2,FIXTURE,false,source.order);
             mirror=null;
             for(byte[] data:sender.initial(0)){
                 InputCodec.Batch batch=receiver.feed(data);

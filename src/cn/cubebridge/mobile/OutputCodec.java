@@ -13,7 +13,7 @@ final class OutputCodec {
     private static final byte[] GAN_SOLVED = {
         5, 0x39, 0x77, 0, 0, 1, 0x23, 0x45, 0x67, (byte)0x89, (byte)0xab, 0
     };
-    private final boolean gan, qiyi;
+    private final boolean gan, qiyi, pocket;
     private final Wire.Codec codec;
     private Cube cube;
     private int level, serial;
@@ -31,10 +31,12 @@ final class OutputCodec {
     }
 
     OutputCodec(String brand, byte[] displayMac, Cube initial, int battery) {
+        pocket = initial.order==2;
+        if (!InputProfile.route(initial.order,brand,brand)) throw new IllegalArgumentException("brand");
         gan = "gan".equals(brand);
         qiyi = "qiyi".equals(brand);
         if (!gan && !qiyi && !"moyu".equals(brand)) throw new IllegalArgumentException("brand");
-        codec = qiyi ? null : gan ? Wire.gan(displayMac, false) : Wire.moyu(displayMac);
+        codec = qiyi ? null : gan ? (pocket ? Wire.gan251(displayMac) : Wire.gan(displayMac, false)) : Wire.moyu(displayMac);
         cube = initial.copy();
         setBattery(battery);
     }
@@ -57,6 +59,7 @@ final class OutputCodec {
     }
 
     boolean state(Cube value, int battery) {
+        if (value.order!=cube.order) throw new IllegalArgumentException("order");
         setBattery(battery);
         if (value.facelets().equals(cube.facelets())) return false;
         cube = value.copy();
@@ -68,6 +71,7 @@ final class OutputCodec {
     }
 
     byte[] info() {
+        if (pocket && gan) return codec.encrypt(Pocket.ganName());
         if (qiyi) return qyFrame(2, 0);
         byte[] f = new byte[20];
         if (gan) {
@@ -75,7 +79,7 @@ final class OutputCodec {
             System.arraycopy(GAN_NAME.getBytes(StandardCharsets.US_ASCII), 0, f, 5, 8);
         } else {
             f[0] = (byte)0xa1;
-            System.arraycopy(MOYU_NAME.getBytes(StandardCharsets.US_ASCII), 0, f, 1, 8);
+            System.arraycopy((pocket ? Pocket.MY_NAME : MOYU_NAME).getBytes(StandardCharsets.US_ASCII), 0, f, 1, 8);
             f[9] = 2; f[10] = 1; f[11] = 2; f[12] = 12;
             Wire.put(f, 109, 8, serial);
         }
@@ -84,10 +88,12 @@ final class OutputCodec {
 
     byte[] snapshot() {
         if (qiyi) return qyFrame(5, 0);
+        if (pocket) return codec.encrypt(gan ? Pocket.ganState(cube,serial) : Pocket.myState(cube,serial));
         return codec.encrypt(gan ? Wire.ganState(cube, serial) : Wire.moyuState(cube, serial));
     }
 
     byte[] power() {
+        if (pocket && gan) return codec.encrypt(Pocket.ganRecord(0xef,0,level));
         if (qiyi) return snapshot();
         byte[] f = new byte[20];
         f[0] = (byte)(gan ? 0x90 : 0xa4);
@@ -106,6 +112,7 @@ final class OutputCodec {
             remember(now);
             return qyFrame(confirmReset && solved() ? 4 : 5, 0);
         }
+        if (pocket) return snapshot();
         if (!gan && confirmReset && solved()) {
             byte[] state = Wire.moyuState(cube, 0);
             state[0] = (byte)0xa2;
@@ -193,6 +200,16 @@ final class OutputCodec {
     }
 
     private byte[] moyuMoves(int offset, int count) {
+        if (pocket) {
+            if (offset!=0 || count!=5) return snapshot();
+            byte[] d=new byte[20];
+            d[0]=(byte)0xa5; d[13]=(byte)serial;
+            for(int i=0;i<6;i++) {
+                Wire.put(d,8+16*i,16,i<used ? times[i] : 0);
+                Wire.put(d,112+3*i,3,i<used ? turns[i] : 7);
+            }
+            return codec.encrypt(d);
+        }
         if (count == 6 && offset+count > used) return snapshot();
         byte[] f = new byte[20];
         f[0] = (byte)(count == 5 ? 0xa5 : 0xa8);
@@ -207,13 +224,17 @@ final class OutputCodec {
     List<byte[]> move(int face, int turn, long timeMs) {
         if (face < 0 || face >= 6 || turn < 0 || turn > 2) throw new IllegalArgumentException("move");
         List<byte[]> result = new ArrayList<>(2);
+        if (pocket && face>=3) throw new IllegalArgumentException("unreported axis");
         int step = turn == 1 ? 0 : turn;
         for (int k = turn == 1 ? 2 : 1; k > 0; --k) {
             cube.move(face, step);
-            serial = (serial + 1) & 255;
+            serial = (serial + 1) & (pocket && gan ? 65535 : 255);
             int delta = lastMove < 0 ? 0 : (int)Math.max(0L, Math.min(65535L, timeMs-lastMove));
             lastMove = timeMs;
-            if (qiyi) {
+            if (pocket && gan) {
+                ticks+=Math.max(1,delta);
+                result.add(codec.encrypt(Pocket.ganMove(face,step,serial,ticks&0xffffffffL)));
+            } else if (qiyi) {
                 // The physical timeline can restart at zero on reconnect. Keep an
                 // independent QiYi clock, including two turns in the same millisecond.
                 int scaled = delta*8 + tickRemainder;
@@ -224,7 +245,7 @@ final class OutputCodec {
                 push(code, delta);
                 moved = true;
             } else {
-                push(gan ? face*2 + (step == 2 ? 1 : 0) : Wire.moyuCode(face, step), delta);
+                push(gan ? face*2 + (step == 2 ? 1 : 0) : pocket ? Pocket.myEncode(face,step) : Wire.moyuCode(face, step), delta);
                 result.add(gan ? ganMove() : moyuMoves(0, 5));
             }
         }
@@ -236,6 +257,38 @@ final class OutputCodec {
     }
 
     boolean validLength(int n) { return qiyi ? n >= 16 && n <= 96 && n%16 == 0 : n == 20; }
+
+    private void gan251Info(List<byte[]> out) {
+        // Identification of this virtual profile, not the donor cube.
+        out.add(info());
+        out.add(codec.encrypt(Pocket.ganRecord(0xfd,0,2)));
+        out.add(codec.encrypt(Pocket.ganRecord(0xfe,0,0x10)));
+        out.add(codec.encrypt(Pocket.ganRecord(0xfa,0,0xea,7,12,24)));
+    }
+
+    byte[] resetAck() {
+        return pocket && gan ? codec.encrypt(Pocket.ganRecord(0xd2,1)) : null;
+    }
+
+    private Reply gan251Command(byte[] raw) {
+        Reply r=new Reply();
+        int op=raw[0]&255, len=raw[1]&255;
+        if (op==0xdd && len==4 && raw[2]==0 && raw[3]==(byte)0xed) {
+            ready=true; r.query=true; r.data.add(snapshot());
+        } else if (op==0xdd && len==4 && raw[2]==0 && raw[3]==(byte)0xef) {
+            r.data.add(power());
+        } else if (op==0xdf && len==3) {
+            gan251Info(r.data);
+        } else if (op==0xd1 && len==4) {
+            // Don't synthesize missing turns with a 3x3 history map.
+            r.data.add(snapshot());
+        } else if (ready && op==0xd2 && len==13 &&
+                   Arrays.equals(GAN_SOLVED,Arrays.copyOfRange(raw,2,14)) &&
+                   Arrays.equals(new byte[6],Arrays.copyOfRange(raw,14,20))) {
+            r.reset=true;
+        } else r.ignored=true;
+        return r;
+    }
 
     Reply command(byte[] data, long now) {
         Reply r = new Reply();
@@ -267,6 +320,7 @@ final class OutputCodec {
             return r;
         }
         byte[] raw = codec.decrypt(data);
+        if (pocket && gan) return gan251Command(raw);
         int op = raw[0]&255;
         int end = raw[1]&255;
         int count = raw[2]&255;
@@ -284,6 +338,13 @@ final class OutputCodec {
                 case 0xa0: r.close = true; break;
                 case 0xa1: sentInfo = true; r.data.add(info()); break;
                 case 0xa2: {
+                    if (pocket) {
+                        // A virtual solved request can only calibrate locally or ask for consent.
+                        Cube request=Pocket.readMy(raw);
+                        if (ready && request!=null && request.solved()) r.reset=true;
+                        else r.ignored=true;
+                        break;
+                    }
                     Cube requested = Wire.moyuUnpack(raw);
                     if (requested != null && requested.solved()) r.reset = true;
                     else if (requested != null && requested.facelets().equals(cube.facelets())) {

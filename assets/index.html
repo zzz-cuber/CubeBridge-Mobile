@@ -17,6 +17,14 @@
  <div class="steps" id="steps"><span>实体魔方</span><b></b><span>手机广播</span><b></b><span>平板订阅</span></div>
 </section>
 <section id="idle">
+ <div id="order" class="row">
+  <h2>魔方阶数</h2>
+  <div class="toggle" role="group" aria-label="魔方阶数">
+   <button id="order3" aria-pressed="true" disabled>三阶</button>
+   <button id="order2" aria-pressed="false" disabled>二阶 <span>实验</span></button>
+  </div>
+ </div>
+ <p id="experiment" hidden>仅试验 GAN 251 UI 与魔域威魄 V5 AI。请先单机验转，官方 App 连接与跟转仍待实测。</p>
  <h2><em>01</em> 手上的魔方</h2>
  <div id="brands" class="brands" role="group" aria-label="实体魔方"></div>
  <h2><em>02</em> 平板上的 App</h2>
@@ -28,12 +36,16 @@
   <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
   <p id="detail"></p><div id="devices"></div>
   <button id="rescan" class="link" data-cmd="stop">返回重新选择</button>
+  <div class="row" id="syncRow" hidden>
+   <span id="syncHint"></span>
+   <button id="sync" class="light" data-cmd="reset" disabled>复原同步</button>
+  </div>
  </section>
  <div id="approve" class="box confirm" hidden>
-  <h3>平板请求复原同步</h3><p>请先核对六面实物已复原。确认会改写魔方芯片记住的状态，15 秒内未确认将取消。</p>
-  <div class="buttons"><button class="light" data-cmd="reject">取消</button><button class="primary" data-cmd="approve">实物已复原，写回</button></div>
+  <h3 id="syncTitle"></h3><p id="prompt"></p>
+  <div class="buttons"><button class="light" data-cmd="reject">取消</button><button class="primary" data-cmd="approve" disabled></button></div>
  </div>
- <p id="reset" class="alert" hidden></p>
+ <p id="reset" class="alert" role="status" hidden></p>
  <section class="box" id="state" hidden>
   <div class="row"><h3>实体跟转</h3><span id="solved"></span></div>
   <div class="live"><div id="net" aria-label="魔方六面示意"></div>
@@ -61,15 +73,17 @@
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <details><summary>如何测试和排查连接问题</summary>
- <p>先断开魔方与其他 App 的连接，手机旁只唤醒一只。输入端支持魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。</p>
- <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。做 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
+ <p>先断开魔方与其他 App 的连接，手机旁只唤醒一只。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
+ <p>需要复原同步时，请先把实物六面复原，停手两秒，点“复原同步”，查看提示再确认。魔域二阶仅校准当前连接的起点，断开后需重新核对。GAN 二阶和三阶确认后会写回实物并回读，请等待结果。</p>
+ <p>二阶按 U、R、F 三轴记录转动。请连续试 R、R′、U、U′、F、F′，核对这六步后是否回到原状。</p>
+ <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。三阶可试 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
  <p>双设备转译时，在平板的官方 App 里选择手机广播的虚拟魔方。手机和平板不需要在系统蓝牙里互相配对。广播成功不代表官方 App 已认可设备。</p>
  <p>若搜不到广播，可在系统里临时改用建议的蓝牙名。部分手机会同时更改系统设备名称，请先记下原名，测试后恢复。重新开启广播后刷新设备列表。</p>
  <p>首次测试建议手机亮屏、保留本页面。请勿绑定账号、升级固件或改写未复原的魔方。失败时先查看本次摘要再开始下一次测试。</p>
  <button class="link" data-cmd="permissions">检查本机权限</button>
  </details>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.1.0-beta.1　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.1　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

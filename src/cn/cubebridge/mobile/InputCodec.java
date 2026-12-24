@@ -39,7 +39,7 @@ final class InputCodec {
     private static final int[] SOLVED = {5,0x39,0x77,0,0,1,0x23,0x45,0x67,0x89,0xab,0,0};
     private static final long U32 = 0xffffffffL;
 
-    private final boolean moyu, qiyi;
+    private final boolean moyu, qiyi, pocket;
     private final int gen;
     private final byte[] mac;
     private final Wire.Codec wire;
@@ -53,13 +53,19 @@ final class InputCodec {
     private final long[] timestamps = new long[16]; // -1 for untimed history
 
     InputCodec(String brand, int generation, byte[] displayMac, boolean ai) {
+        this(brand,generation,displayMac,ai,3);
+    }
+
+    InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order) {
+        pocket = order == 2;
+        require(InputProfile.route(order,brand,brand) && (!pocket || !"gan".equals(brand) || generation==4));
         require(displayMac != null && displayMac.length == 6);
         mac = displayMac.clone();
         moyu = "moyu".equals(brand);
         qiyi = "qiyi".equals(brand);
         require(moyu || qiyi || ("gan".equals(brand) && generation >= 2 && generation <= 4));
         gen = (moyu || qiyi) ? 0 : generation;
-        wire = qiyi ? null : moyu ? Wire.moyu(mac) : Wire.gan(mac, ai);
+        wire = qiyi ? null : moyu ? Wire.moyu(mac) : pocket ? Wire.gan251(mac) : Wire.gan(mac, ai);
     }
 
     private static void require(boolean valid) {
@@ -100,7 +106,7 @@ final class InputCodec {
 
     /** Only the caller's explicit, confirmed reset may request a physical write. */
     byte[] reset() {
-        if (!ready() || resetPending || missing()) return null;
+        if (!ready() || resetPending || missing() || (pocket && moyu)) return null;
         resetPending = true;
         readAfterReset = stateWanted = false;
         if (qiyi) {
@@ -191,6 +197,7 @@ final class InputCodec {
         if (resetPending) {
             if (!readAfterReset || !state.solved()) return;
             resetPending = readAfterReset = false;
+            if (pocket) rawTime=-1;
             b.resetConfirmed = true;
         } else if (ready()) {
             if (!stateWanted || count != serial) return;
@@ -231,20 +238,56 @@ final class InputCodec {
     private void moyuFrame(byte[] d, Batch b) {
         switch (d[0] & 255) {
             case 0xa3:
+                if (pocket) {
+                    int seq=d[10]&255;
+                    // A requested A3 sometimes overtakes the corresponding A5.
+                    // Hold the newer snapshot until that same move arrives.
+                    if (ready() && seq!=serial && stateWanted) {
+                        int delta=(seq-serial)&255;
+                        if (delta>=128) return;
+                        if (delta>6) { b.mismatch=true;return; }
+                        ahead=Pocket.readMy(d); require(ahead!=null); aheadSeq=seq;
+                        stateWanted=false;
+                        return;
+                    }
+                    if (expectedSnapshot(seq,b)) snapshot(Pocket.readMy(d),seq,b);
+                    return;
+                }
                 if (!expectedSnapshot(d[19]&255,b)) return;
                 snapshot(Wire.moyuUnpack(d),d[19]&255,b);
                 break;
             case 0xa4:
                 reportBattery(d[1]&255,b);
-                if (!gyroOff) {
+                if (!pocket && !gyroOff) {
                     b.writes.add(myCommand(0xac));
                     gyroOff = true;
                 }
                 break;
             case 0xa5:
-                buffered(d,d[11]&255,5,96,8,b);
+                if (pocket) pocketMoves(d,b);
+                else buffered(d,d[11]&255,5,96,8,b);
                 break;
             default: break; // Info, gyro and A2 acknowledgements don't prove a state change.
+        }
+    }
+
+    private Cube ahead;
+    private int aheadSeq;
+    boolean waitingForTurn() { return ahead != null; }
+    private void pocketMoves(byte[] d,Batch b) {
+        if (!ready()) return;
+        int seq=d[13]&255, diff=(seq-serial)&255;
+        if (diff==0 || diff>=128) return;
+        if (diff>6) { b.mismatch=true;return; }
+        for(int i=diff-1;i>=0;i--) {
+            int code=Pocket.myDecode(Wire.get(d,112+3*i,3));
+            ms+=Wire.get(d,8+16*i,16);
+            append(code,b);
+            serial=(serial+1)&255;
+            if (ahead!=null && serial==aheadSeq) {
+                if (!shadow.facelets().equals(ahead.facelets())) b.mismatch=true;
+                ahead=null;
+            }
         }
     }
 
@@ -364,6 +407,7 @@ final class InputCodec {
     }
 
     private void record(int op, byte[] d, int pos, int len, Batch b) {
+        if (pocket) { gan251Record(op,d,pos,len,b);return; }
         boolean v3 = gen == 3;
         if (op == (v3 ? 2 : 0xed)) {
             require(len >= 14);
@@ -408,6 +452,51 @@ final class InputCodec {
                 timestamps[diff-1] = -1;
             }
             drain(b);
+        }
+    }
+
+    // Select a packing per connection once an unambiguous move arrives.
+    // For ambiguous first turns, the documented high-direction layout wins.
+    private int packing;
+    private void gan251Record(int op,byte[] d,int pos,int len,Batch b) {
+        if (op==0xed) {
+            require(len>=7);
+            int seq=(d[pos]&255)|((d[pos+1]&255)<<8);
+            if (ready() && !resetPending && seq!=serial) {
+                if (stateWanted && ((seq-serial)&65535)<32768) b.mismatch=true;
+                return;
+            }
+            if (b.moves.isEmpty()) snapshot(Pocket.readGan(d,pos*8+16),seq,b);
+        } else if (op==0xef) {
+            require(len>=2);
+            if (d[pos]==0) reportBattery(d[pos+1]&255,b);
+        } else if (op==0xea) {
+            throw new IllegalStateException("disconnect");
+        } else if (op==0xd2 && resetPending) {
+            require((len==1 || len>=4) && d[pos]==1 && (len==1 || (d[pos+1]|d[pos+2]|d[pos+3])==0));
+        } else if (op==1 && ready()) {
+            require(len==7 && !resetPending);
+            int seq=(d[pos+4]&255)|((d[pos+5]&255)<<8);
+            int delta=(seq-serial)&65535;
+            if (delta==0 || delta>=32768) return;
+            // A 251 gap must never inject a history code from a 3x3.
+            if (delta!=1) { b.mismatch=true; return; }
+            int bits=d[pos+6]&255, face=Pocket.ganFace(bits&63), direction=bits>>>6;
+            int alt=Pocket.ganFace(bits>>>2);
+            boolean primary=face>=0 && face<3 && direction<3, secondary=alt>=0 && alt<3 && (bits&3)<3;
+            if(packing==0 && primary!=secondary) packing=primary?1:2;
+            if(packing==2) {face=alt;direction=bits&3;}
+            require(face>=0 && face<3 && direction<3);
+            long ts=(d[pos]&255L)|((d[pos+1]&255L)<<8)|((d[pos+2]&255L)<<16)|((d[pos+3]&255L)<<24);
+            if(rawTime!=-1) {
+                long dt=(ts-rawTime)&U32;
+                require(dt<0x80000000L);
+                ms+=dt;
+            }
+            rawTime=ts;
+            append(2*face+(direction==1?1:0),b);
+            if (direction==2) append(2*face,b);
+            serial=seq;
         }
     }
 

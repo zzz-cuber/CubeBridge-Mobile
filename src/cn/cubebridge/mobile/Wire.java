@@ -68,6 +68,12 @@ final class Wire {
         return new Codec(displayMac, variant1 ? AI_KEY : GAN_KEY, variant1 ? AI_IV : GAN_IV);
     }
 
+    // GAN 251 UI profile, smartcube-web-bluetooth 2077416d (see licenses/).
+    static Codec gan251(byte[] displayMac) {
+        return new Codec(displayMac, new int[]{0x58, 0x98, 0x61, 0xFC, 0x1F, 0xEC, 0xD7, 0x60, 0x9F, 0x85, 0xD3, 0x62, 0xBE, 0x37, 0x17, 0x2C},
+                new int[]{0x7F, 0x61, 0xD0, 0x52, 0x75, 0xC1, 0x39, 0x52, 0x08, 0x2E, 0x54, 0x1D, 0x8A, 0x78, 0x63, 0x4D});
+    }
+
     static Codec moyu(byte[] displayMac) {
         return new Codec(displayMac, MY_KEY, MY_IV);
     }

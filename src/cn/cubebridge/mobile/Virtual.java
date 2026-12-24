@@ -48,9 +48,11 @@ final class Virtual {
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long seed;
+    private final int order;
     private Session active;
 
-    Virtual(Context context, Listener listener) {
+    Virtual(Context context, Listener listener,int order) {
+        this.order=order;
         this.context = context.getApplicationContext();
         this.listener = listener;
         SharedPreferences prefs = this.context.getSharedPreferences("peripheral", Context.MODE_PRIVATE);
@@ -68,6 +70,7 @@ final class Virtual {
             byte[] bytes = new byte[6];
             for (int i=0;i<6;i++) bytes[i]=(byte)(seed >>> (8*i));
             bytes[0] |= (byte)0xc0;
+            if(order==2)bytes[3]^=0x22;
             return bytes;
         }
         byte hi=(byte)(seed>>>56), lo=(byte)(seed>>>48);
@@ -78,6 +81,11 @@ final class Virtual {
     }
 
     public String suggestedName(String app, String profile) {
+        if (order==2) {
+            byte[] addr=identity(app,profile);
+            return ("gan".equals(app)?Pocket.GAN_NAME:Pocket.MY_NAME)+
+                   String.format(Locale.US,"_%02X%02X",addr[4]&255,addr[5]&255);
+        }
         if ("gan".equals(app)) return OutputCodec.GAN_NAME;
         byte[] id = identity(app,profile);
         return ("qiyi".equals(app) ? "QY-QYSC-S-" : "WCU_MY32_") +
@@ -86,7 +94,7 @@ final class Virtual {
 
     public void start(String app, String profile, Cube initial, int battery) {
         stop();
-        if (initial==null) { error("尚未取得实体状态"); return; }
+        if (initial==null || initial.order!=order) { error("尚未取得实体状态"); return; }
         listener.onPhase("STARTING", "正在准备蓝牙服务");
         try {
             active = new Session(app, profile, initial, battery);
@@ -123,13 +131,15 @@ final class Virtual {
             s.resetReadback=false;
             if (confirmed) {
                 s.waitReset=false;
+                byte[] ack=s.out.resetAck();
+                if (ack!=null) s.emit(ack);
                 listener.onEvent("RESET_OK");
             }
             s.emit(s.out.refreshed(now(),confirmed));
         });
     }
 
-    // Called only on the physical codec's explicit RESET_OK event, immediately
+    // Called after verified readback or explicit session-only calibration, immediately
     // before its confirmed state. An unrelated solved snapshot is not an ACK.
     public void confirmReset() {
         Session s=active;
@@ -213,7 +223,7 @@ final class Virtual {
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
             out=new OutputCodec(app,id,initial,battery);
-            InputProfile[] options=InputProfile.profiles(app);
+            InputProfile[] options=InputProfile.profiles(app,order);
             layout=options[options.length-1]; // GAN2, QYSC or MY3
             configure();
         }
@@ -250,7 +260,7 @@ final class Virtual {
                 characteristic(mainService,layout.write,W);
                 readValues.put(layout.notify,new byte[20]);
                 BluetoothGattService dis=service(shortId(0x180a));
-                addText(dis,0x2a24,OutputCodec.GAN_NAME);
+                addText(dis,0x2a24,order==2 ? Pocket.GAN_NAME : OutputCodec.GAN_NAME);
                 addText(dis,0x2a26,"1.0");
                 addText(dis,0x2a27,"1.1");
                 addText(dis,0x2a29,"GANCUBE");

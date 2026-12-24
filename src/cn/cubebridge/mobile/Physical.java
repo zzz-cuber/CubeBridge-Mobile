@@ -59,6 +59,7 @@ final class Physical {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String,Candidate> choices = new HashMap<>();
     private String brand;
+    private int order;
     private BluetoothLeScanner scanner;
     private Search search;
     private Candidate chosen;
@@ -77,7 +78,8 @@ final class Physical {
         return manager == null ? null : manager.getAdapter();
     }
 
-    void scan(String brand) {
+    void scan(String brand,int order) {
+        this.order=order;
         stop();
         if (!"moyu".equals(brand) && !"gan".equals(brand) && !"qiyi".equals(brand)) {
             error("请先选择实体魔方品牌");
@@ -144,7 +146,8 @@ final class Physical {
             Candidate known = choices.get(address);
             String name = record.getDeviceName();
             if (name == null) name = known == null ? device.getName() : known.name;
-            String family = InputProfile.classify(name);
+            String family = InputProfile.classify(name,order);
+            if (family.isEmpty() && name!=null && !InputProfile.classify(name,5-order).isEmpty()) return;
             if (!family.isEmpty() && !brand.equals(family)) return;
 
             SparseArray<byte[]> fields = record.getManufacturerSpecificData();
@@ -157,6 +160,7 @@ final class Physical {
                     && advertised[2]==0x16))) earlyIds.put(address,advertised);
             if (!result.isConnectable() && known == null) return;
             if (family.isEmpty()) {
+                if(order==2) return; // keep split manufacturer data until the name arrives
                 if ("qiyi".equals(brand) && advertised != null) name = "QY-QYSC";
                 else if ("gan".equals(brand) && ganService(record)) name = "GAN";
                 else return;
@@ -251,10 +255,16 @@ final class Physical {
         }
     }
 
+    boolean stable() {
+        Session s=current;
+        return s!=null && s.running() && !s.codec.verifying() && !s.codec.missing()
+                && !s.codec.waitingForTurn() && now()-s.lastMove>=ResetGate.QUIET;
+    }
+
     boolean reset() {
         Session s = current;
-        if (s == null || !s.running() || s.codec.verifying() || s.codec.missing()
-                || s.active != null || !s.queue.isEmpty() || now()-s.lastMove<350) return false;
+        if (s == null || !s.running() || s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn()
+                || s.active != null || !s.queue.isEmpty() || now()-s.lastMove<ResetGate.QUIET) return false;
         s.guarded(() -> {
             // Never retry a state-changing write. Only the following read may repeat.
             s.resetPacket = s.codec.reset();
@@ -358,11 +368,14 @@ final class Physical {
         }
 
         private void subscribe() {
-            for (InputProfile p : InputProfile.profiles(brand)) {
+            for (InputProfile p : InputProfile.profiles(brand,order)) {
                 BluetoothGattService service = gatt.getService(p.service);
                 if (service == null) continue;
                 notify = service.getCharacteristic(p.notify);
                 write = service.getCharacteristic(p.write);
+                if (order==2 && p.generation==4 && (write==null || (write.getProperties() &
+                        (BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))==0))
+                    write=service.getCharacteristic(InputProfile.GAN251_ALT);
                 if (notify == null || write == null) continue;
                 cccd = notify.getDescriptor(InputProfile.CCCD);
                 if (cccd == null) continue;
@@ -382,7 +395,7 @@ final class Physical {
                 if (address == null) address = InputProfile.fallback(brand,chosen.name,chosen.device.getAddress());
                 if (address == null) { error("无法识别魔方，请重新搜索"); return; }
                 codec = new InputCodec(brand,p.generation,address,
-                        chosen.name.regionMatches(true,0,"AiCube",0,6));
+                        chosen.name.regionMatches(true,0,"AiCube",0,6),order);
                 stage = SUBSCRIBE;
                 deadline = now()+7000;
                 if (!gatt.setCharacteristicNotification(notify,true)) {
@@ -461,10 +474,13 @@ final class Physical {
             if (live(g) && c == notify && stage >= INITIAL) receive(data);
         }
 
+        private long aheadDeadline;
         private void receive(byte[] data) {
             InputCodec.Batch batch;
             try { batch = codec.feed(data); }
             catch (RuntimeException invalid) { fail("INPUT_DESYNC"); return; }
+            if (!codec.waitingForTurn()) aheadDeadline=0;
+            else if (aheadDeadline==0) aheadDeadline=now()+1200;
             if (batch.unsupportedSlice) {
                 fail("INPUT_SLICE","检测到独立中层转动，已暂停转译，正在重连读取实体状态");
                 return;
@@ -485,6 +501,7 @@ final class Physical {
                 if (batch.state != null && current == this) {
                     if (stage == INITIAL) {
                         stage = RUN;
+                        lastMove = now(); // observe a quiet interval even after reconnect
                         retries = 0;
                         nextPower = now()+120000;
                         listener.onPhase("RUN","实体魔方已同步");
@@ -519,7 +536,9 @@ final class Physical {
 
         private void tick() {
             long time = now();
-            if (active != null && time >= writeDeadline) {
+            if (aheadDeadline>0 && time>=aheadDeadline) {
+                fail("STATE_MISMATCH","状态领先于转动通知，正在重新读取实体。");
+            } else if (active != null && time >= writeDeadline) {
                 fail("WRITE_TIMEOUT");
             } else if (stage != RUN && time >= deadline) {
                 if (stage == MTU) discover();
