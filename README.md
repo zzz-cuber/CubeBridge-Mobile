@@ -1,5 +1,7 @@
 # CubeBridge Mobile · 魔友测试版
 
+[![APK 和 ZIP 累计下载次数](https://raw.githubusercontent.com/zzz-cuber/CubeBridge-Mobile/download-badge/downloads.svg)](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
+
 **制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.5
 
 用安卓手机连接智能魔方，把转动转成另一个品牌的蓝牙消息，让平板或第二部手机上的原厂 App 尝试跟转。没有第二台设备也能做单机验转。无需开发板、电脑或热点。
@@ -48,6 +50,8 @@
 <img src="docs/nearby.png" alt="同名与跨品牌魔方的扫描列表，模拟数据" width="250">
 
 ## 下载与安装
+
+首页徽章汇总所有公开版本（含测试版）的 APK 和 ZIP 附件下载次数。重复下载会累计，说明书和校验文件不计入。数据约每 30 分钟更新一次。
 
 已安装同签名的 0.2.0-beta.1 至 beta.4 时，请先停止转译，再在安卓中转手机上打开新版 APK 覆盖安装。
 

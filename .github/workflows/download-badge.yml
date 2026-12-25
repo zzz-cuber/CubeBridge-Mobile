@@ -1,0 +1,85 @@
+name: 更新下载量徽章
+
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: download-badge
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'zzz-cuber/CubeBridge-Mobile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: 统计公开发行版的 APK 与 ZIP 下载次数
+        shell: python
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          import base64
+          import json
+          import os
+          import urllib.request
+
+          branch = "download-badge"
+          path = "/contents/downloads.svg"
+
+          def api(route, payload=None):
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + route,
+                  method="GET" if payload is None else "PUT",
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                           "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
+                  data=None if payload is None else json.dumps(payload).encode())
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)
+
+          def downloads():
+              page, count = 1, 0
+              while True:
+                  releases = api(f"/releases?per_page=100&page={page}")
+                  for release in releases:
+                      if release["draft"]:
+                          continue
+                      for item in release["assets"]:
+                          if item["state"] == "uploaded" and item["name"].lower().endswith((".apk", ".zip")):
+                              count += item["download_count"]
+                  if len(releases) < 100:
+                      return count
+                  page += 1
+
+          def render(count):
+              number = f"{count:,}"
+              right = max(38, 18 + 9 * len(number))
+              width = 122 + right
+              label = f"APK 和 ZIP 累计下载 {number} 次"
+              return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="24" role="img" aria-label="{label}">
+            <title>{label}</title>
+            <clipPath id="round"><rect width="{width}" height="24" rx="5"/></clipPath>
+            <g clip-path="url(#round)">
+              <rect width="122" height="24" fill="#153257"/>
+              <rect x="122" width="{right}" height="24" fill="#08795c"/>
+            </g>
+            <path d="M15 5.5v8m-3.5-3 3.5 3.5 3.5-3.5M9 14.5v3h12v-3" fill="none" stroke="white" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <g fill="white" text-anchor="middle" font-family="Verdana,Arial,sans-serif" font-size="12">
+              <text x="72" y="16.4">APK + ZIP 下载</text>
+              <text x="{122 + right / 2}" y="16.4" font-weight="bold">{number}</text>
+            </g>
+          </svg>
+          '''.encode("utf-8")
+
+          count = downloads()
+          svg = render(count)
+          current = api(path + "?ref=" + branch)
+          print(f"APK + ZIP downloads = {count}")
+          if base64.b64decode(current["content"]) != svg:
+              api(path, {"message": f"更新累计下载量至 {count} 次", "branch": branch,
+                         "sha": current["sha"], "content": base64.b64encode(svg).decode("ascii")})
