@@ -140,6 +140,43 @@ async function run(){
   assert.match(await page.locator('#syncTitle').innerText(),/平板请求/);
   await cancel.tap();assert.deepEqual(await lastCommand(),['reject','34']);
   const twoLive={...live,...two,selected:{name:'WCU_MY22_1234',tail:'5F89'},solo:true,stage:'OFF',turns:6,checked:6,moves:['R','R′','U','U′','F','F′'],faces:'UUUURRRRFFFFDDDDLLLLBBBB'};
+  const my22={...twoLive,brand:'gan',app:'moyu',selected:{name:'GAN251Ui_1234',tail:'5F89'},alias:'WCU_MY22_6743',
+      localReset:false,solo:false,stage:'ADVERTISING',tx:0,namedAdv:false,match:false,
+      outDetail:'先在 WCU 刷新设备列表。只有搜不到时，才需要试用建议名。'};
+  await paint(my22);await snap('my22');
+  assert.match(await page.locator('#markerText').innerText(),/二阶识别实验/);
+  await page.locator('#marker').tap();assert.deepEqual(await lastCommand(),['marker','9']);
+  await page.locator('#tempName').tap();assert.deepEqual(await lastCommand(),['tempName','9']);
+  await paint({...my22,oldMarker:true,namedAdv:true,match:true});
+  assert.match(await page.locator('#markerText').innerText(),/旧版对照/);
+  assert.equal(await page.locator('#tempName').isVisible(),false);
+  assert.equal(await page.locator('#marker').innerText(),'切回二阶识别实验');
+  await paint({...my22,stage:'SUBSCRIBED',myCommands:3});
+  assert.match(await page.locator('#markerText').innerText(),/有效指令 3 条/);
+  assert.equal(await page.locator('#marker').isVisible(),false);
+  assert.equal(await page.locator('#tempName').isVisible(),false);
+  await paint({...my22,order:3});assert.equal(await page.locator('#myInfo').isVisible(),false);
+  assert.equal(await page.locator('#tempName').isVisible(),false);
+  const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
+     turns:365,tx:379,linkMoves:361,myCommands:8,wcuTicket:'9-3-1'};
+  await paint(my32);await snap('my32');
+  const restart=page.locator('#restartWcu');
+  assert.match(await page.locator('#outInfo').innerText(),/361 条转动通知.*8 条有效/);
+  assert.match(await page.locator('#stage').innerText(),/WCU 已订阅/);
+  await restart.tap();assert.deepEqual(await lastCommand(),['restartWcu','9-3-1']);
+  await paint({...my32,wcuBusy:true});assert.match(await page.locator('#stage').innerText(),/等待/);
+  for(const extra of [{writing:true},{approval:true},{wcuTicket:''},{solo:true},{order:2},{recovering:true}]){
+    await paint({...my32,...extra});assert(!await restart.isVisible());
+  }
+  assert.equal(await page.locator('#phase').innerText(),'正在重读三阶图案');
+  assert(!await page.locator('#sync').isVisible());
+  await paint({...my32,stage:'ADVERTISING',wcuDown:true,wcuTicket:''});
+  assert.match(await page.locator('#outInfo').innerText(),/广播已恢复/);
+  assert(!await restart.isVisible());assert(await page.locator('#retry').isVisible());
+  await paint({...my32,stage:'ADVERTISING',wcuDown:false,wcuTicket:''});
+  assert(!/已断开/.test(await page.locator('#outInfo').innerText()));
+  await paint({restorable:true,nameStatus:'等待恢复蓝牙名'});
+  await page.locator('#restoreName').tap();assert.deepEqual(await lastCommand(),['restoreName','']);
   await paint({...twoLive,selected:{name:'GAN251Ui_1234',tail:'5F89'},brand:'gan',app:'moyu',solo:false,stage:'SUBSCRIBED',recovering:true});
   assert.match(await page.locator('#phase').innerText(),/正在重读/);
   assert.equal(await page.locator('#sync').isVisible(),false);
@@ -190,6 +227,8 @@ async function run(){
      assert.equal(await page.locator('#order'+order).getAttribute('aria-pressed'),'true');
    }
    if(width===320)await snap('narrow');
+   await paint(my22);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 overflow '+width);
+   await paint(my32);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY32 overflow '+width);
    await paint({...search,devices:[...devices,{...devices[1],id:'7-5',name:'GAN'+'9'.repeat(45)}]});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'scan overflow '+width);
    for(const state of [live,twoLive]){

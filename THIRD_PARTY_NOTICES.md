@@ -2,7 +2,7 @@
 
 **CubeBridge Mobile 制作者：z的三次方**（GitHub 账号 zzz-cuber）
 
-本版为 0.2.0-beta.3 测试版。项目地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。请在再分发时保留署名、原始版权声明和许可信息。
+本版为 0.2.0-beta.5 测试版。项目地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。请在再分发时保留署名、原始版权声明和许可信息。
 
 本程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权声明为 Copyright (C) 2026 The cubebridge authors。此分发版是面向 Android 的修改版本，修改包括将协议与状态逻辑移植到 Java，增加手机蓝牙服务、单机核对、本地控制台和模拟测试。许可正文见 LICENSE。
 

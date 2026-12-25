@@ -9,8 +9,8 @@ import java.util.List;
 
 /**
  * One physical connection. Wire frames never leave the session. A malformed
- * notification aborts its whole batch. A pocket session can re-anchor from
- * a fresh absolute state without recycling its BLE connection.
+ * notification aborts its whole batch. Pocket and GAN-to-WCU sessions can
+ * re-anchor from a fresh absolute state without recycling their BLE link.
  */
 final class InputCodec {
     static final class DeviceDisconnect extends IllegalStateException {}
@@ -41,7 +41,7 @@ final class InputCodec {
     private static final int[] SOLVED = {5,0x39,0x77,0,0,1,0x23,0x45,0x67,0x89,0xab,0,0};
     private static final long U32 = 0xffffffffL;
 
-    private final boolean moyu, qiyi, pocket;
+    private final boolean moyu, qiyi, pocket, ganToWcu;
     private final int gen;
     private final byte[] mac;
     private final Wire.Codec wire;
@@ -59,7 +59,12 @@ final class InputCodec {
     }
 
     InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order) {
+        this(brand,generation,displayMac,ai,order,false);
+    }
+
+    InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order,boolean wcuTarget) {
         pocket = order == 2;
+        ganToWcu = wcuTarget && order==3 && "gan".equals(brand);
         require(InputProfile.route(order,brand,brand) && (!pocket || !"gan".equals(brand) || generation==4));
         require(displayMac != null && displayMac.length == 6);
         mac = displayMac.clone();
@@ -80,25 +85,39 @@ final class InputCodec {
     int anchor() { return serial; }
     boolean missing() { return pending != 0; }
 
-    // Only for a failed 2x2 stream. Reject delayed snapshots that predate
-    // the last known forward turn, including across a serial wrap.
+    // Reject snapshots predating the newest known turn, even across wrap.
+    // GAN 251 uses a full 16-bit serial. The 3x3 history window is 8-bit.
     private int floor = -1;
-    private void observePocket(int seq) {
-        int mask=moyu ? 255 : 65535;
+    private int serialMask() { return pocket && !moyu ? 65535 : 255; }
+    private void observe(int seq) {
+        int mask=serialMask();
         if (floor<0 || ((seq-floor)&mask) <= mask/2) floor=seq;
     }
     void reanchorPocket() {
-        require(pocket && !resetPending);
-        if (serial>=0) observePocket(serial);
-        if (ahead!=null) observePocket(aheadSeq);
+        require(pocket);
+        reanchor();
+    }
+    void reanchor() {
+        require((pocket || ganToWcu) && !resetPending);
+        if (serial>=0) observe((serial+pending)&serialMask());
+        if (ahead!=null) observe(aheadSeq);
+        pending=0;
+        Arrays.fill(future,0);
+        Arrays.fill(timestamps,0);
         shadow=ahead=null;
         discarded=stateWanted=false;
         rawTime=-1;
         serial=-1;
     }
-    private boolean stalePocket(int seq) {
-        int mask=moyu ? 255 : 65535;
+    private boolean stale(int seq) {
+        int mask=serialMask();
         return floor>=0 && ((seq-floor)&mask)>mask/2;
+    }
+
+    // Before the first recovery read an earlier ATT operation may still be
+    // completing. A delayed reply must not become the new baseline.
+    private boolean staleGan(int seq) {
+        return ganToWcu && floor>=0 && (!stateWanted || stale(seq));
     }
 
     List<byte[]> begin() {
@@ -199,7 +218,7 @@ final class InputCodec {
         }
         if (out.unsupportedSlice || out.mismatch) {
             // Invalidates all moves in this notification, including any valid
-            // prefix. A new connection must establish an absolute baseline.
+            // prefix. A fresh absolute baseline is needed to continue.
             discarded = true;
             out.moves.clear();
             out.writes.clear();
@@ -264,13 +283,13 @@ final class InputCodec {
             case 0xa3:
                 if (pocket) {
                     int seq=d[10]&255;
-                    if (stalePocket(seq)) return;
+                    if (stale(seq)) return;
                     // A requested A3 sometimes overtakes the corresponding A5.
                     // Hold the newer snapshot until that same move arrives.
                     if (ready() && seq!=serial && stateWanted) {
                         int delta=(seq-serial)&255;
                         if (delta>=128) return;
-                        if (delta>6) { observePocket(seq); b.mismatch=true;return; }
+                        if (delta>6) { observe(seq); b.mismatch=true;return; }
                         ahead=Pocket.readMy(d); require(ahead!=null); aheadSeq=seq;
                         stateWanted=false;
                         return;
@@ -307,9 +326,9 @@ final class InputCodec {
     }
     private void pocketMoves(byte[] d,Batch b) {
         int seq=d[13]&255, diff=(seq-serial)&255;
-        if (!ready()) { if(floor>=0)observePocket(seq); return; }
+        if (!ready()) { if(floor>=0)observe(seq); return; }
         if (diff==0 || diff>=128) return;
-        if (diff>6) { observePocket(seq); b.mismatch=true;return; }
+        if (diff>6) { observe(seq); b.mismatch=true;return; }
         for(int i=diff-1;i>=0;i--) {
             int code=Pocket.myDecode(Wire.get(d,112+3*i,3));
             ms+=Wire.get(d,8+16*i,16);
@@ -323,20 +342,35 @@ final class InputCodec {
         int count = Wire.get(d,4,8);
         switch ((d[0]&255) >> 4) {
             case 4:
+                if (staleGan(count)) return;
+                if (ganToWcu && ready() && !resetPending && stateWanted && count!=serial) {
+                    int delta=(count-serial)&255;
+                    if (delta>=128) return;
+                    ahead=Wire.ganUnpack(d,12,true);
+                    require(ahead!=null);
+                    aheadSeq=count;
+                    stateWanted=false;
+                    if (delta>7) b.mismatch=true;
+                    return;
+                }
                 if (!expectedSnapshot(count,b)) return;
                 snapshot(Wire.ganUnpack(d,12,true),count,b);
                 break;
             case 2: buffered(d,count,7,12,47,b); break;
             case 9: reportBattery(d[1]&255,b); break;
-            case 13: throw new IllegalStateException("disconnect");
+            case 13: throw new DeviceDisconnect();
             default: break;
         }
     }
 
     private void buffered(byte[] d, int count, int depth, int codeBit, int timeBit, Batch b) {
-        if (!ready()) return;
+        if (!ready()) {
+            if (ganToWcu && floor>=0 && Wire.get(d,codeBit,5)<12) observe(count);
+            return;
+        }
         int diff = (count - serial) & 255;
         if (diff == 0 || diff >= 128) return;
+        if (ganToWcu && diff>depth && Wire.get(d,codeBit,5)<12) observe(count);
         require(!resetPending && diff <= depth);
         for (int i=diff-1; i>=0; --i) {
             int raw = Wire.get(d,codeBit+5*i,5);
@@ -346,6 +380,10 @@ final class InputCodec {
                 return;
             }
             append(moyu ? Wire.moyuMove(raw) : raw,b);
+            if (ganToWcu) {
+                serial=(serial+1)&255;
+                checkAhead(b);
+            }
         }
         serial = count;
     }
@@ -440,9 +478,11 @@ final class InputCodec {
         if (op == (v3 ? 2 : 0xed)) {
             require(len >= 14);
             int count = d[pos]&255;
+            if (staleGan(count)) return;
             if (ready() && !resetPending && count != serial) {
                 int diff = (count-serial)&255;
-                if (count != 0 && diff < 128) {
+                if ((count != 0 || (ganToWcu && stateWanted)) && diff < 128) {
+                    if (ganToWcu && diff>future.length) observe(count);
                     require(diff <= future.length);
                     pending = Math.max(pending,diff);
                 } else if (count == 0 && stateWanted && diff < 128) b.mismatch = true;
@@ -456,14 +496,21 @@ final class InputCodec {
             require(len >= (v3 ? 1 : 2));
             reportBattery(d[pos+(v3 ? 0 : 1)]&255,b);
         } else if (op == (v3 ? 0x11 : 0xea)) {
-            throw new IllegalStateException("disconnect");
-        } else if (ready() && op == 1) {
+            throw new DeviceDisconnect();
+        } else if (op == 1 && (ready() || (ganToWcu && floor>=0))) {
             require(len >= 7 && !resetPending);
-            int diff = (d[pos+4]-serial)&255;
-            if (diff == 0 || diff >= 128) return;
+            int seq=d[pos+4]&255;
+            int diff = (seq-serial)&255;
+            if (ready() && (diff == 0 || diff >= 128)) return;
             int bits = d[pos+6]&255, face = 0;
             while (face < 6 && MASKS[face] != (bits&63)) ++face;
-            require(diff <= future.length && bits < 128 && face < 6);
+            if (!ready()) {
+                if (bits<128 && face<6) observe(seq);
+                return;
+            }
+            require(bits < 128 && face < 6);
+            if (ganToWcu && diff>future.length) observe(seq);
+            require(diff <= future.length);
             future[diff-1] = 1 + face*2 + (bits>>6);
             timestamps[diff-1] = (d[pos]&255L) | ((d[pos+1]&255L)<<8)
                     | ((d[pos+2]&255L)<<16) | ((d[pos+3]&255L)<<24);
@@ -490,7 +537,7 @@ final class InputCodec {
         if (op==0xed) {
             require(len>=7);
             int seq=(d[pos]&255)|((d[pos+1]&255)<<8);
-            if (stalePocket(seq)) return;
+            if (stale(seq)) return;
             if (ready() && !resetPending && seq!=serial) {
                 if (stateWanted && ((seq-serial)&65535)<32768) {
                     // The requested state can arrive before its live MOVE.
@@ -512,12 +559,12 @@ final class InputCodec {
         } else if (op==1) {
             require(len==7);
             int seq=(d[pos+4]&255)|((d[pos+5]&255)<<8);
-            if (!ready()) { if(floor>=0) observePocket(seq); return; }
+            if (!ready()) { if(floor>=0) observe(seq); return; }
             require(!resetPending);
             int delta=(seq-serial)&65535;
             if (delta==0 || delta>=32768) return;
             // A 251 gap must never inject a history code from a 3x3.
-            if (delta!=1) { observePocket(seq); b.mismatch=true; return; }
+            if (delta!=1) { observe(seq); b.mismatch=true; return; }
             int bits=d[pos+6]&255, face=Pocket.ganFace(bits&63), direction=bits>>>6;
             int alt=Pocket.ganFace(bits>>>2);
             boolean primary=face>=0 && face<3 && direction<3, secondary=alt>=0 && alt<3 && (bits&3)<3;

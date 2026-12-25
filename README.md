@@ -1,14 +1,36 @@
 # CubeBridge Mobile · 魔友测试版
 
-**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.3
+**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.5
 
 用安卓手机连接智能魔方，把转动转成另一个品牌的蓝牙消息，让平板或第二部手机上的原厂 App 尝试跟转。没有第二台设备也能做单机验转。无需开发板、电脑或热点。
 
-**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.3/CubeBridge-Mobile-0.2.0-beta.3.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.3/CubeBridge-Mobile-0.2.0-beta.3-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.3)
+**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/CubeBridge-Mobile-0.2.0-beta.5.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/CubeBridge-Mobile-0.2.0-beta.5-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.5)
 
-> **这次重点复测二阶掉线和魔域三阶转魔方星球。** 连接、换方和回连逻辑已做模拟测试。安卓真机、官方 App 识别、跟转及复原写回仍需实测。请用练习模式，不要绑定或升级固件。
+> **本版重点复测三阶 GAN 转 WCU CUBE 用一段时间后断开、手机步数仍在增加的问题。** 已做电脑模拟测试，尚需用安卓手机、实体 GAN 和官方 App 实测。请用练习模式，不要绑定或升级固件。
 
-## 本版复测
+## 三阶 GAN 转 WCU CUBE
+
+安卓中转手机覆盖安装后，选三阶、GAN、WCU CUBE，先用原来的 A 或 B 方案。另一台设备在 WCU 里连接虚拟魔方。能连上就不需要改蓝牙名。操作和复测步骤见 [连接复测](docs/retest.txt)。
+
+- **WCU 通知等待中**　请短暂停手。系统明确未受理的通知会稍后按顺序重试。已受理的转动不会重复发送。单次回调报错时尝试补发当前图案，无法补回完整计时记录。
+- **正在重读三阶图案**　若 GAN 漏步且无法补齐，手机会在原连接上暂停转发，最多重读三次。恢复后请核对两端图案，漏掉的动作不补算。
+- **WCU 已断开**　先复制连接摘要。手机已恢复广播时，在 WCU 里重连。若手机仍显示“WCU 已订阅”，可点 **只重开 WCU 广播** 并确认。手机保留实体连接和步数，另一台设备需重新连接。仅在异常时使用。
+
+<img src="docs/my32.png" width="265" alt="三阶 GAN 转 WCU，转动通知计数与单独重开广播入口，模拟界面">
+
+电脑模拟覆盖 Android API 26、33、35 和 WCU 的 A、B 方案。每组用模拟时钟运行 60 分钟、转动 3,600 步，另测拥塞、回调迟到、通知失败、序号回绕和断开后重新订阅。手机系统回调成功仅表示本机完成发送，实际跟转以 WCU 画面为准。
+
+## 二阶设备识别实验
+
+默认不改手机蓝牙名。先连接 GAN 二阶，在 WCU CUBE 里刷新列表。二阶和三阶现在使用不同的虚拟标识，请核对新版显示的尾号。已搜到且尾号正确时无需改名。
+
+- 先用 B 方案，保持系统名称不变。WCU 若把 MY22 标为三阶，先记录结果，再点「切换到旧版对照」刷新列表。两种模式只改变一个广播字段，转动和图案都用二阶格式。0x20 为待实测的候选值，旧版对照使用 0x30。公开回放没有完整广播，无法据此确认 WCU 的识别规则。
+- 仅在搜不到时，才考虑「临时使用建议名」。确认后会更改中转手机的全局蓝牙名，附近设备可以看到。原名保存在本机，停止转译时尝试恢复。系统可能拒绝改名，或同时变更设备名。意外退出后请重新打开应用并核对设置。若期间自行改名，程序会保留用户的新名称。
+- MY22 的型号和硬件版本参照公开记录，软件与硬件版本均为 2.1。成功发送通知不代表 WCU 已采用对应图案。模拟界面见下图。
+
+<img src="docs/my22.png" width="265" alt="二阶广播对照与可选临时改名示例">
+
+## 连接与跟转
 
 - 二阶丢步时先在原连接上重读图案，最多尝试三次，不补算漏掉的步数。重读期间暂缓转译和复原同步。实体断开时按 1、2、4、8 秒间隔重试，稳定运行 30 秒后恢复重试额度。反复失败时停止自动重连，先保存摘要再重新搜索。
 - 三阶魔域转魔方星球，订阅后分开发送初始状态和转动，停手后补发当前图案。请在练习页逐步核对。“已发”按手机系统回调统计，无法确认官方 App 是否正确显示。实测步骤见 [连接复测](docs/retest.txt)。
@@ -27,9 +49,9 @@
 
 ## 下载与安装
 
-本版支持从原签名的 0.2.0-beta.1 和 beta.2 覆盖安装。请先停止旧版转译，在安卓中转手机上打开新版 APK。
+已安装同签名的 0.2.0-beta.1 至 beta.4 时，请先停止转译，再在安卓中转手机上打开新版 APK 覆盖安装。
 
-完整测试包包含内部版本号 5 的 APK、[操作说明](docs/quickstart.txt)、[上一版基础操作图解](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
+完整测试包包含内部版本号 7 的 APK、[操作说明](docs/quickstart.txt)、[基础操作图解（沿用 beta.2）](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
 
 只在转译手机上安装 APK。可安装安卓应用的鸿蒙机型需要实测，iPhone 和 iPad 无法安装本 APK。若系统拦截，请保留防护并记下提示。GitHub 自动生成的 Source code 仅含源码。
 
@@ -59,7 +81,7 @@
 1. 打开蓝牙，在其他 App 内断开实物。允许附近设备权限。Android 8 至 11 还需要定位权限与定位开关。
 2. 选阶数、实物品牌和另一家的 App，点 **单机验转**。转几下唤醒，选择自己的设备，等状态同步后记录初始图案和步数。
 3. 二阶依次做 **R、R′、U、U′、F、F′**，图案应回到原样。新连接只做这六步时应显示 **6 / 6**。三阶可试前四步，预期 **4 / 4**。单机结果只验证手机内部转译。
-4. 若有第二台设备，退出单机模式，点蓝色搜索按钮连接魔方。等手机开始广播，再到平板或另一部手机的官方 App 内搜索虚拟设备。看到“平板已订阅”后核对动作和重连后的第一步。
+4. 若有第二台设备，退出单机模式，点蓝色搜索按钮连接魔方。等手机开始广播，再到平板或另一部手机的官方 App 内搜索虚拟设备。看到“已订阅”后核对动作和重连后的第一步。
 5. 搜不到时可按提示临时改手机蓝牙名，再点“重新开启广播”。记下原名，测完恢复。WCU CUBE 默认选 B，若失败请先保存摘要，停止后再试 A。首次测试建议保持亮屏和前台运行。
 
 ## 复原同步
@@ -86,7 +108,7 @@
 
 本 Android 版由 **z的三次方** 制作。原项目版权、协议参考和修改说明见 [来源与许可](THIRD_PARTY_NOTICES.md)。本项目为独立的兼容性测试，与各品牌及官方 App 无隶属关系。请保留原有版权、署名和许可信息。
 
-可在本地测试包的 SHA256SUMS.txt 核对文件 SHA-256。此版沿用 0.1.0 的 APK 签名，证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
+可用[发行版校验文件](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/SHA256SUMS.txt)核对 APK 和完整 ZIP 的 SHA-256。此版沿用 0.1.0 的 APK 签名，证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
 
 ## 代码结构
 

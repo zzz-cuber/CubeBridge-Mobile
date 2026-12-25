@@ -276,7 +276,49 @@ public final class InputTests {
         }
     }
 
+    private static void wcuGap(int gen) {
+        InputCodec in=new InputCodec("gan",gen,MAC,false,3,true);
+        byte[] state=new byte[16];
+        state[0]=(byte)254;
+        for(int i=0;i<7;i++) Wire.put(state,16+i*3,3,i);
+        for(int i=0;i<11;i++) Wire.put(state,53+i*4,4,i);
+        int snapshot=gen==3?2:0xed, history=gen==3?6:0xd1;
+        check(in.feed(modernPacket(gen,snapshot,state)).state.solved());
+        in.stateRequest();
+        state[0]=0; state[1]=1;
+        byte[] wrap=modernPacket(gen,snapshot,state);
+        check(!in.feed(wrap).mismatch && in.missing());
+        byte[] live={1,0,0,0,1,1,0x20};
+        check(in.feed(modernPacket(gen,1,live)).moves.isEmpty());
+        check(in.feed(modernPacket(gen,history,new byte[]{(byte)255,0x20})).moves.size()==1);
+        check(in.feed(modernPacket(gen,history,new byte[]{1,0x03})).moves.size()==2);
+        check(in.anchor()==1 && !in.missing());
+        live[4]=3;
+        check(in.feed(modernPacket(gen,1,live)).moves.isEmpty() && in.missing());
+        in.reanchor();
+        check(!in.ready() && !in.missing() && in.reset()==null && in.historyRequest()==null);
+        state[0]=3;
+        byte[] older=modernPacket(gen,snapshot,state);
+        check(in.feed(older).state==null);
+        in.stateRequest();
+        byte[] badMove={1,0,0,0,50,1,(byte)255};
+        check(in.feed(modernPacket(gen,1,badMove)).moves.isEmpty());
+        live[4]=4;
+        check(in.feed(modernPacket(gen,1,live)).moves.isEmpty());
+        check(in.feed(older).state==null && in.feed(wrap).state==null);
+        state[0]=4;
+        check(in.feed(modernPacket(gen,snapshot,state)).state.solved());
+        check(in.feed(modernPacket(gen,history,new byte[]{3,0x20})).moves.isEmpty());
+        live[4]=5;
+        check(in.feed(modernPacket(gen,1,live)).moves.size()==1 && !in.missing());
+        try { in.feed(modernPacket(gen,gen==3?0x11:0xea,new byte[]{1})); }
+        catch (InputCodec.DeviceDisconnect ended) { return; }
+        throw new AssertionError("real disconnect treated as a recoverable data gap");
+    }
+
     public static void main(String[] args) {
+        wcuGap(3);
+        wcuGap(4);
         profiles();
         moyuChecks();
         checkQuery("moyu");

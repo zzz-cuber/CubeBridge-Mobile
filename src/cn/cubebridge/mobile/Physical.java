@@ -52,6 +52,7 @@ final class Physical {
         Nearby model;
         boolean connectable;
         byte[] advertised;
+        int myMarker=-1;
         long reported;
         Candidate(BluetoothDevice d) { device = d; }
     }
@@ -62,6 +63,7 @@ final class Physical {
     private final Map<String,Candidate> choices = new HashMap<>();
     private String brand;
     private int order;
+    private boolean ganToWcu;
     private BluetoothLeScanner scanner;
     private Search search;
     private Candidate chosen;
@@ -105,6 +107,17 @@ final class Physical {
         // A controller may deliver the scan response (name) separately from
         // the advertisement (manufacturer data). Hold only plausible cube IDs.
         private final Map<String,byte[]> earlyIds = new HashMap<>();
+        private final Map<String,Integer> earlyMarkers = new HashMap<>();
+
+        // Only the single model candidate, never the six identifying bytes.
+        private int marker(SparseArray<byte[]> fields) {
+            if (fields!=null) for (int i=0;i<fields.size();i++) {
+                byte[] p=fields.valueAt(i);
+                if (fields.keyAt(i)==0 && p!=null && p.length==9 &&
+                        p[8]==(byte)0xcf && p[7]==0x30 && p[6]==0x16) return p[2]&255;
+            }
+            return -1;
+        }
 
         @Override public void run() {
             if (search != this) return;
@@ -150,6 +163,7 @@ final class Physical {
                     Nearby.identify(name,ganService(record,fields),qiyiId);
             if(model==null){
                 if(known==null && earlyIds.size()<96 && fields!=null){
+                    if(marker(fields)>=0) earlyMarkers.put(address,marker(fields));
                     for(String family:new String[]{"moyu","gan","qiyi"}){
                         byte[] found=id(fields,family);
                         if(found!=null && (!"moyu".equals(family) || (found[0]==(byte)0xcf &&
@@ -164,8 +178,11 @@ final class Physical {
             }
             if(!model.keepsAdvertisementOf(known.model)){
                 known.advertised=earlyIds.remove(model.brand+address);
+                Integer early=earlyMarkers.remove(address);
+                known.myMarker=early==null ? -1 : early;
                 known.connectable=false;
             }
+            if ("moyu".equals(model.brand) && marker(fields)>=0) known.myMarker=marker(fields);
             byte[] advertised=id(fields,model.brand);
             if(advertised!=null)known.advertised=advertised;
             boolean available=known.connectable || result.isConnectable();
@@ -205,6 +222,10 @@ final class Physical {
     }
 
     void connect(String address,String brand,int order) {
+        connect(address,brand,order,false);
+    }
+
+    void connect(String address,String brand,int order,boolean wcuTarget) {
         Candidate target = choices.get(address);
         if (target==null || !target.connectable || !target.model.matches(brand,order)) {
             if (chosen == null) error("魔方信息已变化，请重新搜索并从列表选择");
@@ -212,9 +233,12 @@ final class Physical {
         }
         this.brand=brand;
         this.order=order;
+        ganToWcu=wcuTarget && order==3 && "gan".equals(brand);
         endScan();
         choices.clear();
         chosen = target;
+        if ("moyu".equals(brand) && order==2) listener.onEvent(target.myMarker<0 ?
+                "MY22_FIELD_UNKNOWN" : String.format(java.util.Locale.US,"MY22_FIELD_%02X",target.myMarker));
         retries = 0;
         open(target);
     }
@@ -259,6 +283,7 @@ final class Physical {
     void query() {
         Session s = current;
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
+                && (!ganToWcu || (!s.codec.waitingForTurn() && s.active==null))
                 && now()-s.lastQuery >= 450 && s.queue.size()<3) {
             s.guarded(s::requestState);
         }
@@ -335,7 +360,7 @@ final class Physical {
         void fail(String event,String message) {
             if (current != this) return;
             Candidate target = chosen;
-            if (order==2 && running()) {
+            if ((order==2 || ganToWcu) && running()) {
                 long t=now();
                 if (t-runningSince>=30000) retries=0;
                 listener.onEvent("SILENT_SEC_"+Math.min(9999,(t-lastFrame)/1000));
@@ -419,7 +444,7 @@ final class Physical {
                 if (address == null) address = InputProfile.fallback(brand,chosen.name,chosen.device.getAddress());
                 if (address == null) { error("无法识别魔方，请重新搜索"); return; }
                 codec = new InputCodec(brand,p.generation,address,
-                        chosen.name.regionMatches(true,0,"AiCube",0,6),order);
+                        chosen.name.regionMatches(true,0,"AiCube",0,6),order,ganToWcu);
                 stage = SUBSCRIBE;
                 deadline = now()+7000;
                 if (!gatt.setCharacteristicNotification(notify,true)) {
@@ -502,7 +527,7 @@ final class Physical {
         // A hole in the move stream is not proof that the radio disconnected.
         // Keep both subscriptions; only an absolute state can resume this stream.
         private void resync(String cause) {
-            if (order!=2 || !running() || resetPacket!=null || codec.verifying()) {
+            if ((order!=2 && !ganToWcu) || !running() || resetPacket!=null || codec.verifying()) {
                 fail(cause);
                 return;
             }
@@ -514,7 +539,9 @@ final class Physical {
                 listener.onEvent("RESYNC_START");
             }
             aheadDeadline=0;
-            codec.reanchorPocket();
+            historyAnchor=-1;
+            attempts=0;
+            codec.reanchor();
             // Nothing except read requests can be queued here. Let the active
             // ATT operation finish before sending another one.
             queue.clear();
@@ -539,7 +566,7 @@ final class Physical {
                 return;
             }
             if (batch.mismatch) {
-                if (order==2) { resync("STATE_MISMATCH"); return; }
+                if (order==2 || ganToWcu) { resync("STATE_MISMATCH"); return; }
                 fail("STATE_MISMATCH","实体回读和本机状态不一致，已暂停转译，正在重连核对");
                 return;
             }
@@ -587,7 +614,7 @@ final class Physical {
                 listener.onEvent("INPUT_HISTORY");
             }
             if (attempts++ >= 4) {
-                fail("HISTORY_TIMEOUT");
+                resync("HISTORY_TIMEOUT");
                 return;
             }
             nextHistory = now()+350;
@@ -620,7 +647,8 @@ final class Physical {
                 } else if (resetPacket == null && active == null) {
                     if (codec.missing()) {
                         if (time >= nextHistory) recover();
-                    } else if (time >= nextPower) {
+                    } else if (time >= nextPower && (!ganToWcu ||
+                            (!codec.waitingForTurn() && time-lastMove>=1500 && queue.isEmpty()))) {
                         nextPower = time+120000;
                         enqueue(codec.batteryRequest());
                         pump();

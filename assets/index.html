@@ -61,13 +61,24 @@
   <p id="loop" hidden></p>
  </section>
  <section class="box" id="out" hidden>
-  <h3 id="stage"></h3><p id="outInfo"></p><button id="retry" class="link" data-cmd="retry">重新开启广播</button>
+  <h3 id="stage"></h3><p id="outInfo"></p>
+  <div id="myInfo" hidden>
+   <p id="markerText"></p>
+   <button id="marker" class="link" data-cmd="marker">切换到旧版对照</button>
+  </div>
+  <button id="retry" class="link" data-cmd="retry">重新开启广播</button>
+  <button id="restartWcu" class="link" data-cmd="restartWcu" hidden>只重开 WCU 广播</button>
  </section>
 </section>
 <section id="aliasCard" class="box compact" hidden>
  <div class="row"><h3 id="alias"></h3><button class="link" data-cmd="copy">复制名称</button></div>
  <p id="nameHint"></p>
+ <button class="light" id="tempName" data-cmd="tempName" hidden>搜不到？临时使用建议名</button>
  <button class="link" data-cmd="settings">打开蓝牙设置</button>
+</section>
+<section id="nameMessage" class="box compact" hidden>
+ <p id="nameStatus" role="status"></p>
+ <button id="restoreName" class="link" data-cmd="restoreName" hidden>恢复原名</button>
 </section>
 <div class="alert" id="msg" role="status"></div>
 <div class="buttons" id="launch">
@@ -80,6 +91,9 @@
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <details><summary>如何测试和排查连接问题</summary>
+ <p>三阶转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，直接在 WCU 里重连。若手机仍显示已订阅，但 WCU 已断开，可点“只重开 WCU 广播”。实体连接和手机步数会保留。重新连接后请核对图案。</p>
+ <p>GAN 二阶转 WCU 时，先选 B，按新尾号找 WCU_MY22。已搜到但标三阶时，不必改名。可在连接前试一次旧版对照，刷新 WCU 列表，记录两次显示的阶数及能否连接。对照只切换一个广播字段，A、B 为独立的连接方案。</p>
+ <p>完全搜不到时才试临时使用建议名。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
  <p>二阶丢步时会先在原连接上更新图案。看到“正在重读”请停手，恢复后核对实物，漏步不会补算。连续重连仍失败会暂停，请先保存连接摘要。</p>
  <p>转到魔方星球时，请进入魔方练习，转 R、U、U′、R′。转动通知计数表示手机蓝牙已发送，实际跟转请看练习页。异常时点“查看连接摘要”。</p>
  <p>先断开魔方与其他 App 的连接，转动几下唤醒。列表会显示附近能识别的二阶、三阶魔方。按名称和地址尾号区分，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
@@ -93,7 +107,7 @@
  <button class="link" data-cmd="permissions">检查本机权限</button>
  </details>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.3　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.5　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

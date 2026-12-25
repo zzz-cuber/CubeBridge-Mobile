@@ -1,6 +1,9 @@
 package android.bluetooth;
 import java.util.*;
 public class BluetoothGattServer {public List<Long> times=new ArrayList<>();
+ // Attempts include Android rejecting the call before it owns the notification.
+ // Only accepted calls enter packets and receive an onNotificationSent callback.
+ public final List<Long> attempts=new ArrayList<>();
  public BluetoothGattServerCallback cb; public int response=-1,retries=0;public byte[] data; public boolean cancel,closed,pending,paused;
  public Map<UUID,BluetoothGattService> svc=new LinkedHashMap<>(); public List<byte[]> packets=new ArrayList<>();
  public BluetoothGattServer(BluetoothGattServerCallback cb){this.cb=cb;}
@@ -11,7 +14,10 @@ public class BluetoothGattServer {public List<Long> times=new ArrayList<>();
  public void close(){closed=true;}
  public int notifyCharacteristicChanged(BluetoothDevice d,BluetoothGattCharacteristic c,boolean confirm,byte[] value){
  if(closed||pending||d==null||confirm||(c.properties&16)==0)throw new AssertionError("notification overlap or invalid context");
- if(retries-->0)return 5;times.add(android.os.SystemClock.elapsedRealtime());packets.add(value.clone());pending=true;return 0;}
+ long now=android.os.SystemClock.elapsedRealtime();
+ attempts.add(now);
+ if(retries>0){retries--;return 5;}
+ times.add(now);packets.add(value.clone());pending=true;return 0;}
  public boolean notifyCharacteristicChanged(BluetoothDevice d,BluetoothGattCharacteristic c,boolean confirm){return notifyCharacteristicChanged(d,c,confirm,c.val)==0;}
  public void ack(BluetoothDevice d,int status){if(!pending)throw new AssertionError("missing notification");pending=false;cb.onNotificationSent(d,status);}
 }

@@ -13,7 +13,8 @@ public final class GattSimulation implements Virtual.Listener {
  final BluetoothLeAdvertiser radio=context.m.adapter.radio;
  final Virtual v; final int order;
  GattSimulation(){this(3);}
- GattSimulation(int size){order=size;v=new Virtual(context,this,size);}
+ GattSimulation(int size){this(size,false);}
+ GattSimulation(int size,boolean legacy){order=size;v=new Virtual(context,this,size,legacy);}
  BluetoothGattServer s;
  BluetoothGattServerCallback cb;
  BluetoothGattCharacteristic input,output;
@@ -148,6 +149,46 @@ public final class GattSimulation implements Virtual.Listener {
    v.pauseForState();write(target.stateRequest());unsubscribe();before=s.packets.size();v.state(new Cube(2),90);
    elapse(2000);chk(s.packets.size()==before,"no resumed packet after unsubscribe");stop();
  }
+ byte[] profile(String mode,boolean named,boolean control){
+   setup("moyu",mode,named);
+   boolean two=order==2;
+   String expected=String.format(Locale.US,"WCU_MY%d2_%02X%02X",order,id[4]&255,id[5]&255);
+   chk(v.suggestedName("moyu",mode).equals(expected),"profile suffix matches ID");
+   chk(radio.data.company==0 && radio.data.payload.length==9,"fixed length");
+   byte[] data=radio.data.payload.clone();
+   chk(data[2]==(two&&!control?0x20:0x30),"marker");
+   chk(radio.data.name==named,"privacy with non-matching system name");
+   String other=new Virtual(context,this,two?3:2).suggestedName("moyu",mode);
+   chk(!other.substring(9).equals(expected.substring(9)),"separate MY22/MY32 suffix");
+   link();subscribe();
+   Wire.Codec client=Wire.moyu(id);
+   write(op(client,0xa1));write(op(client,0xa3));write(op(client,0xa4));flush();
+   chk(s.packets.size()==3,"three replies");
+   byte[] hw=client.decrypt(s.packets.get(0));
+   chk(new String(hw,1,8,java.nio.charset.StandardCharsets.US_ASCII).equals(expected.substring(0,8)),"A1 model");
+   chk(hw[9]==2&&hw[10]==1&&hw[11]==2&&hw[12]==(two?1:12),"A1 firmware/hardware");
+   chk(num("MY22_REQUEST")==(two?3:0)&&num("MY22_INFO_QUERY")==(two?1:0)
+        &&num("MY22_STATE_QUERY")==(two?1:0),"separate request counters");
+   InputCodec app=new InputCodec("moyu",0,id,false,order);
+   Cube state=app.feed(s.packets.get(1)).state;
+   chk(state.order==order && state.facelets().length()==(two?24:54),"A3 face count");
+   for(int i=0;i<12;i++){
+      v.move(i%3,i%2*2,20L*i);flush();
+      InputCodec.Batch step=app.feed(s.packets.get(3+i));
+      chk(!step.mismatch&&step.moves.size()==1&&step.moves.get(0).face==i%3&&
+          step.moves.get(0).turn==i%2*2,"A5 turn stays in selected order");
+   }
+   stop();return data;
+ }
+ static void profiles(){
+   for(String mode:new String[]{"A","B"})for(boolean named:new boolean[]{false,true}){
+      byte[] candidate=new GattSimulation(2).profile(mode,named,false);
+      byte[] control=new GattSimulation(2,true).profile(mode,named,true);
+      candidate[2]=control[2];
+      chk(Arrays.equals(candidate,control),"only candidate marker changes");
+      new GattSimulation(3).profile(mode,named,false);
+   }
+ }
  void moyu(String profile){
  setup("moyu",profile,true);link();Wire.Codec wire=Wire.moyu(id);
  if(profile.equals("B")){
@@ -194,9 +235,207 @@ public final class GattSimulation implements Virtual.Listener {
  radio.delay=true;setup("gan","B",true);v.stop();radio.success();run();chk(!radio.active,"late ADV success");
  }
  void fallback(){radio.failSize=true;setup("moyu","B",true);chk(num("ADV_NO_NAME")==1,"oversize retry without name");stop();}
+
+ // Model the WCU side of GAN 3x3 -> MY32. A successful submit only becomes
+ // a confirmed notification when the fake Bluetooth stack calls ack().
+ InputCodec wcu(String mode){
+   setup("moyu",mode,true);link();subscribe();
+   InputCodec app=new InputCodec("moyu",0,id,false);
+   write(app.stateRequest());flush();Handler.run(800);
+   chk(s.packets.size()==1&&app.feed(s.packets.get(0)).state.solved(),"MY32 starts with solved A3");
+   chk(queries==1&&!s.cancel,"initial MY32 state request");
+   return app;
+ }
+ static void oneMove(InputCodec app,byte[] packet,int face,int turn){
+   InputCodec.Batch b=app.feed(packet);
+   chk(!b.mismatch&&b.moves.size()==1&&b.moves.get(0).face==face&&b.moves.get(0).turn==turn,
+       "one MY32 turn, no gap or duplicate");
+ }
+ void checkState(int index,Cube expected){
+   InputCodec app=new InputCodec("moyu",0,id,false);
+   InputCodec.Batch b=app.feed(s.packets.get(index));
+   chk(b.state!=null&&b.moves.isEmpty()&&b.state.facelets().equals(expected.facelets()),"latest MY32 absolute state");
+ }
+ void my32Hour(String mode){
+   InputCodec app=wcu(mode);
+   byte[] sourceId=Wire.mac("C0:00:00:01:02:03");
+   OutputCodec source=new OutputCodec("gan",sourceId,new Cube(),79);
+   InputCodec gan=new InputCodec("gan",2,sourceId,false);
+   for(byte[] p:source.initial(0))gan.feed(p);
+   Cube actual=new Cube();
+   long start=SystemClock.elapsedRealtime();
+   // Every simulated minute includes a fast solve, long idle and a battery
+   // poll. Periodic A3 checks span multiple 8-bit serial counter wraps.
+   for(int minute=0;minute<60;minute++){
+     for(int i=0;i<60;i++){
+       int f=(minute+i*5)%6,t=((minute+i/3)%2)*2;
+       actual.move(f,t);
+       int next=s.packets.size();
+       for(byte[] p:source.move(f,t,SystemClock.elapsedRealtime()))
+         for(InputCodec.Move m:gan.feed(p).moves)v.move(m.face,m.turn,m.timeMs);
+       flush();chk(s.packets.size()==next+1,"one GAN turn submitted");
+       oneMove(app,s.packets.get(next),f,t);
+       Handler.run(65);
+     }
+     Handler.run(60000-60*65);
+     int previous=queries, next=s.packets.size();
+     write(app.batteryRequest());flush();
+     chk(queries==previous&&s.packets.size()==next+1,"MY32 A4 never wakes physical cube");
+     app.feed(s.packets.get(next));
+     chk(app.battery()==79,"MY32 cached battery");
+     if(minute%10==9){
+       write(app.stateRequest());flush();
+       InputCodec.Batch b=app.feed(s.packets.get(next+1));
+       chk(queries==previous+1&&b.state!=null&&b.state.facelets().equals(actual.facelets()),
+           "A3 still forwarded after A4; current facelets after serial wrap");
+     }
+   }
+   chk(SystemClock.elapsedRealtime()-start==3600000&&num("MOVE_TX")==3600&&num("TX_ERROR")==0&&
+       s.packets.size()==3667&&num("SUBSCRIBE")==1&&!s.cancel,"MY32 one simulated hour");
+   write(op(Wire.moyu(id),0xa0));
+   chk(s.cancel&&num("PEER_REQUEST_CLOSE")==1&&num("TX_ERROR")==0,"explicit A0 closure respected");
+   drop();stop();
+ }
+ void my32Busy(String mode){
+   InputCodec app=wcu(mode);
+   int first=s.attempts.size(),next=s.packets.size();
+   s.retries=8;
+   for(int i=0;i<12;i++){
+     v.move(i%6,i%2*2,i*2);
+     cb.onMtuChanged(tablet,23+i);run();
+   }
+   Handler.run(39);
+   chk(s.attempts.size()==first+1&&!s.pending&&!s.cancel,"moves and MTU updates cannot exhaust backoff");
+   Handler.run(1);
+   chk(s.attempts.size()==first+2,"first retry at 40ms");
+   Handler.run(1460);
+   chk(s.pending&&s.attempts.size()==first+9&&num("TX_REJECT")==8&&s.packets.size()==next+1,
+       "eventual acceptance after eight local rejections");
+   for(int i=first+1;i<=first+8;i++)
+     chk(s.attempts.get(i)-s.attempts.get(i-1)>=(i==first+1?40:80),"retry backoff");
+   flush();Handler.run(6500);
+   chk(s.packets.size()==next+12&&num("MOVE_TX")==12&&!s.cancel,"retries do not duplicate turns");
+   for(int i=0;i<12;i++)oneMove(app,s.packets.get(next+i),i%6,i%2*2);
+   s.retries=1000;v.move(3,0,11000);Handler.run(3500);
+   chk(s.cancel&&num("TX_ERROR")==1&&!s.pending&&s.packets.size()==next+12,"permanent rejection bounded");
+   drop();stop();
+ }
+ void my32Slow(String mode){
+   InputCodec app=wcu(mode);
+   int next=s.packets.size();
+   v.move(1,0,10);Handler.run(2499);
+   chk(num("TX_SLOW")==0&&s.pending,"slow warning not premature");
+   Handler.run(1);v.move(5,2,3000);Handler.run(2900);
+   chk(num("TX_SLOW")==1&&!s.cancel&&s.packets.size()==next+1&&s.pending,"slow callback, no replay");
+   flush();Handler.run(6500);
+   chk(s.packets.size()==next+2&&num("MOVE_TX")==2&&num("TX_TIMEOUT")==0&&!s.cancel,"late completion drains FIFO");
+   oneMove(app,s.packets.get(next),1,0);oneMove(app,s.packets.get(next+1),5,2);
+   v.move(0,0,12000);Handler.run(5999);
+   chk(num("TX_SLOW")==2&&!s.cancel&&s.pending,"wait for missing callback");
+   Handler.run(1);
+   chk(num("TX_TIMEOUT")==1&&num("TX_ERROR")==1&&s.cancel&&s.packets.size()==next+3,"hard timeout without replay");
+   drop();stop();
+ }
+ void my32Queue(String mode){
+   InputCodec app=wcu(mode);
+   int next=s.packets.size();
+   // One accepted, 128 waiting. Passing the old cap must preserve every turn.
+   for(int i=0;i<=128;i++)v.move(i%6,i%2*2,10*i);
+   chk(num("QUEUE_HIGH")==1&&num("QUEUE_FULL")==0&&!s.cancel&&s.packets.size()==next+1,"MY32 high water");
+   for(int i=0;i<=128;i++){
+     chk(s.pending,"MY32 queue draining");
+     oneMove(app,s.packets.get(next+i),i%6,i%2*2);ack();
+   }
+   chk(!s.pending&&num("MOVE_TX")==129&&!s.cancel,"complete MY32 backlog");
+   for(int i=0;i<130;i++)v.move(2,0,1500+i);
+   chk(num("QUEUE_FULL")==1&&s.cancel&&s.packets.size()==next+130,"hard cap closes instead of silently dropping");
+   drop();stop();
+ }
+ void my32Callbacks(String mode){
+   wcu(mode);
+   int next=s.packets.size();
+   Cube actual=new Cube();
+   actual.move(1,0);v.move(1,0,10);
+   actual.move(4,2);v.move(4,2,20);
+   s.ack(tablet,257);run();
+   chk(!s.cancel&&num("TX_CALLBACK_257")==1&&s.pending,"single failed completion does not disconnect");
+   // A second move was already waiting. It precedes the final correction.
+   InputCodec app=new InputCodec("moyu",0,id,false);
+   app.feed(s.packets.get(0));oneMove(app,s.packets.get(next),1,0);
+   oneMove(app,s.packets.get(next+1),4,2);
+   flush();checkState(next+2,actual);
+   chk(s.packets.size()==next+3&&num("MOVE_TX")==1&&num("TX_ERROR")==0,"single correction, no retry of uncertain move");
+   actual.move(3,2);v.move(3,2,40);
+   for(int i=0;i<3;i++){
+     s.ack(tablet,257);run();
+     chk(s.cancel==(i==2),"only three consecutive failures close MY32");
+     if(i!=2)checkState(next+4+i,actual);
+   }
+   chk(num("TX_CALLBACK_257")==4&&num("TX_ERROR")==1&&!s.pending,"failed completion details recorded");
+   drop();stop();
+ }
+ void my32Pause(String mode){
+   wcu(mode);
+   int next=s.packets.size();
+   v.move(2,0,10);v.move(3,2,20);v.move(4,2,30);
+   v.pauseForState();
+   byte[] reset=Wire.moyuState(new Cube(),0);reset[0]=(byte)0xa2;
+   write(Wire.moyu(id).encrypt(reset));
+   Cube fresh=new Cube();fresh.move(5,2);
+   v.state(fresh,79);Handler.run(100);
+   chk(s.pending&&s.packets.size()==next+1&&!s.cancel,"hold waits for outstanding completion");
+   ack();flush();
+   chk(s.packets.size()==next+2&&approvals==0,"unsubmitted old moves and queued reset discarded");
+   checkState(next+1,fresh);
+   InputCodec app=new InputCodec("moyu",0,id,false);
+   app.feed(s.packets.get(next+1));
+   v.move(1,2,200);flush();oneMove(app,s.packets.get(next+2),1,2);
+   s.retries=1;v.move(3,0,300);v.pauseForState();Handler.run(500);
+   chk(!s.pending&&s.packets.size()==next+3,"old retry canceled across resync");
+   v.state(fresh,79);flush();checkState(next+3,fresh);
+   Handler.run(6500);chk(!s.cancel&&num("TX_ERROR")==0,"resync preserves subscription");
+   stop();
+ }
+ void my32Reconnect(String mode){
+   wcu(mode);
+   int next=s.packets.size();
+   Cube actual=new Cube();
+   actual.move(1,0);v.move(1,0,10);actual.move(2,2);v.move(2,2,20);
+   s.pending=false;
+   cb.onConnectionStateChange(tablet,8,BluetoothProfile.STATE_DISCONNECTED);run();
+   chk(num("PEER_STATUS_8")==1&&num("PEER_DOWN")==1&&!s.cancel,"remote link loss status distinct from local close");
+   actual.move(3,0);v.move(3,0,30);Handler.run(201);
+   chk(radio.active&&phase.equals("ADVERTISING"),"WCU can rediscover after link loss");
+   link();subscribe();
+   InputCodec app=new InputCodec("moyu",0,id,false);
+   write(app.stateRequest());flush();
+   chk(s.packets.size()==next+2,"no stale turns after real disconnect");
+   checkState(next+1,actual);app.feed(s.packets.get(next+1));
+   v.move(4,0,400);flush();oneMove(app,s.packets.get(next+2),4,0);
+   Handler.run(6500);
+   chk(!s.cancel&&num("TX_TIMEOUT")==0&&num("TX_ERROR")==0&&num("SUBSCRIBE")==2&&
+       s.packets.size()==next+3,"fresh subscription survives old watchdog");
+   stop();
+ }
+ static void my32(){
+   for(String mode:new String[]{"A","B"}){
+     new GattSimulation().my32Hour(mode);
+     new GattSimulation().my32Busy(mode);
+     new GattSimulation().my32Slow(mode);
+     new GattSimulation().my32Queue(mode);
+     new GattSimulation().my32Callbacks(mode);
+     new GattSimulation().my32Pause(mode);
+     new GattSimulation().my32Reconnect(mode);
+     System.out.println("GAN -> MY32 "+mode+" API "+Build.VERSION.SDK_INT+
+       " passed: simulated 60 min, 3600 turns, busy, slow, congestion, correction, resync, reconnect");
+   }
+ }
  public static void main(String[] args){
  for(int api:new int[]{26,33,35}){
  Build.VERSION.SDK_INT=api;
+ my32();
+ if(args.length==1&&"my32".equals(args[0]))continue;
+ profiles();
  if(args.length==0){new GattSimulation().gan();new GattSimulation().cancelInitial();new GattSimulation().earlyQuery();}new GattSimulation(2).pocket(false);new GattSimulation(2).pocket(true);new GattSimulation().moyu("A");new GattSimulation().moyu("B");
  new GattSimulation().qiyi(false);new GattSimulation().qiyi(true);
  for(int i=0;i<3;i++)new GattSimulation().timeout(i);

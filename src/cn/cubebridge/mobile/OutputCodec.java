@@ -27,7 +27,7 @@ final class OutputCodec {
 
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
-        boolean reset, query, stateQuery, close, ignored;
+        boolean reset, query, stateQuery, infoQuery, close, ignored;
     }
 
     OutputCodec(String brand, byte[] displayMac, Cube initial, int battery) {
@@ -44,6 +44,12 @@ final class OutputCodec {
     // A reconnect starts its own history. No stale notifications are replayed.
     void newSession() {
         sentInfo = sentPower = ready = moved = false;
+        forgetHistory();
+    }
+
+    // Preserve the virtual serial and subscription across a physical re-read.
+    // An A8 request cannot cross a gap, even if the two snapshots look alike.
+    void forgetHistory() {
         qyEcho = null;
         used = 0;
         lastMove = -1;
@@ -63,10 +69,7 @@ final class OutputCodec {
         setBattery(battery);
         if (value.facelets().equals(cube.facelets())) return false;
         cube = value.copy();
-        used = 0;
-        lastMove = -1;
-        tickRemainder = 0;
-        qyEcho = null;
+        forgetHistory();
         return true;
     }
 
@@ -80,7 +83,8 @@ final class OutputCodec {
         } else {
             f[0] = (byte)0xa1;
             System.arraycopy((pocket ? Pocket.MY_NAME : MOYU_NAME).getBytes(StandardCharsets.US_ASCII), 0, f, 1, 8);
-            f[9] = 2; f[10] = 1; f[11] = 2; f[12] = 12;
+            // Published MY22 HARDWARE events report software 2.1, hardware 2.1.
+            f[9] = 2; f[10] = 1; f[11] = 2; f[12] = (byte)(pocket ? 1 : 12);
             Wire.put(f, 109, 8, serial);
         }
         return codec.encrypt(f);
@@ -336,7 +340,7 @@ final class OutputCodec {
         } else {
             switch (op) {
                 case 0xa0: r.close = true; break;
-                case 0xa1: sentInfo = true; r.data.add(info()); break;
+                case 0xa1: sentInfo = true; r.infoQuery=true; r.data.add(info()); break;
                 case 0xa2: {
                     if (pocket) {
                         // A virtual solved request can only calibrate locally or ask for consent.
@@ -356,7 +360,7 @@ final class OutputCodec {
                 }
                 case 0xa3:
                     if (!ready) used = 0;
-                    ready = true; r.query = true; r.data.add(snapshot()); break;
+                    ready = true; r.query = r.stateQuery = true; r.data.add(snapshot()); break;
                 case 0xa4: sentPower = true; r.query = true; r.data.add(power()); break;
                 case 0xa8: r.data.add(moyuMoves((serial-end)&255, 6)); break;
                 case 0xac:

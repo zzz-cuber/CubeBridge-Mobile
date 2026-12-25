@@ -65,6 +65,12 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    sentTicket=current.ticket;
    approveButton.disabled=rejectButton.disabled=true;
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
+ }else if(cmd==='restartWcu'){
+   if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
+   send(cmd,current.wcuTicket);
+ }else if(cmd==='marker'||cmd==='tempName'){
+   if(!current||!current.running||current.stage!=='ADVERTISING'||b.disabled||b.hidden)return;
+   send(cmd,String(current.session));
  }else if(cmd==='replace'){
    if(!current||!current.running||current.approval||current.writing||b.disabled)return;
    connectAfter=performance.now()+450;
@@ -193,7 +199,7 @@ window.update=function(v){
  txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
  const phases={SCAN:'选择附近的魔方',CONNECT:'正在连接实体',SYNC:'读取实体状态',RUN:two?'二阶跟转已就绪':'已同步实体魔方',RECONNECT:'等待实体重连'};
  const stages={OFF:'等待实体同步',STARTING:'正在开启广播',ADVERTISING:'广播已开启',CONNECTED:'平板正在连接',SUBSCRIBED:'平板已订阅',ERROR:'广播未就绪'};
- txt('phase',v.recovering?'正在重读二阶图案':phases[v.phase]||'手机蓝牙');txt('battery',v.battery>=0?'电量 '+v.battery+'%':'');
+ txt('phase',v.recovering?(two?'正在重读二阶图案':'正在重读三阶图案'):phases[v.phase]||'手机蓝牙');txt('battery',v.battery>=0?'电量 '+v.battery+'%':'');
  txt('detail',first?'':v.detail||'请将魔方放在手机旁，转动几下唤醒。');show('detail',!first);
  const scanning=r&&v.phase==='SCAN',list=scanning?v.devices||[]:[];
  choices(list,v);show('scanBar',scanning);show('back',scanning);show('state',r&&first);
@@ -209,22 +215,45 @@ window.update=function(v){
  if(first&&alone&&v.checked>=0)txt('loop',v.fault?'本机回放发现差异，请停止测试并保存摘要。':defs[a][1]+(two?' 实验报文':' 协议')+' · 本机核对 '+v.checked+' / '+v.turns+' 步。未连接平板。');
  if(first){drawNet(v.faces,v.order);txt('moves',v.moves.length?v.moves.join('  '):'等待转动');txt('turns',v.turns);txt('sent',alone?'本机计数':'通知 '+v.tx+' 次');txt('solved',v.solved?'记录为已复原':'记录为未复原')}
  show('out',first&&!alone);txt('stage',stages[v.stage]||v.stage);txt('outInfo',v.outDetail);
+ const my32=!two&&a==='moyu'&&!direct&&!alone;
+ show('restartWcu',my32&&r&&first&&third&&!!v.wcuTicket&&!v.recovering&&!v.writing&&!v.approval);
  if(v.recovering){
     txt('how','请短暂停手，正在原连接上重新读取状态。');
     txt('solved','等待核对');txt('moves','图案暂未更新');txt('outInfo','等待实体状态，暂缓转译。');
+ }else if(my32&&third){
+    txt('stage',v.wcuBusy?'WCU 通知等待中':'WCU 已订阅');
+    txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+(v.myCommands||0)+' 条有效指令。'+
+       (v.wcuBusy?'请短暂停手，等待蓝牙发送。':'若 WCU 已掉线，先保存连接摘要。'));
+ }else if(my32&&v.wcuDown&&v.stage==='ADVERTISING'){
+    txt('how','实体仍在跟转，请在 WCU CUBE 里重新连接。');
+    txt('outInfo','WCU 连接已断开，广播已恢复。无需重新连接实体魔方。');
  }else if(third&&a==='gan'&&!two){
     const commands=v.ganCommands||0;
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
       (!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
  }
- show('retry',!third&&!v.recovering&&!v.writing&&!v.approval&&v.stage!=='STARTING');
+ const my22=two&&a==='moyu'&&!direct&&!alone;
+ const mayChange=my22&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
+ show('myInfo',my22&&first&&!v.recovering&&(v.stage==='ADVERTISING'||third));
+ txt('markerText',(v.oldMarker?'旧版对照':'二阶识别实验')+' · '+(v.namedAdv?'已带建议名':'未附带名称')+
+     (third?'。WCU 有效指令 '+(v.myCommands||0)+' 条。':'。若 WCU 标为三阶，可切换对照后再刷新列表。'));
+ show('marker',mayChange);
+ txt('marker',v.oldMarker?'切回二阶识别实验':'切换到旧版对照');
+ show('retry',!third&&!v.recovering&&!v.writing&&!v.approval&&!v.naming&&v.stage!=='STARTING');
  syncPanel(v);
  const supplied=v.alias||v.suggestion;
  const alias=supplied||(two?(a==='gan'?'GAN251Ui_XXXX':'WCU_MY22_XXXX'):'');
  show('aliasCard',!direct&&!alone&&!!alias&&(!r||first)&&!third);
  show('alias',!!alias);txt('alias',alias);
  document.querySelector('[data-cmd=copy]').hidden=!supplied;
- txt('nameHint',(two?'二阶试验名称。':'')+(!supplied?'上方仅为示例，请等待实际建议名。':v.match?'蓝牙名已匹配。改名后请重新开启广播。':'平板搜不到时，可临时将手机蓝牙名改为上方名称。测试后请恢复原名。'));
+ const named=v.namedAdv||v.match;
+ txt('nameHint',!supplied?'上方仅为示例，请等待实际建议名。':
+  my22?(named?'能搜到就无需改名。请核对本次尾号。':'先用原名搜索。能搜到就无需改名，显示三阶请试广播对照。'):
+  named?'名称已匹配。手动改名后请重新开启广播。':'先保持原名搜索。搜不到时可临时改用建议名，测完请恢复。');
+ show('tempName',mayChange&&!!supplied&&!named&&!v.leased&&!v.restorable);
+ show('nameMessage',!!v.nameStatus||!!v.restorable);
+ txt('nameStatus',v.nameStatus||'请检查系统蓝牙名称。');
+ show('restoreName',!!v.restorable);
  const notice=[v.note,v.permissionHint].filter(Boolean).join(' ');
  txt('msg',v.phase==='ERROR'?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机验转。':''));
  txt('health',v.health||'离线检查转动码，无需魔方');$('report').disabled=!v.lastTest&&!v.health;

@@ -190,6 +190,32 @@ public final class MainActivity extends Activity {
                 break;
             case "stop":service.stop();break;
             case "retry":service.retryOutput();break;
+            case "restartWcu":{
+                final RelayService owner=service;
+                if(!owner.canRestartWcu(argument))break;
+                new AlertDialog.Builder(this).setTitle("只重开 WCU 广播？")
+                    .setMessage("当前 WCU 连接会断开，实体魔方和手机步数会保留。请先暂停练习，等广播恢复后，在 WCU CUBE 里重新连接。")
+                    .setNegativeButton("取消",null)
+                    .setPositiveButton("重开广播",(dialog,which)->{
+                        if(here && service==owner)owner.restartWcu(argument);
+                    }).show();
+                break;
+            }
+            case "marker":service.switchMarker(argument);break;
+            case "restoreName":service.restoreName();nextCheck=0;render();break;
+            case "tempName":{
+                final RelayService owner=service;
+                final String chosen=suggestion;
+                if(!owner.canBorrowName(argument,chosen))break;
+                new AlertDialog.Builder(this).setTitle("临时更改这部手机的蓝牙名？")
+                    .setMessage("仅在 WCU 找不到设备时使用。将系统蓝牙名临时改为 "+chosen+
+                        "，附近设备可见。部分系统也会修改手机设备名。\n\n原名仅保存在本机，停止转译时尝试恢复。若系统中断应用，重开后请核对原名。")
+                    .setNegativeButton("取消",null)
+                    .setPositiveButton("临时使用",(dialog,which)->{
+                        if(here && service==owner){nextCheck=0;owner.borrowName(argument,chosen);}
+                    }).show();
+                break;
+            }
             case "refresh":service.refresh();break;
             case "reset":service.requestReset(true);break;
             case "reject":service.sync(false,argument);break;

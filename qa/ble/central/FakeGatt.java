@@ -6,6 +6,18 @@ import android.os.*;
 import java.util.*;
 
 public class FakeGatt implements Physical.Listener {
+    void marker(int mode){
+       input.scan();
+       ScanResult ad=new ScanResult();
+       ad.r.fields.val=new byte[]{0,0,0x20,0x34,0x12,1,0x16,0x30,(byte)0xcf};
+       if(mode==1){BluetoothLeScanner.active.onScanResult(0,ad);ad.r.fields.val=null;}
+       if(mode==2)ad.r.fields.val=new byte[8];
+       ad.r.name="WCU_MY22_1234";
+       BluetoothLeScanner.active.onScanResult(0,ad);
+       input.connect(address,"moyu",2);
+       ck(events.equals(Arrays.asList(mode==2?"MY22_FIELD_UNKNOWN":"MY22_FIELD_20")),"marker only");
+       input.stop();
+    }
     String phase,address;
     int moves,states,reconnects,found,battery;
     final ArrayList<String> events=new ArrayList<>();
@@ -151,6 +163,96 @@ public class FakeGatt implements Physical.Listener {
        input.stop();
        System.out.println("GAN251 LOST LAST MOVE API "+sdk+" OK "+events);
     }
-    public static void main(String[] args){for(int sdk:new int[]{26,33,35}){new FakeGatt().idle(sdk);new FakeGatt().gap(sdk);new FakeGatt().racingRead(sdk);new FakeGatt().timeout(sdk);new FakeGatt().missingLast(sdk);}System.out.println("Central "+checks+" checks");}
+    void gan3Start(int sdk,boolean wcu,int gen) {
+       Build.VERSION.SDK_INT=sdk;
+       input.scan();
+       ScanResult ad=new ScanResult();ad.r.name="GAN356iCarry";ad.d.address="C0:00:00:01:02:03";
+       BluetoothLeScanner.active.onScanResult(0,ad);
+       if(wcu)input.connect(address,"gan",3,true);else input.connect(address,"gan",3);
+       g=BluetoothGatt.latest;g.gan2=gen==2;
+       id=Wire.mac(address);
+       reader=new InputCodec("gan",gen,id,false);
+       peripheral=new OutputCodec("gan",id,new Cube(),74);
+       g.cb.onConnectionStateChange(g,0,2);
+       g.cb.onMtuChanged(g,247,0);g.cb.onServicesDiscovered(g,0);
+       g.cb.onDescriptorWrite(g,g.service.nt.d,0);
+       while(g.active!=null) {if(gen==2)answer();else g.done();}
+       if(gen==2)ck("RUN".equals(phase)&&states==1,"3x3 baseline");
+    }
+    void gan3Run(int sdk){
+       gan3Start(sdk,true,2);
+       int opens=BluetoothGatt.opens;
+       for(int i=0;i<800;i++){
+          g.notify(peripheral.move(i%6,i%2*2,i*155L).get(0));
+          Handler.tick(155);
+          ck(g.active==null&&!g.closed,"no power reads during burst");
+       }
+       Handler.tick(1800);
+       ck(Arrays.equals(g.active,reader.batteryRequest()),"power after quiet interval");answer();
+       input.query();
+       byte[] step=peripheral.move(1,0,125000).get(0);
+       answer();Handler.tick(120);g.notify(step);Handler.tick(1500);
+       ck(moves==801&&states==1&&!g.closed&&!events.contains("RESYNC_START"),"leading query agrees with delayed turn");
+       byte[] old=peripheral.snapshot();
+       for(int i=0;i<8;i++)step=peripheral.move(i%6,2,126600+i*100L).get(0);
+       g.notify(step);
+       ck(events.contains("RESYNC_START") && Arrays.equals(g.active,reader.stateRequest())&&!input.reset(),"3x3 gap requests only state");
+       g.notify(old);ck(states==1,"stale state after gap rejected");
+       answer();g.notify(step);
+       ck(states==2&&moves==801&&events.contains("RESYNC_OK"),"same connection, no invented turns");
+       g.notify(peripheral.move(0,2,128000).get(0));
+       ck(moves==802&&reconnects==0&&BluetoothGatt.opens==opens&&!g.closed,"turns resume without reconnect");
+       ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"3x3 after recovery");
+       Handler.tick(3000);
+       ck(input.reset(),"explicit reset accepted");
+       g.notify(new byte[4]);
+       ck(g.closed&&events.contains("RESET_FAILED")&&reconnects==1,"do not recover across a reset");
+       input.stop();
+       System.out.println("GAN 3x3 to WCU API "+sdk+" 800 turns, 120 s power deferral, racing state, gap and reset OK");
+    }
+    byte[] record4(int op,byte[] payload) {
+       byte[] frame=new byte[20];frame[0]=(byte)op;frame[1]=(byte)payload.length;
+       System.arraycopy(payload,0,frame,2,payload.length);
+       int crc=Wire.ccitt(frame,0,18);frame[18]=(byte)crc;frame[19]=(byte)(crc>>>8);
+       return Wire.gan(id,false).encrypt(frame);
+    }
+    void historyTimeout(int sdk){
+       gan3Start(sdk,true,4);
+       byte[] state=new byte[16];state[0]=(byte)254;
+       for(int i=0;i<7;i++)Wire.put(state,16+i*3,3,i);
+       for(int i=0;i<11;i++)Wire.put(state,53+i*4,4,i);
+       byte[] old=record4(0xed,state);
+       g.notify(old);
+       g.notify(record4(1,new byte[]{1,0,0,0,1,1,32}));
+       int attempts=0;
+       for(int i=0;i<30&&!events.contains("RESYNC_START")&&!g.closed;i++){
+          if(g.active!=null){g.done();attempts++;}
+          Handler.tick(100);
+       }
+       ck(attempts==4&&events.contains("HISTORY_TIMEOUT")&&Arrays.equals(g.active,reader.stateRequest()),"history timeout falls back to state");
+       g.done();g.notify(old);ck(states==1,"reject pre-wrap state");
+       state[0]=2;state[1]=1;g.notify(record4(0xed,state));
+       g.notify(record4(1,new byte[]{3,0,0,0,3,1,32}));
+       ck(states==2&&moves==1&&!g.closed&&reconnects==0,"history fallback resumes");
+       g.notify(record4(0xea,new byte[]{1}));
+       ck(g.closed&&reconnects==1&&events.contains("DEVICE_DISCONNECT"),"real device disconnect");
+       input.stop();
+       System.out.println("GAN 3x3 Gen4 API "+sdk+" history timeout and wrap OK");
+    }
+    void gan3Boundary(int sdk,boolean wcu){
+       gan3Start(sdk,wcu,2);
+       g.notify(new byte[2]);
+       int reads=0;
+       for(int i=0;i<56&&!g.closed;i++){
+          if(g.active!=null){ck(Arrays.equals(g.active,reader.stateRequest()),"state-only recovery");g.done();reads++;}
+          Handler.tick(100);
+       }
+       ck(reads==(wcu?3:0)&&events.contains("RESYNC_TIMEOUT")==wcu&&g.closed&&reconnects==1,"opt-in recovery with bounded retries");
+       input.stop();
+    }
+    public static void main(String[] args){for(int sdk:new int[]{26,33,35}){
+       new FakeGatt().gan3Run(sdk);new FakeGatt().historyTimeout(sdk);
+       new FakeGatt().gan3Boundary(sdk,true);new FakeGatt().gan3Boundary(sdk,false);
+       new FakeGatt().idle(sdk);new FakeGatt().gap(sdk);new FakeGatt().racingRead(sdk);new FakeGatt().timeout(sdk);new FakeGatt().missingLast(sdk);for(int i=0;i<3;i++)new FakeGatt().marker(i);}System.out.println("Central "+checks+" checks");}
 }
 
