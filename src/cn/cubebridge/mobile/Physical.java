@@ -38,7 +38,7 @@ import java.util.Map;
 @SuppressWarnings("deprecation") // Android 8-12 require the pre-33 GATT API.
 final class Physical {
     interface Listener {
-        void onFound(String address, String displayName, int rssi);
+        void onFound(String address, Nearby model, int rssi, boolean connectable);
         void onPhase(String phase, String info);
         void onState(Cube state, int battery);
         void onMove(int face, int turn, long timeMs);
@@ -49,6 +49,8 @@ final class Physical {
     private static final class Candidate {
         final BluetoothDevice device;
         String name;
+        Nearby model;
+        boolean connectable;
         byte[] advertised;
         long reported;
         Candidate(BluetoothDevice d) { device = d; }
@@ -78,14 +80,8 @@ final class Physical {
         return manager == null ? null : manager.getAdapter();
     }
 
-    void scan(String brand,int order) {
-        this.order=order;
+    void scan() {
         stop();
-        if (!"moyu".equals(brand) && !"gan".equals(brand) && !"qiyi".equals(brand)) {
-            error("请先选择实体魔方品牌");
-            return;
-        }
-        this.brand = brand;
         try {
             BluetoothAdapter adapter = adapter();
             if (adapter == null || !adapter.isEnabled() || (scanner = adapter.getBluetoothLeScanner()) == null) {
@@ -97,7 +93,7 @@ final class Physical {
                     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
             scanner.startScan(null,settings,next);
             handler.postDelayed(next,18000);
-            listener.onPhase("SCAN","正在搜索，请转动实体魔方唤醒，选中自己的设备");
+            listener.onPhase("SCAN","转动魔方唤醒。列表显示附近支持的二阶、三阶魔方，请按尾号选择。");
         } catch (SecurityException denied) {
             permission();
         } catch (RuntimeException unavailable) {
@@ -114,8 +110,8 @@ final class Physical {
             if (search != this) return;
             endScan();
             listener.onPhase("SCAN",choices.isEmpty()
-                    ? "搜索结束，未找到设备。请确认魔方已唤醒且未被其他应用连接"
-                    : "搜索结束，请选择自己的魔方");
+                    ? "未找到支持的魔方。请唤醒魔方，断开其他 App 的连接，再重新搜索。"
+                    : "搜索结束。请按尾号选择，或唤醒另一只后重新搜索。");
         }
 
         @Override public void onScanFailed(int code) {
@@ -146,43 +142,54 @@ final class Physical {
             Candidate known = choices.get(address);
             String name = record.getDeviceName();
             if (name == null) name = known == null ? device.getName() : known.name;
-            String family = InputProfile.classify(name,order);
-            if (family.isEmpty() && name!=null && !InputProfile.classify(name,5-order).isEmpty()) return;
-            if (!family.isEmpty() && !brand.equals(family)) return;
-
-            SparseArray<byte[]> fields = record.getManufacturerSpecificData();
-            byte[] advertised = null;
-            if (fields != null) for (int i=0; i<fields.size() && advertised == null; i++)
-                advertised = InputProfile.advertised(brand,fields.keyAt(i),fields.valueAt(i));
-            if (known != null && advertised != null) known.advertised = advertised;
-            if (known == null && advertised != null && earlyIds.size()<32 &&
-                    (!"moyu".equals(brand) || (advertised[0]==(byte)0xcf && advertised[1]==0x30
-                    && advertised[2]==0x16))) earlyIds.put(address,advertised);
-            if (!result.isConnectable() && known == null) return;
-            if (family.isEmpty()) {
-                if(order==2) return; // keep split manufacturer data until the name arrives
-                if ("qiyi".equals(brand) && advertised != null) name = "QY-QYSC";
-                else if ("gan".equals(brand) && ganService(record)) name = "GAN";
-                else return;
+            SparseArray<byte[]> fields=record.getManufacturerSpecificData();
+            byte[] qy=id(fields,"qiyi");
+            boolean qiyiId=qy!=null && qy[0]==(byte)0xcc && (qy[1]==(byte)0xa2 ||
+                    qy[1]==(byte)0xa3 || qy[1]==(byte)0xa6);
+            Nearby model=known!=null && record.getDeviceName()==null ? known.model :
+                    Nearby.identify(name,ganService(record,fields),qiyiId);
+            if(model==null){
+                if(known==null && earlyIds.size()<96 && fields!=null){
+                    for(String family:new String[]{"moyu","gan","qiyi"}){
+                        byte[] found=id(fields,family);
+                        if(found!=null && (!"moyu".equals(family) || (found[0]==(byte)0xcf &&
+                                found[1]==0x30 && found[2]==0x16)))earlyIds.put(family+address,found);
+                    }
+                }
+                return;
             }
-            if (known == null) {
-                known = new Candidate(device);
+            if(known==null){
+                known=new Candidate(device);
                 choices.put(address,known);
-                known.advertised = earlyIds.remove(address);
             }
-            if (advertised != null) known.advertised = advertised;
-            name = name.replaceAll("[\\p{Cc}\\p{Cf}]","").trim();
-            if (name.length()>48) name = name.substring(0,48);
-            if (name.equals(known.name) && now()-known.reported < 1200) return;
-            known.name = name;
-            known.reported = now();
-            listener.onFound(address,name,result.getRssi());
+            if(!model.keepsAdvertisementOf(known.model)){
+                known.advertised=earlyIds.remove(model.brand+address);
+                known.connectable=false;
+            }
+            byte[] advertised=id(fields,model.brand);
+            if(advertised!=null)known.advertised=advertised;
+            boolean available=known.connectable || result.isConnectable();
+            if(model.name.equals(known.name) && available==known.connectable && now()-known.reported<1200)return;
+            known.model=model;
+            known.name=model.name;
+            known.connectable=available;
+            known.reported=now();
+            listener.onFound(address,model,result.getRssi(),available);
         }
 
-        private boolean ganService(ScanRecord record) {
+        private byte[] id(SparseArray<byte[]> fields,String brand) {
+            if (fields!=null) for(int i=0;i<fields.size();i++){
+                byte[] data=InputProfile.advertised(brand,fields.keyAt(i),fields.valueAt(i));
+                if(data!=null)return data;
+            }
+            return null;
+        }
+
+        private boolean ganService(ScanRecord record,SparseArray<byte[]> fields) {
             List<ParcelUuid> services = record.getServiceUuids();
             if (services != null) for (InputProfile profile : InputProfile.profiles("gan"))
-                if (services.contains(new ParcelUuid(profile.service))) return true;
+                if (services.contains(new ParcelUuid(profile.service)) &&
+                        (profile.generation!=2 || id(fields,"gan")!=null)) return true;
             return false;
         }
     }
@@ -197,12 +204,14 @@ final class Physical {
         scanner = null;
     }
 
-    void connect(String address) {
+    void connect(String address,String brand,int order) {
         Candidate target = choices.get(address);
-        if (target == null) {
-            if (chosen == null) error("请重新搜索并从列表选择魔方");
+        if (target==null || !target.connectable || !target.model.matches(brand,order)) {
+            if (chosen == null) error("魔方信息已变化，请重新搜索并从列表选择");
             return;
         }
+        this.brand=brand;
+        this.order=order;
         endScan();
         choices.clear();
         chosen = target;
@@ -249,7 +258,7 @@ final class Physical {
 
     void query() {
         Session s = current;
-        if (s != null && s.running() && !s.codec.verifying() && !s.codec.missing()
+        if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && now()-s.lastQuery >= 450 && s.queue.size()<3) {
             s.guarded(s::requestState);
         }
@@ -257,13 +266,13 @@ final class Physical {
 
     boolean stable() {
         Session s=current;
-        return s!=null && s.running() && !s.codec.verifying() && !s.codec.missing()
+        return s!=null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && !s.codec.waitingForTurn() && now()-s.lastMove>=ResetGate.QUIET;
     }
 
     boolean reset() {
         Session s = current;
-        if (s == null || !s.running() || s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn()
+        if (s == null || !s.running() || s.recovering || s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn()
                 || s.active != null || !s.queue.isEmpty() || now()-s.lastMove<ResetGate.QUIET) return false;
         s.guarded(() -> {
             // Never retry a state-changing write. Only the following read may repeat.
@@ -292,6 +301,9 @@ final class Physical {
         private long nextHistory;
         private int historyAnchor=-1, attempts;
         private boolean verifying;
+        private boolean recovering;
+        private long runningSince, lastFrame=-1, resyncUntil, nextProbe;
+        private int reads;
 
         private boolean live(BluetoothGatt g) { return current == this && gatt == g; }
         private boolean running() { return current == this && stage == RUN; }
@@ -323,24 +335,36 @@ final class Physical {
         void fail(String event,String message) {
             if (current != this) return;
             Candidate target = chosen;
+            if (order==2 && running()) {
+                long t=now();
+                if (t-runningSince>=30000) retries=0;
+                listener.onEvent("SILENT_SEC_"+Math.min(9999,(t-lastFrame)/1000));
+            }
             close();
             listener.onEvent(event);
             if (target == null || target != chosen) return;
+            if (order==2 && retries>=4) {
+                listener.onEvent("RETRY_LIMIT");
+                error("二阶连续重连仍不稳定，已停止自动重试。请先保存连接摘要，再唤醒魔方并重新搜索。");
+                return;
+            }
             int delay = Math.min(15000,1000 << Math.min(4,retries++));
             handler.postDelayed(() -> open(target),delay);
-            listener.onPhase("RECONNECT",message);
+            listener.onPhase("RECONNECT",order==2 ?
+                    "实体连接中断，"+delay/1000+" 秒后重试（"+retries+"/4）。请转动魔方唤醒。" : message);
         }
 
         @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state) {
             if (!live(g)) return;
             if (status != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) {
+                listener.onEvent("GATT_STATUS_"+status);
                 fail("LINK_LOST");
             } else if (state == BluetoothProfile.STATE_CONNECTED && stage == CONNECTING) {
                 guarded(() -> {
-                    // MY3 uses 20-byte frames and already fits the default ATT MTU.
+                    // MY and GAN 251 UI use 20-byte payloads; keep the default ATT MTU.
                     stage = MTU;
                     deadline = now()+3000;
-                    if ("moyu".equals(brand) || !g.requestMtu(247)) discover();
+                    if (order==2 || "moyu".equals(brand) || !g.requestMtu(247)) discover();
                 });
             }
         }
@@ -475,10 +499,39 @@ final class Physical {
         }
 
         private long aheadDeadline;
+        // A hole in the move stream is not proof that the radio disconnected.
+        // Keep both subscriptions; only an absolute state can resume this stream.
+        private void resync(String cause) {
+            if (order!=2 || !running() || resetPacket!=null || codec.verifying()) {
+                fail(cause);
+                return;
+            }
+            if (!recovering) {
+                recovering=true;
+                resyncUntil=now()+5000;
+                reads=0;
+                listener.onEvent(cause);
+                listener.onEvent("RESYNC_START");
+            }
+            aheadDeadline=0;
+            codec.reanchorPocket();
+            // Nothing except read requests can be queued here. Let the active
+            // ATT operation finish before sending another one.
+            queue.clear();
+            guarded(this::readBaseline);
+        }
+
+        private void readBaseline() {
+            if (active!=null || reads>=3 || (reads!=0 && now()-lastQuery<1200)) return;
+            reads++;
+            requestState();
+        }
         private void receive(byte[] data) {
             InputCodec.Batch batch;
             try { batch = codec.feed(data); }
-            catch (RuntimeException invalid) { fail("INPUT_DESYNC"); return; }
+            catch (InputCodec.DeviceDisconnect ended) { fail("DEVICE_DISCONNECT"); return; }
+            catch (RuntimeException invalid) { resync("INPUT_DESYNC"); return; }
+            lastFrame=now();
             if (!codec.waitingForTurn()) aheadDeadline=0;
             else if (aheadDeadline==0) aheadDeadline=now()+1200;
             if (batch.unsupportedSlice) {
@@ -486,6 +539,7 @@ final class Physical {
                 return;
             }
             if (batch.mismatch) {
+                if (order==2) { resync("STATE_MISMATCH"); return; }
                 fail("STATE_MISMATCH","实体回读和本机状态不一致，已暂停转译，正在重连核对");
                 return;
             }
@@ -502,9 +556,16 @@ final class Physical {
                     if (stage == INITIAL) {
                         stage = RUN;
                         lastMove = now(); // observe a quiet interval even after reconnect
-                        retries = 0;
+                        runningSince=now();
+                        nextProbe=runningSince+5000;
+                        if(order!=2) retries = 0;
                         nextPower = now()+120000;
                         listener.onPhase("RUN","实体魔方已同步");
+                    } else if (recovering) {
+                        recovering=false;
+                        lastMove=now();
+                        nextProbe=lastMove+5000;
+                        listener.onEvent("RESYNC_OK");
                     }
                     if (running()) listener.onState(batch.state,codec.battery());
                 }
@@ -537,9 +598,12 @@ final class Physical {
         private void tick() {
             long time = now();
             if (aheadDeadline>0 && time>=aheadDeadline) {
-                fail("STATE_MISMATCH","状态领先于转动通知，正在重新读取实体。");
+                resync("STATE_AHEAD");
             } else if (active != null && time >= writeDeadline) {
                 fail("WRITE_TIMEOUT");
+            } else if (recovering) {
+                if (time>=resyncUntil) fail("RESYNC_TIMEOUT");
+                else readBaseline();
             } else if (stage != RUN && time >= deadline) {
                 if (stage == MTU) discover();
                 else fail(stage == INITIAL ? "SYNC_TIMEOUT" : "CONNECT_TIMEOUT");
@@ -560,6 +624,13 @@ final class Physical {
                         nextPower = time+120000;
                         enqueue(codec.batteryRequest());
                         pump();
+                    } else if (order==2 && "gan".equals(brand) && time>=nextProbe &&
+                            time-lastFrame>=5000 && time-lastQuery>=5000 && queue.isEmpty()) {
+                        // Read once after a quiet interval, then at most once per
+                        // 15 seconds. Silence alone is never a disconnect signal.
+                        nextProbe=time+15000;
+                        listener.onEvent("IDLE_READ");
+                        requestState();
                     }
                 }
             }

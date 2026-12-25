@@ -221,7 +221,7 @@ public final class PocketTests {
         check(in.feed(GAN.encrypt(hex(GAN_HOME))).state.solved(), "251 state after wrap");
         InputCodec.Batch gap=in.feed(GAN.encrypt(hex("01070a000000020002000000000000000000b84e")));
         check(gap.mismatch && gap.moves.isEmpty() && !in.ready() && in.historyRequest()==null &&
-                in.reset()==null, "251 loss requires reconnect");
+                in.reset()==null, "251 loss requires fresh baseline");
 
         InputCodec joined=input("gan");
         joined.feed(GAN.encrypt(hex(GAN_HOME)));
@@ -257,6 +257,43 @@ public final class PocketTests {
         InputCodec.Batch twice=half.feed(GAN.encrypt(hex("01070a0000000100a00000000000000000009448")));
         check(twice.moves.size()==2 && half.anchor()==1, "one half turn advances one serial");
         for (InputCodec.Move m : twice.moves) check(m.face==1 && m.turn==0, "R2 as R R");
+    }
+
+    private static void recovery() {
+        for (String brand : new String[]{"gan","moyu"}) {
+            boolean gan="gan".equals(brand);
+            int mask=gan ? 65535 : 255;
+            InputCodec in=input(brand);
+            Cube real=new Cube(2);
+            byte[] before=gan ? GAN.encrypt(Pocket.ganState(real,mask-1)) :
+                    MY.encrypt(Pocket.myState(real,mask-1));
+            in.feed(before);
+            real.move(1,0);
+            byte[] jump=new byte[20];
+            jump[0]=(byte)0xa5;
+            jump[13]=5;
+            InputCodec.Batch gap=in.feed(gan ? GAN.encrypt(Pocket.ganMove(1,0,5,20)) : MY.encrypt(jump));
+            check(gap.mismatch && gap.moves.isEmpty(),"gap across counter wrap "+brand);
+            in.reanchorPocket();
+            in.stateRequest();
+            check(in.feed(before).state==null && !in.ready(),"stale state during recovery "+brand);
+            byte[] atFive=gan ? GAN.encrypt(Pocket.ganState(real,5)) : MY.encrypt(Pocket.myState(real,5));
+            real.move(2,0);
+            jump[13]=6;
+            in.feed(gan ? GAN.encrypt(Pocket.ganMove(2,0,6,30)) : MY.encrypt(jump));
+            check(in.feed(atFive).state==null && !in.ready(),"more turns during recovery "+brand);
+            in.stateRequest();
+            InputCodec.Batch fresh=in.feed(gan ? GAN.encrypt(Pocket.ganState(real,6)) : MY.encrypt(Pocket.myState(real,6)));
+            check(in.ready() && in.anchor()==6 && fresh.moves.isEmpty() &&
+                    fresh.state.facelets().equals(real.facelets()),"absolute baseline, no guessed moves "+brand);
+            in.stateRequest();
+            real.move(2,0);
+            in.feed(gan ? GAN.encrypt(Pocket.ganState(real,7)) : MY.encrypt(Pocket.myState(real,7)));
+            check(in.waitingForTurn(),"leading snapshot "+brand);
+            jump[13]=7;
+            InputCodec.Batch matched=in.feed(gan ? GAN.encrypt(Pocket.ganMove(2,0,7,40)) : MY.encrypt(jump));
+            check(matched.moves.size()==1 && !matched.mismatch && !in.waitingForTurn(),"overtaken move "+brand);
+        }
     }
 
     private static void resets() {
@@ -369,6 +406,7 @@ public final class PocketTests {
         corners();
         my22();
         gan251();
+        recovery();
         resets();
         int turns=bridge("gan","moyu")+bridge("moyu","gan");
         System.out.println("PocketTests PASS: "+checks+" checks, "+turns+" translated quarter turns, "+

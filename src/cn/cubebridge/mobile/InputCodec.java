@@ -9,9 +9,11 @@ import java.util.List;
 
 /**
  * One physical connection. Wire frames never leave the session. A malformed
- * notification aborts its whole batch and the caller must start a new session.
+ * notification aborts its whole batch. A pocket session can re-anchor from
+ * a fresh absolute state without recycling its BLE connection.
  */
 final class InputCodec {
+    static final class DeviceDisconnect extends IllegalStateException {}
     static final class Move {
         final int face, turn;
         final long timeMs;
@@ -77,6 +79,27 @@ final class InputCodec {
     int battery() { return battery; }
     int anchor() { return serial; }
     boolean missing() { return pending != 0; }
+
+    // Only for a failed 2x2 stream. Reject delayed snapshots that predate
+    // the last known forward turn, including across a serial wrap.
+    private int floor = -1;
+    private void observePocket(int seq) {
+        int mask=moyu ? 255 : 65535;
+        if (floor<0 || ((seq-floor)&mask) <= mask/2) floor=seq;
+    }
+    void reanchorPocket() {
+        require(pocket && !resetPending);
+        if (serial>=0) observePocket(serial);
+        if (ahead!=null) observePocket(aheadSeq);
+        shadow=ahead=null;
+        discarded=stateWanted=false;
+        rawTime=-1;
+        serial=-1;
+    }
+    private boolean stalePocket(int seq) {
+        int mask=moyu ? 255 : 65535;
+        return floor>=0 && ((seq-floor)&mask)>mask/2;
+    }
 
     List<byte[]> begin() {
         List<byte[]> out = new ArrayList<>();
@@ -210,6 +233,7 @@ final class InputCodec {
         }
         stateWanted = false;
         shadow = state.copy();
+        floor = -1;
         serial = count;
         b.state = state;
     }
@@ -240,12 +264,13 @@ final class InputCodec {
             case 0xa3:
                 if (pocket) {
                     int seq=d[10]&255;
+                    if (stalePocket(seq)) return;
                     // A requested A3 sometimes overtakes the corresponding A5.
                     // Hold the newer snapshot until that same move arrives.
                     if (ready() && seq!=serial && stateWanted) {
                         int delta=(seq-serial)&255;
                         if (delta>=128) return;
-                        if (delta>6) { b.mismatch=true;return; }
+                        if (delta>6) { observePocket(seq); b.mismatch=true;return; }
                         ahead=Pocket.readMy(d); require(ahead!=null); aheadSeq=seq;
                         stateWanted=false;
                         return;
@@ -274,20 +299,23 @@ final class InputCodec {
     private Cube ahead;
     private int aheadSeq;
     boolean waitingForTurn() { return ahead != null; }
+    private void checkAhead(Batch b) {
+        if (ahead!=null && serial==aheadSeq) {
+            if (!shadow.facelets().equals(ahead.facelets())) b.mismatch=true;
+            ahead=null;
+        }
+    }
     private void pocketMoves(byte[] d,Batch b) {
-        if (!ready()) return;
         int seq=d[13]&255, diff=(seq-serial)&255;
+        if (!ready()) { if(floor>=0)observePocket(seq); return; }
         if (diff==0 || diff>=128) return;
-        if (diff>6) { b.mismatch=true;return; }
+        if (diff>6) { observePocket(seq); b.mismatch=true;return; }
         for(int i=diff-1;i>=0;i--) {
             int code=Pocket.myDecode(Wire.get(d,112+3*i,3));
             ms+=Wire.get(d,8+16*i,16);
             append(code,b);
             serial=(serial+1)&255;
-            if (ahead!=null && serial==aheadSeq) {
-                if (!shadow.facelets().equals(ahead.facelets())) b.mismatch=true;
-                ahead=null;
-            }
+            checkAhead(b);
         }
     }
 
@@ -462,8 +490,15 @@ final class InputCodec {
         if (op==0xed) {
             require(len>=7);
             int seq=(d[pos]&255)|((d[pos+1]&255)<<8);
+            if (stalePocket(seq)) return;
             if (ready() && !resetPending && seq!=serial) {
-                if (stateWanted && ((seq-serial)&65535)<32768) b.mismatch=true;
+                if (stateWanted && ((seq-serial)&65535)<32768) {
+                    // The requested state can arrive before its live MOVE.
+                    ahead=Pocket.readGan(d,pos*8+16);
+                    require(ahead!=null);
+                    aheadSeq=seq;
+                    stateWanted=false;
+                }
                 return;
             }
             if (b.moves.isEmpty()) snapshot(Pocket.readGan(d,pos*8+16),seq,b);
@@ -471,16 +506,18 @@ final class InputCodec {
             require(len>=2);
             if (d[pos]==0) reportBattery(d[pos+1]&255,b);
         } else if (op==0xea) {
-            throw new IllegalStateException("disconnect");
+            throw new DeviceDisconnect();
         } else if (op==0xd2 && resetPending) {
             require((len==1 || len>=4) && d[pos]==1 && (len==1 || (d[pos+1]|d[pos+2]|d[pos+3])==0));
-        } else if (op==1 && ready()) {
-            require(len==7 && !resetPending);
+        } else if (op==1) {
+            require(len==7);
             int seq=(d[pos+4]&255)|((d[pos+5]&255)<<8);
+            if (!ready()) { if(floor>=0) observePocket(seq); return; }
+            require(!resetPending);
             int delta=(seq-serial)&65535;
             if (delta==0 || delta>=32768) return;
             // A 251 gap must never inject a history code from a 3x3.
-            if (delta!=1) { b.mismatch=true; return; }
+            if (delta!=1) { observePocket(seq); b.mismatch=true; return; }
             int bits=d[pos+6]&255, face=Pocket.ganFace(bits&63), direction=bits>>>6;
             int alt=Pocket.ganFace(bits>>>2);
             boolean primary=face>=0 && face<3 && direction<3, secondary=alt>=0 && alt<3 && (bits&3)<3;
@@ -497,6 +534,7 @@ final class InputCodec {
             append(2*face+(direction==1?1:0),b);
             if (direction==2) append(2*face,b);
             serial=seq;
+            checkAhead(b);
         }
     }
 

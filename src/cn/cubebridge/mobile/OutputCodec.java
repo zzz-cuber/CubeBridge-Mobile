@@ -27,7 +27,7 @@ final class OutputCodec {
 
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
-        boolean reset, query, close, ignored;
+        boolean reset, query, stateQuery, close, ignored;
     }
 
     OutputCodec(String brand, byte[] displayMac, Cube initial, int battery) {
@@ -325,7 +325,7 @@ final class OutputCodec {
         int end = raw[1]&255;
         int count = raw[2]&255;
         if (gan) {
-            if (op == 4) { r.data.add(snapshot()); r.query = true; }
+            if (op == 4) { r.data.add(snapshot()); r.query = r.stateQuery = true; }
             else if (op == 5) r.data.add(info());
             else if (op == 9) { r.data.add(power()); r.query = true; }
             else if ((op == 6 || op == 7) && count > 0 && count <= (op == 6 ? 9 : 28)) {

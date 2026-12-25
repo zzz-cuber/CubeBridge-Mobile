@@ -115,10 +115,20 @@ final class Virtual {
         s.run(() -> {
             List<byte[]> frames=s.out.move(face,turn,timeMs);
             if (s.streaming()) {
-                s.emit(frames);
+                for (byte[] frame:frames) {
+                    s.turns.put(frame,true);
+                    s.emit(frame);
+                }
                 s.out.movePublished(now());
+                if (s.gan3()) s.settle();
             }
         });
+    }
+
+    // A pocket baseline is being re-read. Do not serve a stale state or
+    // forward a reset while the physical side is being checked.
+    void pauseForState() {
+        if (active!=null && order==2) active.hold=true;
     }
 
     public void state(Cube value,int level) {
@@ -126,6 +136,15 @@ final class Virtual {
         if (s==null || value==null) return;
         s.run(() -> {
             s.out.state(value,level);
+            if (s.hold) {
+                s.hold=false;
+                if (s.subscribed && !s.closing) {
+                    if (!s.out.ready()) s.emit(s.out.initial(now()));
+                    else s.emit(s.out.snapshot());
+                    s.drainEarly();
+                }
+                return;
+            }
             if (!s.streaming()) return;
             boolean confirmed=s.waitReset && s.resetReadback && value.solved();
             s.resetReadback=false;
@@ -204,6 +223,7 @@ final class Virtual {
         final Map<UUID,byte[]> readValues=new HashMap<>(), descriptions=new HashMap<>();
         final Map<BluetoothDevice,Integer> mtus=new HashMap<>();
         final ArrayDeque<byte[]> beforeSubscribe=new ArrayDeque<>(), queue=new ArrayDeque<>();
+        final Map<byte[],Boolean> turns=new HashMap<>();
         BluetoothGattServer server;
         BluetoothAdapter adapter;
         BluetoothLeAdvertiser radio;
@@ -211,6 +231,9 @@ final class Virtual {
         BluetoothGattCharacteristic notifyChar;
         AdvertiseCallback advert;
         boolean subscribed, auxSubscribed, waitReset, resetReadback, closing, namedBroadcast;
+        boolean warming, paced, hold, queried;
+        long sendAfter;
+        int burst;
         int epoch, mtu=23;
         long lastQuery=-1000;
         byte[] staged, inFlight, mtuBlocked, retrying;
@@ -242,7 +265,8 @@ final class Virtual {
             int generation=epoch;
             later(delay,() -> { if (epoch==generation) task.run(); });
         }
-        boolean streaming() { return subscribed && peer!=null && out.ready() && !closing; }
+        boolean streaming() { return subscribed && peer!=null && out.ready() && !closing && !hold; }
+        boolean gan3() { return gan && order==3; }
 
         void addText(BluetoothGattService svc,int uuid,String value) {
             characteristic(svc,shortId(uuid),R);
@@ -324,7 +348,8 @@ final class Virtual {
             // Only include a name the owner intentionally set to this profile.
             final boolean named=allowName && suggested.equals(adapter.getName());
             AdvertiseSettings settings=new AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setAdvertiseMode(order==2 ? AdvertiseSettings.ADVERTISE_MODE_BALANCED :
+                        AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .setConnectable(true).setTimeout(0).build();
             AdvertiseData.Builder data=new AdvertiseData.Builder().setIncludeDeviceName(named);
@@ -391,6 +416,10 @@ final class Virtual {
         void resetLink(boolean disconnect) {
             ++epoch;
             subscribed=waitReset=resetReadback=false;
+            warming=paced=queried=false;
+            sendAfter=0;
+            burst=0;
+            turns.clear();
             lastQuery=-1000;
             staged=retrying=mtuBlocked=null;
             queue.clear();
@@ -478,7 +507,8 @@ final class Virtual {
         @Override public void onCharacteristicReadRequest(BluetoothDevice d,int req,int off,BluetoothGattCharacteristic c) {
             post(() -> {
                 UUID u=c.getUuid();
-                byte[] data=compact && u.equals(layout.notify) ? out.snapshot() : readValues.get(u);
+                byte[] data=(gan3() || compact) && u.equals(layout.notify) ?
+                        (hold ? null : out.snapshot()) : readValues.get(u);
                 read(d,req,off,data);
             });
         }
@@ -559,16 +589,48 @@ final class Virtual {
             listener.onEvent("SUBSCRIBE");
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
+            if (gan3()) {
+                // Let the descriptor response settle. Turns during this short
+                // window are already in out's cube, never replay them twice.
+                warming=true;
+                laterEpoch(140,() -> {
+                    if (!subscribed || closing) return;
+                    warming=false;
+                    emit(out.initial(now()));
+                    drainEarly();
+                    laterEpoch(950,() -> {
+                        if (streaming() && !queried && burst==0 && !waitReset) {
+                            listener.onEvent("GAN_BASELINE");
+                            emit(out.snapshot());
+                        }
+                    });
+                });
+                return;
+            }
+            if (hold) return;
             if (gan) emit(out.initial(now()));
-            while (!beforeSubscribe.isEmpty() && !closing) process(beforeSubscribe.remove(),true);
+            drainEarly();
             if (!gan && !closing) laterEpoch(qiyi?800:750,() -> {
-                if (subscribed && !out.ready() && !closing) emit(out.initial(now()));
+                if (subscribed && !out.ready() && !closing && !hold) emit(out.initial(now()));
+            });
+        }
+
+        void drainEarly() {
+            while (!beforeSubscribe.isEmpty() && !closing) process(beforeSubscribe.remove(),true);
+        }
+
+        void settle() {
+            int ticket=++burst;
+            laterEpoch(500,() -> {
+                if (ticket!=burst || !streaming() || waitReset || !queue.isEmpty()) return;
+                listener.onEvent("GAN_SETTLE");
+                emit(out.snapshot());
             });
         }
 
         void receive(byte[] frame) {
             listener.onEvent("RX");
-            if (subscribed) process(frame,false);
+            if (subscribed && !warming && !hold) process(frame,false);
             else if (beforeSubscribe.size()<16) beforeSubscribe.add(frame);
             else { listener.onEvent("QUEUE_FULL"); disconnect("订阅前指令过多，请重新连接"); }
         }
@@ -576,6 +638,13 @@ final class Virtual {
         void process(byte[] frame,boolean early) {
             OutputCodec.Reply reply=out.command(frame,now());
             if (reply.ignored) { listener.onEvent("RX_INVALID"); return; }
+            if (gan3()) {
+                listener.onEvent("GAN_REQUEST");
+                if (reply.stateQuery) {
+                    queried=true;
+                    listener.onEvent("GAN_STATE_QUERY");
+                }
+            }
             if (reply.close) { disconnect("平板请求断开"); return; }
             emit(reply.data);
             if (closing) return;
@@ -612,6 +681,14 @@ final class Virtual {
         @SuppressWarnings("deprecation")
         void pump() {
             if (!subscribed || closing || peer==null || inFlight!=null || queue.isEmpty()) return;
+            long delay=sendAfter-now();
+            if (gan3() && delay>0) {
+                if (!paced) {
+                    paced=true;
+                    laterEpoch(delay,() -> { paced=false; pump(); });
+                }
+                return;
+            }
             final byte[] f=queue.peek();
             if (mtu<f.length+3) {
                 // QiYi has no application-level fragments. Never truncate a 48-
@@ -640,6 +717,7 @@ final class Virtual {
                 return;
             }
             retrying=null;
+            if (gan3()) sendAfter=now()+20;
             inFlight=queue.remove();
             later(2500,() -> { if (inFlight==f) txFailure(); });
         }
@@ -651,9 +729,11 @@ final class Virtual {
         @Override public void onNotificationSent(BluetoothDevice d,int status) {
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
+                boolean turn=turns.remove(inFlight)!=null;
                 inFlight=null;
                 if (status!=GATT_SUCCESS) { txFailure(); return; }
                 listener.onEvent("TX");
+                if (turn) listener.onEvent("MOVE_TX");
                 pump();
             });
         }

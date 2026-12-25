@@ -9,7 +9,7 @@ const defs={
  qiyi:['奇艺','Smart Player Pro','#009570','#EAFAF4','#77edd3','#22c99a','#069478']
 };
 let current=null;
-let lastArt='',lastNet='',lastDevices='',lastOrder=0;
+let lastArt='',lastNet='',lastDevices='',lastOrder=0,lastSearch,connectAfter=0;
 function tile(id,order){
  let parts='',palette=defs[id];
  const face=(x,y,ax,ay,bx,by,color)=>{
@@ -65,6 +65,10 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    sentTicket=current.ticket;
    approveButton.disabled=rejectButton.disabled=true;
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
+ }else if(cmd==='replace'){
+   if(!current||!current.running||current.approval||current.writing||b.disabled)return;
+   connectAfter=performance.now()+450;
+   b.disabled=true;send(cmd,String(current.session));
  }else send(cmd);
 });
 function drawNet(f,order){
@@ -79,22 +83,51 @@ function drawNet(f,order){
   $('net').appendChild(face);
  });
 }
-function choices(list){
- const key=JSON.stringify(list.map(d=>[d.address,d.known,d.name]));
+function choices(list,v){
+ // Scan order stays stable while the signal refreshes. The native side also
+ // rechecks each opaque token so a delayed tap cannot connect another cube.
+ const key=JSON.stringify([v.brand,v.order,v.app,v.solo,list.map(d=>
+   [d.id,d.known,d.name,d.tail,d.available,d.brand,d.order,d.target])]);
  const wrap=$('devices');
  if(key!==lastDevices){
   lastDevices=key;wrap.textContent='';
   for(let d of list){
-   const b=document.createElement('button');b.className='device';b.textContent=d.name;
-   const s=document.createElement('span');b.appendChild(s);
-   b.onclick=()=>{b.disabled=true;send('connect',d.address)};wrap.appendChild(b);
+   const compatible=d.brand===v.brand&&d.order===v.order;
+   const b=document.createElement('button');b.className='device'+(compatible?'':' other');
+   const top=document.createElement('span');top.className='row';
+   const label=document.createElement('span');label.className='label';label.textContent=d.name;
+   top.appendChild(label);
+   if(d.known){
+    const known=document.createElement('span');known.className='known';known.textContent='上次同步';
+    top.appendChild(known);
+   }
+   b.appendChild(top);
+   const meta=document.createElement('span');meta.className='meta';
+   b.appendChild(meta);
+   const act=document.createElement('span');act.className='act';
+   const to=d.target===d.brand?'本机验转':defs[d.target][1];
+   act.textContent=!d.available?'暂不可连接，请唤醒或断开其他设备':compatible?'连接这只魔方 ›':
+    '切换组合 · '+defs[d.brand][0]+' → '+to+(v.solo&&d.target!==d.brand?'（单机）':'')+' ›';
+   b.appendChild(act);b.disabled=!d.available;
+   b.onclick=()=>{
+     if(b.disabled || !current || current.phase!=='SCAN')return;
+     if(performance.now()<connectAfter)return;
+     if(!compatible)connectAfter=performance.now()+450;
+     b.disabled=true;send(compatible?'connect':'nearby',d.id);
+   };
+   wrap.appendChild(b);
   }
  }
- list.forEach((d,i)=>{wrap.children[i].lastChild.textContent=(d.known?'上次连接 · ':'')+d.rssi+' dBm　连接 ›'});
+ list.forEach((d,i)=>{
+  const model=(d.name==='GAN'?'GAN（按三阶试连）':defs[d.brand][0]+(d.order===2?'二阶':'三阶'));
+  const signal=d.rssi===127?'信号未知':d.rssi+' dBm';
+  const text=model+' · 尾号 '+d.tail+' · '+signal;
+  const e=wrap.children[i].children[1];if(e.textContent!==text)e.textContent=text;
+ });
 }
 function syncPanel(v){
  const local=v.localReset===true;
- const available=v.running&&v.ready;
+ const available=v.running&&v.ready&&!v.recovering;
  const prompt=available&&v.approval;
  const fresh=prompt&&($('approve').hidden||promptTicket!==v.ticket);
  if(!prompt||fresh){
@@ -123,7 +156,7 @@ function syncPanel(v){
    rejectButton.disabled=inFlight;
    if(fresh)$('approve').scrollIntoView({block:'center'});
  }
- document.querySelector('[data-cmd=refresh]').disabled=prompt||v.writing;
+ document.querySelector('[data-cmd=refresh]').disabled=prompt||v.writing||!!v.recovering;
  show('reset',!prompt&&!!v.reset);txt('reset',v.reset||'');
 }
 window.update=function(v){
@@ -139,7 +172,7 @@ window.update=function(v){
  let first=v.ready, second=['ADVERTISING','CONNECTED','SUBSCRIBED'].includes(v.stage),third=v.stage==='SUBSCRIBED';
  let caps={ON:'蓝牙已开启',NONE:'无蓝牙',OFF:'蓝牙已关闭',PERMISSION:'检查权限',SCAN_ONLY:'仅可接收'};
  txt('bt',caps[v.cap]||'检测中');$('ble').dataset.on=v.cap;
- $('ble').onclick=()=>send(v.cap==='PERMISSION'?'permissions':'settings');
+ $('ble').onclick=()=>send(v.cap==='PERMISSION'||v.permissionHint?'permissions':'settings');
  txt('mode',(two?'二阶实验':'三阶')+' · '+(alone?'单机验转':direct?'同品牌直连':(r?'手机转译中':'手机转译')+(a==='moyu'?' · '+v.profile:'')));
  txt('left',defs[c][0]);txt('right',alone?'本机验转':defs[a][1]);
  document.querySelector('.hero').classList.toggle('long',!alone&&a==='qiyi');hero(c,a,alone,v.order);
@@ -155,19 +188,36 @@ window.update=function(v){
  }
  lastOrder=v.order;
  for(let p of ['A','B'])$(p.toLowerCase()).setAttribute('aria-pressed',String(p===v.profile));
- show('start',!direct);$('start').disabled=r||direct;txt('start','搜索'+(c==='gan'?' GAN ':defs[c][0])+'魔方');
+ show('start',!direct);$('start').disabled=r||direct;txt('start','搜索附近魔方');
  txt('solo',direct?'单机验转实体魔方':'单机验转');
- txt('hint',r?'停止后可更换组合，连接摘要保留至下一次搜索。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
+ txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
  const phases={SCAN:'选择附近的魔方',CONNECT:'正在连接实体',SYNC:'读取实体状态',RUN:two?'二阶跟转已就绪':'已同步实体魔方',RECONNECT:'等待实体重连'};
  const stages={OFF:'等待实体同步',STARTING:'正在开启广播',ADVERTISING:'广播已开启',CONNECTED:'平板正在连接',SUBSCRIBED:'平板已订阅',ERROR:'广播未就绪'};
- txt('phase',phases[v.phase]||'手机蓝牙');txt('battery',v.battery>=0?'电量 '+v.battery+'%':'');
+ txt('phase',v.recovering?'正在重读二阶图案':phases[v.phase]||'手机蓝牙');txt('battery',v.battery>=0?'电量 '+v.battery+'%':'');
  txt('detail',first?'':v.detail||'请将魔方放在手机旁，转动几下唤醒。');show('detail',!first);
- choices(v.devices||[]);show('rescan',v.phase==='SCAN'&&v.devices.length===0);show('state',r&&first);
+ const scanning=r&&v.phase==='SCAN',list=scanning?v.devices||[]:[];
+ choices(list,v);show('scanBar',scanning);show('back',scanning);show('state',r&&first);
+ txt('found','附近魔方 · '+list.length+' 只');
+ const selected=r&&!scanning&&v.selected;
+ show('chosen',!!selected);txt('chosen',selected?selected.name+' · 尾号 '+selected.tail:'');
+ show('replace',r&&!scanning);
+ $('replace').disabled=$('rescan').disabled=!!v.approval||!!v.writing;
+ if(scanning&&lastSearch!==v.session){
+   lastSearch=v.session;$('search').scrollIntoView({block:'start'});
+ }
  show('loop',first&&alone&&v.checked>=0);
  if(first&&alone&&v.checked>=0)txt('loop',v.fault?'本机回放发现差异，请停止测试并保存摘要。':defs[a][1]+(two?' 实验报文':' 协议')+' · 本机核对 '+v.checked+' / '+v.turns+' 步。未连接平板。');
  if(first){drawNet(v.faces,v.order);txt('moves',v.moves.length?v.moves.join('  '):'等待转动');txt('turns',v.turns);txt('sent',alone?'本机计数':'通知 '+v.tx+' 次');txt('solved',v.solved?'记录为已复原':'记录为未复原')}
  show('out',first&&!alone);txt('stage',stages[v.stage]||v.stage);txt('outInfo',v.outDetail);
- show('retry',!third&&!v.writing&&!v.approval&&v.stage!=='STARTING');
+ if(v.recovering){
+    txt('how','请短暂停手，正在原连接上重新读取状态。');
+    txt('solved','等待核对');txt('moves','图案暂未更新');txt('outInfo','等待实体状态，暂缓转译。');
+ }else if(third&&a==='gan'&&!two){
+    const commands=v.ganCommands||0;
+    txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
+      (!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
+ }
+ show('retry',!third&&!v.recovering&&!v.writing&&!v.approval&&v.stage!=='STARTING');
  syncPanel(v);
  const supplied=v.alias||v.suggestion;
  const alias=supplied||(two?(a==='gan'?'GAN251Ui_XXXX':'WCU_MY22_XXXX'):'');
@@ -175,6 +225,7 @@ window.update=function(v){
  show('alias',!!alias);txt('alias',alias);
  document.querySelector('[data-cmd=copy]').hidden=!supplied;
  txt('nameHint',(two?'二阶试验名称。':'')+(!supplied?'上方仅为示例，请等待实际建议名。':v.match?'蓝牙名已匹配。改名后请重新开启广播。':'平板搜不到时，可临时将手机蓝牙名改为上方名称。测试后请恢复原名。'));
- txt('msg',v.phase==='ERROR'?v.detail:v.note||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机验转。':''));
+ const notice=[v.note,v.permissionHint].filter(Boolean).join(' ');
+ txt('msg',v.phase==='ERROR'?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机验转。':''));
  txt('health',v.health||'离线检查转动码，无需魔方');$('report').disabled=!v.lastTest&&!v.health;
 };

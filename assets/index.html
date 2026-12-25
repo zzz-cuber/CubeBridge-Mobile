@@ -34,8 +34,15 @@
 <section id="running" hidden>
  <section class="box" id="search">
   <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
-  <p id="detail"></p><div id="devices"></div>
-  <button id="rescan" class="link" data-cmd="stop">返回重新选择</button>
+  <div id="chosen" hidden></div>
+  <p id="detail"></p>
+  <div id="scanBar" class="row" hidden>
+   <span id="found" role="status"></span>
+   <button id="rescan" class="link" data-cmd="replace">重新搜索</button>
+  </div>
+  <div id="devices"></div>
+  <button id="back" class="link" data-cmd="stop" hidden>返回选择品牌和 App</button>
+  <button id="replace" class="light" data-cmd="replace" hidden>断开并换一只</button>
   <div class="row" id="syncRow" hidden>
    <span id="syncHint"></span>
    <button id="sync" class="light" data-cmd="reset" disabled>复原同步</button>
@@ -73,7 +80,10 @@
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <details><summary>如何测试和排查连接问题</summary>
- <p>先断开魔方与其他 App 的连接，手机旁只唤醒一只。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
+ <p>二阶丢步时会先在原连接上更新图案。看到“正在重读”请停手，恢复后核对实物，漏步不会补算。连续重连仍失败会暂停，请先保存连接摘要。</p>
+ <p>转到魔方星球时，请进入魔方练习，转 R、U、U′、R′。转动通知计数表示手机蓝牙已发送，实际跟转请看练习页。异常时点“查看连接摘要”。</p>
+ <p>先断开魔方与其他 App 的连接，转动几下唤醒。列表会显示附近能识别的二阶、三阶魔方。按名称和地址尾号区分，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
+ <p>换魔方时点“断开并换一只”。手机会停止之前的实体重连和虚拟魔方广播，再搜索附近的魔方。点“切换组合”只调整组合，核对后请再点连接。如需指定其他目标 App，请返回选择。换好后，平板也要重新连接。</p>
  <p>需要复原同步时，请先把实物六面复原，停手两秒，点“复原同步”，查看提示再确认。魔域二阶仅校准当前连接的起点，断开后需重新核对。GAN 二阶和三阶确认后会写回实物并回读，请等待结果。</p>
  <p>二阶按 U、R、F 三轴记录转动。请连续试 R、R′、U、U′、F、F′，核对这六步后是否回到原状。</p>
  <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。三阶可试 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
@@ -83,7 +93,7 @@
  <button class="link" data-cmd="permissions">检查本机权限</button>
  </details>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.1　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.3　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

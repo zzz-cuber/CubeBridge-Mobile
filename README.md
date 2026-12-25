@@ -1,20 +1,35 @@
 # CubeBridge Mobile · 魔友测试版
 
-**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.1
+**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.3
 
 用安卓手机连接智能魔方，把转动转成另一个品牌的蓝牙消息，让平板或第二部手机上的原厂 App 尝试跟转。没有第二台设备也能做单机验转。无需开发板、电脑或热点。
 
-> **这次新增 GAN 251 UI 和魔域威魄 V5 AI 二阶实验，手机端可直接发起复原同步。** 已完成公开记录回放、离线测试和界面检查。真实手机广播、原厂 App 识别、跟转及复原写回仍需魔友实测。请在普通练习模式下测试，避免绑定和升级固件。
+**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.3/CubeBridge-Mobile-0.2.0-beta.3.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.3/CubeBridge-Mobile-0.2.0-beta.3-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.3)
+
+> **这次重点复测二阶掉线和魔域三阶转魔方星球。** 连接、换方和回连逻辑已做模拟测试。安卓真机、官方 App 识别、跟转及复原写回仍需实测。请用练习模式，不要绑定或升级固件。
+
+## 本版复测
+
+- 二阶丢步时先在原连接上重读图案，最多尝试三次，不补算漏掉的步数。重读期间暂缓转译和复原同步。实体断开时按 1、2、4、8 秒间隔重试，稳定运行 30 秒后恢复重试额度。反复失败时停止自动重连，先保存摘要再重新搜索。
+- 三阶魔域转魔方星球，订阅后分开发送初始状态和转动，停手后补发当前图案。请在练习页逐步核对。“已发”按手机系统回调统计，无法确认官方 App 是否正确显示。实测步骤见 [连接复测](docs/retest.txt)。
+
+<img src="docs/gan-recovering.png" width="245" alt="二阶重读图案的模拟界面"> <img src="docs/gan-live.png" width="245" alt="魔域转魔方星球的通知统计模拟界面">
+
+以上两张图均为模拟示例。
+
+## 换一只魔方
+
+1. 点 **断开并换一只**。旧连接和重连任务会停止，手机停止广播并搜索附近魔方。只想断开请点 **停止并释放蓝牙**。
+2. 唤醒想用的魔方。列表显示扫描到且可识别的二、三阶魔方。同名设备按地址分开，核对尾号、品牌和阶数后再连接。信号强弱仅供参考。同名同尾号时会显示更长的尾号，必要时增加序号。
+3. 需要跨品牌或换阶数时，先点 **切换组合**，核对后再点 **连接这只魔方**。需要其他目标 App 可返回选择。双设备模式下，平板也要重新连接。
+
+<img src="docs/nearby.png" alt="同名与跨品牌魔方的扫描列表，模拟数据" width="250">
 
 ## 下载与安装
 
-| 文件 | 用途 |
-| --- | --- |
-| **[完整魔友测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.1/CubeBridge-Mobile-0.2.0-beta.1.zip)** | 推荐首次体验。含 APK、快速上手、五页图文说明、反馈模板、文件校验值、源码与许可 |
-| [安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.1/CubeBridge-Mobile-0.2.0-beta.1.apk) | 直接安装，沿用旧版签名，内部版本号升至 3 |
-| [图文说明 PDF](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.1/CubeBridge-Mobile-Guide.pdf) | 图解阶数选择、六步验转、双设备转译、复原同步及问题排查 |
+本版支持从原签名的 0.2.0-beta.1 和 beta.2 覆盖安装。请先停止旧版转译，在安卓中转手机上打开新版 APK。
 
-[本版发布页及校验文件](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.1) · [反馈模板](docs/feedback.txt) · [提交测试结果](https://github.com/zzz-cuber/CubeBridge-Mobile/issues/new) · [上一测试版](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.1.0-beta.1)
+完整测试包包含内部版本号 5 的 APK、[操作说明](docs/quickstart.txt)、[上一版基础操作图解](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
 
 只在转译手机上安装 APK。可安装安卓应用的鸿蒙机型需要实测，iPhone 和 iPad 无法安装本 APK。若系统拦截，请保留防护并记下提示。GitHub 自动生成的 Source code 仅含源码。
 
@@ -37,7 +52,7 @@
 | GAN Gen2 / 3 / 4 | 直连 | 转译待测 | 转译待测 |
 | 奇艺 QY-QYSC 系列 | 转译待测 | 转译待测 | 直连 |
 
-同品牌请直接从官方 App 连接实物。首次使用默认三阶。手机按阶数和来源品牌分别标记上次同步成功的设备，仍需手动点选。切换前先停止并释放蓝牙。
+同品牌请直接从官方 App 连接实物。首次使用默认三阶。手机按阶数和来源品牌分别标记上次同步成功的设备，仍需手动点选。需要更换实物可直接点“断开并换一只”。
 
 ## 第一次怎么试
 
@@ -71,7 +86,7 @@
 
 本 Android 版由 **z的三次方** 制作。原项目版权、协议参考和修改说明见 [来源与许可](THIRD_PARTY_NOTICES.md)。本项目为独立的兼容性测试，与各品牌及官方 App 无隶属关系。请保留原有版权、署名和许可信息。
 
-可在 [GitHub 发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.1) 核对文件 SHA-256。此版沿用 0.1.0 的 APK 签名，证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
+可在本地测试包的 SHA256SUMS.txt 核对文件 SHA-256。此版沿用 0.1.0 的 APK 签名，证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
 
 ## 代码结构
 
@@ -89,7 +104,7 @@
 .\build.ps1 -Test
 ~~~
 
-脚本用 aapt2、javac、D8、zipalign 和 apksigner 构建。APK 在 release 中。-Test 执行 tests 下主机回放，包括独立参考帧、八条跨品牌组合和本机核对。前端另可在有 Node.js 和 Playwright Chromium 的环境中运行 node qa/ui-check.cjs。可用环境变量 CB_BROWSER 指向本机的 Chromium。
+脚本用 aapt2、javac、D8、zipalign 和 apksigner 构建。APK 在 release 中。-Test 执行 tests 下主机回放，包括独立参考帧、八条跨品牌组合和本机核对。运行 .\qa\ble\run.ps1 可用 JDK 和模拟蓝牙回调分别测试实体与广播两端。模拟类不进入 APK。前端另可在有 Node.js 和 Playwright Chromium 的环境中运行 node qa/ui-check.cjs。可用环境变量 CB_BROWSER 指向本机的 Chromium。
 
 首次构建会将新生成的签名材料单独存放于当前 Windows 用户主目录 .cubebridge-mobile，口令按 Windows 用户保护。请自行妥善保管，不随分发包提供。其他电脑重建默认采用不同签名，无法直接覆盖已安装的原测试版。
 

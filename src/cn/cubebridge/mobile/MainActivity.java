@@ -106,7 +106,13 @@ public final class MainActivity extends Activity {
                 boolean match=suggestion.equals(cachedAlias);
                 v.put("match",match).put("suggestion",suggestion);
             }else suggestion="";
-            v.put("cap",cap).put("health",health);
+            String permissionHint="";
+            if(cap.equals("PERMISSION"))permissionHint=Build.VERSION.SDK_INT>=31 ?
+                    "搜索前需允许“附近设备”。可点右上角检查权限。" :
+                    "搜索前需允许定位权限并打开定位开关。可点右上角检查权限。";
+            else if(Build.VERSION.SDK_INT>=31 && needAlias && !permitted(Manifest.permission.BLUETOOTH_ADVERTISE))
+                permissionHint="对外广播还需授予附近设备权限。可点右上角检查权限。";
+            v.put("cap",cap).put("permissionHint",permissionHint).put("health",health);
             String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
             web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
         }catch(Exception e){toast("暂时无法更新画面，请回到应用重试。");}
@@ -176,7 +182,12 @@ public final class MainActivity extends Activity {
                 break;
             case "start":scan(false,true);break;
             case "solo":scan(true,true);break;
+            case "nearby":service.selectNearby(argument);break;
             case "connect":service.connect(argument);break;
+            case "replace":
+                boolean solo=service.soloMode();
+                if(!asking && service.releaseForSearch(argument))scan(solo,true);
+                break;
             case "stop":service.stop();break;
             case "retry":service.retryOutput();break;
             case "refresh":service.refresh();break;

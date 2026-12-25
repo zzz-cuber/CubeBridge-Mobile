@@ -51,18 +51,72 @@ async function run(){
   assert.deepEqual(await lastCommand(),['select','moyu|gan|B|3']);
   await paint({});await page.locator('#solo').tap();await page.locator('#start').tap();
   assert.deepEqual(await page.evaluate(()=>commands.slice(-2)),[['solo',''],['start','']]);
-  await paint({running:true,phase:'SCAN',devices:[{name:'WCU_MY32_1234',address:'example',known:true,rssi:-51}]});
+  const devices=[
+   {id:'7-1',name:'WCU_MY32_1234',brand:'moyu',order:3,target:'gan',known:true,tail:'1234',available:true,rssi:-51},
+   {id:'7-2',name:'WCU_MY32_1234',brand:'moyu',order:3,target:'gan',known:false,tail:'5F89',available:true,rssi:-66},
+   {id:'7-3',name:'GAN251Ui_0102',brand:'gan',order:2,target:'moyu',known:true,tail:'0102',available:true,rssi:-64},
+   {id:'7-4',name:'QY-QYSC-S-<img>',brand:'qiyi',order:3,target:'gan',known:false,tail:'F121',available:false,rssi:127}
+  ];
+  const search={running:true,phase:'SCAN',devices,session:'7'};
+  await paint(search);
   assert.equal(await page.locator('#sync').isVisible(),false);
   assert.equal(await page.locator('#order2').isDisabled(),true);
-  await snap('select');await page.locator('.device').tap();
-  assert.deepEqual(await page.evaluate(()=>commands.pop()),['connect','example']);
-  const live={running:true,phase:'RUN',stage:'SUBSCRIBED',ready:true,battery:85,turns:4,checked:4,tx:7,
+  assert.equal(await page.locator('.device').count(),4);
+  const row=i=>page.locator('.device').nth(i);
+  assert.match(await row(0).innerText(),/上次同步/);
+  assert.match(await row(1).innerText(),/5F89/);
+  assert.match(await row(2).innerText(),/GAN二阶/);
+  assert.match(await row(2).innerText(),/切换组合.*WCU CUBE/);
+  assert.equal(await row(3).isDisabled(),true);
+  assert.equal(await page.locator('.device img').count(),0);
+  assert.equal(await page.locator('#rescan').isVisible(),true);
+  await paint({...search,devices:devices.map(d=>({...d,name:d.name.replace('<img>','89AB')}))});
+  await snap('select');
+  const labels=['AA1234 #1','AA1234 #2'];
+  await paint({...search,devices:devices.slice(0,2).map((d,i)=>({...d,tail:labels[i]}))});
+  for(let i=0;i<2;i++)assert((await row(i).innerText()).includes(labels[i]));
+  await row(1).tap();
+  assert.deepEqual(await lastCommand(),['connect','7-2']);
+  await paint({...search,phase:'CONNECT',selected:{name:devices[1].name,tail:labels[1]}});
+  assert((await page.locator('#chosen').innerText()).includes(labels[1]));
+  await paint({...search,devices:devices.map(d=>({...d,rssi:-75}))});
+  assert.match(await row(1).innerText(),/-75 dBm/);
+  await row(1).tap();
+  assert.deepEqual(await lastCommand(),['connect','7-2']);
+  await row(2).tap();
+  assert.deepEqual(await lastCommand(),['nearby','7-3']);
+  await paint({...search,...two,brand:'gan',app:'moyu',devices:[{...devices[2],id:'8-3'}]});
+  assert.match(await row(0).innerText(),/连接这只魔方/);
+  const before=await page.evaluate(()=>commands.length);
+  await row(0).evaluate(b=>b.click());
+  assert.equal(await page.evaluate(()=>commands.length),before);
+  await page.waitForTimeout(500);
+  await row(0).tap();
+  assert.deepEqual(await lastCommand(),['connect','8-3']);
+  await paint({...search,devices:[]});await page.locator('#rescan').tap();
+  assert.deepEqual(await lastCommand(),['replace','7']);
+  await page.locator('#back').tap();assert.deepEqual(await lastCommand(),['stop','']);
+  await paint({cap:'PERMISSION',permissionHint:'请允许附近设备权限。'});
+  assert.match(await page.locator('#msg').innerText(),/附近设备/);
+  await page.locator('#ble').tap();assert.deepEqual(await lastCommand(),['permissions','']);
+  const live={running:true,session:'9',selected:{name:'WCU_MY32_1234',tail:'5F89'},phase:'RUN',stage:'SUBSCRIBED',ready:true,battery:85,turns:4,checked:4,tx:7,
      faces:'URFDLB'.split('').map(c=>c.repeat(9)).join(''),solved:true,moves:['R','R′','U','U′'],outDetail:'平板已订阅，MTU 247',lastTest:true};
-  await paint(live);await snap('connected');assert.equal(await page.locator('.face i').count(),54);
+  for(const phase of ['CONNECT','SYNC','RUN','RECONNECT']){
+    await paint({...live,phase,ready:phase==='RUN'});
+    assert.match(await page.locator('#chosen').innerText(),/5F89/);
+    assert.equal(await page.locator('#replace').isVisible(),true);
+    await page.locator('#replace').tap();
+    assert.deepEqual(await lastCommand(),['replace','9']);
+  }
+  await paint({...live,linkMoves:4,ganCommands:2});await snap('connected');assert.equal(await page.locator('.face i').count(),54);
+  assert.match(await page.locator('#outInfo').innerText(),/4 条转动通知，收到 2 条有效指令/);
+  await paint({...live,linkMoves:4,ganCommands:0,ganInvalid:3});
+  assert.match(await page.locator('#outInfo').innerText(),/未识别指令/);
   assert.equal(await page.locator('#sync').isEnabled(),true);
   await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
   await paint({...live,approval:true,fromPhone:true,ticket:33});
   assert.equal(await approval.isDisabled(),true);
+  assert.equal(await page.locator('#replace').isDisabled(),true);
   await snap('confirm');
   assert.match(await page.locator('#prompt').innerText(),/写回魔方芯片/);
   await approval.tap();
@@ -72,14 +126,29 @@ async function run(){
   await paint({...live,writing:true,reset:'等待回读'});
   assert.equal(await page.locator('#sync').isVisible(),false);
   assert.equal(await page.locator('#reset').innerText(),'等待回读');
+  assert.equal(await page.locator('#replace').isDisabled(),true);
+  await page.locator('#stop').tap();
+  assert.deepEqual(await lastCommand(),['stop','']);
+  await paint({note:'已断开，复原写回结果未确认。请重新连接并核对实物。',lastTest:true,
+    cap:'PERMISSION',permissionHint:'请允许附近设备权限。'});
+  assert.match(await page.locator('#msg').innerText(),/写回结果未确认.*附近设备/);
+  assert(await page.locator('#report').isEnabled());
   await paint({...live,solo:true,stage:'OFF'});await snap('single');
   assert(!(await page.locator('#out').isVisible()));assert(!(await page.locator('#aliasCard').isVisible()));
   await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
   await paint({...live,approval:true,ticket:34});
   assert.match(await page.locator('#syncTitle').innerText(),/平板请求/);
   await cancel.tap();assert.deepEqual(await lastCommand(),['reject','34']);
-  const twoLive={...live,...two,solo:true,stage:'OFF',turns:6,checked:6,moves:['R','R′','U','U′','F','F′'],faces:'UUUURRRRFFFFDDDDLLLLBBBB'};
+  const twoLive={...live,...two,selected:{name:'WCU_MY22_1234',tail:'5F89'},solo:true,stage:'OFF',turns:6,checked:6,moves:['R','R′','U','U′','F','F′'],faces:'UUUURRRRFFFFDDDDLLLLBBBB'};
+  await paint({...twoLive,selected:{name:'GAN251Ui_1234',tail:'5F89'},brand:'gan',app:'moyu',solo:false,stage:'SUBSCRIBED',recovering:true});
+  assert.match(await page.locator('#phase').innerText(),/正在重读/);
+  assert.equal(await page.locator('#sync').isVisible(),false);
+  assert.equal(await page.locator('[data-cmd=refresh]').isDisabled(),true);
+  assert.equal(await page.locator('#replace').isEnabled(),true);
+  assert.match(await page.locator('#outInfo').innerText(),/暂缓转译/);
+  await snap('recovering');
   await paint(twoLive);await snap('twoLive');
+  assert.equal(await page.locator('[data-cmd=refresh]').isEnabled(),true);
   assert.equal(await page.locator('.face i').count(),24);
   assert.match(await page.locator('#loop').innerText(),/6 \/ 6/);
   assert.match(await page.locator('#syncHint').innerText(),/不写入实物/);
@@ -121,6 +190,8 @@ async function run(){
      assert.equal(await page.locator('#order'+order).getAttribute('aria-pressed'),'true');
    }
    if(width===320)await snap('narrow');
+   await paint({...search,devices:[...devices,{...devices[1],id:'7-5',name:'GAN'+'9'.repeat(45)}]});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'scan overflow '+width);
    for(const state of [live,twoLive]){
      await paint({...state,approval:true,fromPhone:true,ticket:52});
      assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'confirmation overflow '+width);
@@ -129,7 +200,7 @@ async function run(){
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, scan, profile, errors, ticketed reset, zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, 5 scan layouts, duplicate names, switch, reconnect, permissions, profile, errors, ticketed reset, zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});
