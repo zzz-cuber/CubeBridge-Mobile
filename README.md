@@ -2,7 +2,7 @@
 
 [![APK 和 ZIP 累计下载次数](https://raw.githubusercontent.com/zzz-cuber/CubeBridge-Mobile/download-badge/downloads.svg)](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
 
-**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.5
+**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.6
 
 **手里是 GAN 智能魔方，想用奇艺的 Smart Player Pro 练习，怎么搜都搜不到？**
 
@@ -12,7 +12,9 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 **不用买开发板，也不用电脑或热点。** 只在负责中转的安卓手机上安装 CubeBridge Mobile。另一台可以是手机、平板，或其他能运行原厂 App 并通过蓝牙连接智能魔方的设备。
 
-**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/CubeBridge-Mobile-0.2.0-beta.5.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/CubeBridge-Mobile-0.2.0-beta.5-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.5)
+**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.6/CubeBridge-Mobile-0.2.0-beta.6.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.6/CubeBridge-Mobile-0.2.0-beta.6-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.6)
+
+> **认准原始发布者 [z的三次方（zzz-cuber）](https://github.com/zzz-cuber)**　安装后打开底部的「关于作者、签名与开源许可」，核对发布证书与版本。本次发布为 **beta.6 · 构建 9**。[查看安装包核对方法](#来源与版本核对)
 
 ## 能用它做什么？
 
@@ -78,7 +80,23 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 ## 本版复测与排查
 
-本版重点复测三阶 GAN 转 WCU CUBE 时，练习中途 WCU 断开、手机步数仍在增加的问题。已完成电脑模拟测试，仍需魔友使用真实设备验证。
+### 二阶 GAN 251 UI 转 WCU CUBE，静置后平板掉线
+
+**beta.6 重点复测。** 已经连上并能跟转时，保留之前成功的方案、识别选项和蓝牙名。打开练习页，先做 R、R′，停手 3 分钟，再做 R、R′、U、U′、F、F′。手机和平板都保持亮屏，先测前台静置。详见 [连接复测](docs/retest.txt)。
+
+若平板掉线、手机实体步数仍增加，先点 **查看连接摘要 → 复制摘要**，再按手机状态操作。
+
+| 手机提示 | 恢复方法 |
+| --- | --- |
+| 广播已开启 | 在平板退出 WCU 设备列表，再进入、刷新，认准本次 WCU_MY22 尾号。仍找不到时，在手机点「重新开启广播」，等广播恢复后再刷新。 |
+| WCU 已订阅，但平板已断开 | 在手机点「只重开 WCU 广播」并确认。实体连接和步数保留，平板需重新连接。 |
+| WCU 通知等待中 | 先短暂停手。若提示迟迟不消失，请保存摘要和等待时长。 |
+
+重新连上后核对当前图案和下一步。仅为重连无需复原同步。断开期间的动作不能补成完整计时记录。
+
+<img src="docs/my22-reconnect.png" width="265" alt="二阶 WCU 断开后手机恢复广播的模拟界面">
+
+新版减少静置时重复发送相同图案，蓝牙忙碌时排队等待，处理迟到的发送回调，并在目标设备断开后尝试恢复广播。二阶输出在电脑上模拟了 Android API 26、33、35 和 A、B 两种方案，每组 3,600 步。真实 iPad 能否持续跟转仍需复测。
 
 ### 三阶 GAN 转 WCU CUBE
 
@@ -113,11 +131,11 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 ## 安装与更新说明
 
-首页徽章汇总所有公开版本（含测试版）的 APK 和 ZIP 附件下载次数。重复下载会累计，说明书和校验文件不计入。数据约每 30 分钟更新一次。
+旧版安装包和魔友测试包已从本仓库的公开下载列表下架。历史源码和许可仍可查阅。首页徽章保留下架时的 APK 和 ZIP 下载次数，并累计公开版本的下载次数，约每 30 分钟更新。重复下载会累计，说明书和校验文件不计入。
 
-已安装同签名的 0.2.0-beta.1 至 beta.4 时，请先停止转译，再在安卓中转手机上打开新版 APK 覆盖安装。
+已安装同签名的旧版或 beta.6 内测构建 8 时，先停止转译，再在安卓手机上打开新版 APK 覆盖安装。
 
-完整测试包包含内部版本号 7 的 APK、[操作说明](docs/quickstart.txt)、[基础操作图解（沿用 beta.2）](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
+完整测试包包含内部版本号 9 的 APK、[操作说明](docs/quickstart.txt)、[上一版基础操作图解](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
 
 只在转译手机上安装 APK。可安装安卓应用的鸿蒙机型需要实测，iPhone 和 iPad 无法安装本 APK。若系统拦截，请保留防护并记下提示。GitHub 自动生成的 Source code 仅含源码。
 
@@ -135,13 +153,19 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 ## 来源与版本核对
 
-本 Android 版由 **z的三次方** 制作。原项目版权、协议参考和修改说明见 [来源与许可](THIRD_PARTY_NOTICES.md)。本项目为独立的兼容性测试，与各品牌及官方 App 无隶属关系。请保留原有版权、署名和许可信息。
+**CubeBridge Mobile · Android 版移植与开发　z的三次方（[zzz-cuber](https://github.com/zzz-cuber)）**
 
-可用[发行版校验文件](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.5/SHA256SUMS.txt)核对 APK 和完整 ZIP 的 SHA-256。此版沿用 0.1.0 的 APK 签名，证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
+本应用基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（GPL-3.0-only）。原项目版权、协议参考和修改说明见[来源与许可](THIRD_PARTY_NOTICES.md)。本项目独立开发，与各品牌及官方 App 无隶属关系。
+
+欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
+
+1. **安装前**　请从 [zzz-cuber/CubeBridge-Mobile 发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 获取 APK。收到转发包时，可用可信来源的[离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.6/CubeBridge-Mobile-apk-check.html)比对 APK，或对照[发布文件摘要](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.6/SHA256SUMS.txt)核对下载的文件。请独立获取校验依据，避免文件与核对页同时被人替换。
+2. **安装后**　在软件底部点「关于作者、签名与开源许可」，查看版本、构建号和本机签名证书。点「复制来源」即可分享这些信息。软件里的提示仅供参考，来源不明时可另用 [apksigner](https://developer.android.com/tools/apksigner) 独立验证。
+3. **识别不同版本**　文件摘要随 APK 改变。原发布者签名证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。自行编译或第三方发布的版本可能使用其他签名。
 
 ## 代码结构
 
-- MainActivity 管理本地 WebView、权限与分享。只加载 APK 中的内嵌页面，不申请互联网权限。
+- MainActivity 管理本地 WebView、权限、签名核对和许可查看。只加载 APK 中的内嵌页面，不申请互联网权限。
 - RelayService 在前台服务中协调单个实体、单个平板、复原确认及诊断。只有用户点选实体后才连接，掉线时只重试已选设备。按阶数和来源品牌分别在本机记住一个上次同步成功的设备，用于在下次列表做标记。
 - Physical 与 InputCodec 负责扫描、订阅、协议读取、历史恢复和复原读回。Virtual 与 OutputCodec 负责广播、GATT 服务、通知队列和 App 请求。
 - Cube、Pocket、Wire 负责面贴和报文处理。LocalCheck 在单机模式核对每步目标报文。SelfCheck 在内存检查 8 条跨品牌路线。

@@ -27,7 +27,7 @@ final class OutputCodec {
 
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
-        boolean reset, query, stateQuery, infoQuery, close, ignored;
+        boolean reset, query, stateQuery, infoQuery, close, ignored, historyFallback;
     }
 
     OutputCodec(String brand, byte[] displayMac, Cube initial, int battery) {
@@ -362,7 +362,9 @@ final class OutputCodec {
                     if (!ready) used = 0;
                     ready = true; r.query = r.stateQuery = true; r.data.add(snapshot()); break;
                 case 0xa4: sentPower = true; r.query = true; r.data.add(power()); break;
-                case 0xa8: r.data.add(moyuMoves((serial-end)&255, 6)); break;
+                case 0xa8:
+                    r.historyFallback=pocket;
+                    r.data.add(moyuMoves((serial-end)&255, 6)); break;
                 case 0xac:
                     byte[] gyro = new byte[20]; gyro[0] = (byte)op;
                     r.data.add(codec.encrypt(gyro)); break;

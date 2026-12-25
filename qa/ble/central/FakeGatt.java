@@ -42,12 +42,13 @@ public class FakeGatt implements Physical.Listener {
        g.done();
        for(byte[] data:result.data)g.notify(data);
     }
-    void start(int sdk) {
+    void start(int sdk) { start(sdk,false); }
+    void start(int sdk,boolean wcu) {
        Build.VERSION.SDK_INT=sdk;
        input.scan();
        ScanResult ad=new ScanResult();ad.r.name="GAN251Ui_TEST";ad.d.address="C0:00:00:01:02:03";
        BluetoothLeScanner.active.onScanResult(0,ad);
-       ck(found==1,"GAN 251 identified");input.connect(address,"gan",2);
+       ck(found==1,"GAN 251 identified");input.connect(address,"gan",2,wcu);
        g=BluetoothGatt.latest;
        id=Wire.mac(address);
        peripheral=new OutputCodec("gan",id,new Cube(2),79);
@@ -85,6 +86,32 @@ public class FakeGatt implements Physical.Listener {
        input.stop();Handler.tick(30000);
        ck(g.closed&&g.disconnected&&opens==BluetoothGatt.opens,"stop cancels stale operations");
        System.out.println("GAN251 GAP API "+sdk+" OK "+events);
+    }
+    void quietWcu(int sdk){
+       start(sdk,true);
+       int reads=0;
+       for(int i=0;i<720;i++){
+           Handler.tick(200);
+           if(g.active!=null){
+               if(Arrays.equals(g.active,reader.stateRequest()))reads++;
+               answer();
+           }
+       }
+       ck(reads>=8 && states==1 && moves==22 && !g.closed,"background checks must not echo A3 to iPad");
+       ck(Collections.frequency(events,"QUIET_MATCH")==reads,"quiet checks recorded");
+       Handler.tick(700);input.query(true);answer();
+       ck(states==1,"peer A3 already answered from cache");
+       Handler.tick(700);input.query();answer();
+       ck(states==2,"manual state refresh reaches iPad");
+       peripheral.move(0,0,160000);
+       for(int i=0;i<150&&states==2&&!g.closed;i++){
+           Handler.tick(200);if(g.active!=null)answer();
+       }
+       ck(states==3 && events.contains("RESYNC_OK") && moves==22 && !g.closed,
+            "missing turn on idle read still restores absolute state");
+       ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"current after idle recovery");
+       input.stop();
+       System.out.println("GAN251 -> MY22 API "+sdk+" idle checks="+reads+" no echoes; manual and recovery snapshots delivered");
     }
     void idle(int sdk){
        start(sdk);int opens=BluetoothGatt.opens,reads=0;
@@ -253,6 +280,6 @@ public class FakeGatt implements Physical.Listener {
     public static void main(String[] args){for(int sdk:new int[]{26,33,35}){
        new FakeGatt().gan3Run(sdk);new FakeGatt().historyTimeout(sdk);
        new FakeGatt().gan3Boundary(sdk,true);new FakeGatt().gan3Boundary(sdk,false);
-       new FakeGatt().idle(sdk);new FakeGatt().gap(sdk);new FakeGatt().racingRead(sdk);new FakeGatt().timeout(sdk);new FakeGatt().missingLast(sdk);for(int i=0;i<3;i++)new FakeGatt().marker(i);}System.out.println("Central "+checks+" checks");}
+       new FakeGatt().quietWcu(sdk);new FakeGatt().idle(sdk);new FakeGatt().gap(sdk);new FakeGatt().racingRead(sdk);new FakeGatt().timeout(sdk);new FakeGatt().missingLast(sdk);for(int i=0;i<3;i++)new FakeGatt().marker(i);}System.out.println("Central "+checks+" checks");}
 }
 

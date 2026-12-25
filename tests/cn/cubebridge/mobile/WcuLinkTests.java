@@ -39,9 +39,12 @@ public final class WcuLinkTests {
         link.event("INPUT_CLOSED",19000,51,0);
         assert link.summary().contains("实体连接中断");
         link.event("SUBSCRIBE",20000,51,0);
+        link.event("MY22_REQUEST",20400,51,0);
+        link.event("TX",20450,51,0);
         link.event("PEER_STATUS_8",22000,52,0);
         link.event("PEER_DOWN",22000,52,0);
         assert link.summary().contains("收到蓝牙断开回调") && link.summary().contains("中断 5 次");
+        assert link.summary().contains("距最后通知 1550 毫秒") && link.summary().contains("距最后有效指令 1600 毫秒");
         System.out.println("WCU subscription diagnostics, timeout and confirmation ticket tests PASS");
     }
 }

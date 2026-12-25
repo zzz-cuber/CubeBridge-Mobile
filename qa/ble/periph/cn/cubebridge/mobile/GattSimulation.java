@@ -236,25 +236,27 @@ public final class GattSimulation implements Virtual.Listener {
  }
  void fallback(){radio.failSize=true;setup("moyu","B",true);chk(num("ADV_NO_NAME")==1,"oversize retry without name");stop();}
 
- // Model the WCU side of GAN 3x3 -> MY32. A successful submit only becomes
+ // Both WCU profiles share transport tests. A successful submit only becomes
  // a confirmed notification when the fake Bluetooth stack calls ack().
+ InputCodec wcuClient(){return new InputCodec("moyu",0,id,false,order);}
+ int axes(){return order==2?3:6;}
  InputCodec wcu(String mode){
    setup("moyu",mode,true);link();subscribe();
-   InputCodec app=new InputCodec("moyu",0,id,false);
+   InputCodec app=wcuClient();
    write(app.stateRequest());flush();Handler.run(800);
-   chk(s.packets.size()==1&&app.feed(s.packets.get(0)).state.solved(),"MY32 starts with solved A3");
-   chk(queries==1&&!s.cancel,"initial MY32 state request");
+   chk(s.packets.size()==1&&app.feed(s.packets.get(0)).state.solved(),"WCU starts with solved A3");
+   chk(queries==1&&!s.cancel,"initial WCU state request");
    return app;
  }
  static void oneMove(InputCodec app,byte[] packet,int face,int turn){
    InputCodec.Batch b=app.feed(packet);
    chk(!b.mismatch&&b.moves.size()==1&&b.moves.get(0).face==face&&b.moves.get(0).turn==turn,
-       "one MY32 turn, no gap or duplicate");
+       "one WCU turn, no gap or duplicate");
  }
  void checkState(int index,Cube expected){
-   InputCodec app=new InputCodec("moyu",0,id,false);
+   InputCodec app=wcuClient();
    InputCodec.Batch b=app.feed(s.packets.get(index));
-   chk(b.state!=null&&b.moves.isEmpty()&&b.state.facelets().equals(expected.facelets()),"latest MY32 absolute state");
+   chk(b.state!=null&&b.moves.isEmpty()&&b.state.facelets().equals(expected.facelets()),"latest WCU absolute state");
  }
  void my32Hour(String mode){
    InputCodec app=wcu(mode);
@@ -296,12 +298,12 @@ public final class GattSimulation implements Virtual.Listener {
    chk(s.cancel&&num("PEER_REQUEST_CLOSE")==1&&num("TX_ERROR")==0,"explicit A0 closure respected");
    drop();stop();
  }
- void my32Busy(String mode){
+ void wcuBusy(String mode){
    InputCodec app=wcu(mode);
    int first=s.attempts.size(),next=s.packets.size();
    s.retries=8;
    for(int i=0;i<12;i++){
-     v.move(i%6,i%2*2,i*2);
+     v.move(i%axes(),i%2*2,i*2);
      cb.onMtuChanged(tablet,23+i);run();
    }
    Handler.run(39);
@@ -315,60 +317,61 @@ public final class GattSimulation implements Virtual.Listener {
      chk(s.attempts.get(i)-s.attempts.get(i-1)>=(i==first+1?40:80),"retry backoff");
    flush();Handler.run(6500);
    chk(s.packets.size()==next+12&&num("MOVE_TX")==12&&!s.cancel,"retries do not duplicate turns");
-   for(int i=0;i<12;i++)oneMove(app,s.packets.get(next+i),i%6,i%2*2);
-   s.retries=1000;v.move(3,0,11000);Handler.run(3500);
+   for(int i=0;i<12;i++)oneMove(app,s.packets.get(next+i),i%axes(),i%2*2);
+   s.retries=1000;v.move(3%axes(),0,11000);Handler.run(3500);
    chk(s.cancel&&num("TX_ERROR")==1&&!s.pending&&s.packets.size()==next+12,"permanent rejection bounded");
    drop();stop();
  }
- void my32Slow(String mode){
+ void wcuSlow(String mode){
    InputCodec app=wcu(mode);
    int next=s.packets.size();
    v.move(1,0,10);Handler.run(2499);
    chk(num("TX_SLOW")==0&&s.pending,"slow warning not premature");
-   Handler.run(1);v.move(5,2,3000);Handler.run(2900);
+   Handler.run(1);v.move(axes()-1,2,3000);Handler.run(2900);
    chk(num("TX_SLOW")==1&&!s.cancel&&s.packets.size()==next+1&&s.pending,"slow callback, no replay");
    flush();Handler.run(6500);
    chk(s.packets.size()==next+2&&num("MOVE_TX")==2&&num("TX_TIMEOUT")==0&&!s.cancel,"late completion drains FIFO");
-   oneMove(app,s.packets.get(next),1,0);oneMove(app,s.packets.get(next+1),5,2);
+   oneMove(app,s.packets.get(next),1,0);oneMove(app,s.packets.get(next+1),axes()-1,2);
    v.move(0,0,12000);Handler.run(5999);
    chk(num("TX_SLOW")==2&&!s.cancel&&s.pending,"wait for missing callback");
    Handler.run(1);
    chk(num("TX_TIMEOUT")==1&&num("TX_ERROR")==1&&s.cancel&&s.packets.size()==next+3,"hard timeout without replay");
    drop();stop();
  }
- void my32Queue(String mode){
+ void wcuQueue(String mode){
    InputCodec app=wcu(mode);
    int next=s.packets.size();
    // One accepted, 128 waiting. Passing the old cap must preserve every turn.
-   for(int i=0;i<=128;i++)v.move(i%6,i%2*2,10*i);
-   chk(num("QUEUE_HIGH")==1&&num("QUEUE_FULL")==0&&!s.cancel&&s.packets.size()==next+1,"MY32 high water");
+   for(int i=0;i<=128;i++)v.move(i%axes(),i%2*2,10*i);
+   chk(num("QUEUE_HIGH")==1&&num("QUEUE_FULL")==0&&!s.cancel&&s.packets.size()==next+1,"WCU high water");
    for(int i=0;i<=128;i++){
-     chk(s.pending,"MY32 queue draining");
-     oneMove(app,s.packets.get(next+i),i%6,i%2*2);ack();
+     chk(s.pending,"WCU queue draining");
+     oneMove(app,s.packets.get(next+i),i%axes(),i%2*2);ack();
    }
-   chk(!s.pending&&num("MOVE_TX")==129&&!s.cancel,"complete MY32 backlog");
+   chk(!s.pending&&num("MOVE_TX")==129&&!s.cancel,"complete WCU backlog");
    for(int i=0;i<130;i++)v.move(2,0,1500+i);
    chk(num("QUEUE_FULL")==1&&s.cancel&&s.packets.size()==next+130,"hard cap closes instead of silently dropping");
    drop();stop();
  }
- void my32Callbacks(String mode){
+ void wcuCallbacks(String mode){
    wcu(mode);
    int next=s.packets.size();
-   Cube actual=new Cube();
+   Cube actual=new Cube(order);
+   int second=order==2?2:4,third=order==2?0:3;
    actual.move(1,0);v.move(1,0,10);
-   actual.move(4,2);v.move(4,2,20);
+   actual.move(second,2);v.move(second,2,20);
    s.ack(tablet,257);run();
    chk(!s.cancel&&num("TX_CALLBACK_257")==1&&s.pending,"single failed completion does not disconnect");
    // A second move was already waiting. It precedes the final correction.
-   InputCodec app=new InputCodec("moyu",0,id,false);
+   InputCodec app=wcuClient();
    app.feed(s.packets.get(0));oneMove(app,s.packets.get(next),1,0);
-   oneMove(app,s.packets.get(next+1),4,2);
+   oneMove(app,s.packets.get(next+1),second,2);
    flush();checkState(next+2,actual);
    chk(s.packets.size()==next+3&&num("MOVE_TX")==1&&num("TX_ERROR")==0,"single correction, no retry of uncertain move");
-   actual.move(3,2);v.move(3,2,40);
+   actual.move(third,2);v.move(third,2,40);
    for(int i=0;i<3;i++){
      s.ack(tablet,257);run();
-     chk(s.cancel==(i==2),"only three consecutive failures close MY32");
+     chk(s.cancel==(i==2),"only three consecutive failures close WCU");
      if(i!=2)checkState(next+4+i,actual);
    }
    chk(num("TX_CALLBACK_257")==4&&num("TX_ERROR")==1&&!s.pending,"failed completion details recorded");
@@ -417,24 +420,242 @@ public final class GattSimulation implements Virtual.Listener {
        s.packets.size()==next+3,"fresh subscription survives old watchdog");
    stop();
  }
+ static void wcuTransport(int size,String mode){
+   new GattSimulation(size).wcuBusy(mode);
+   new GattSimulation(size).wcuSlow(mode);
+   new GattSimulation(size).wcuQueue(mode);
+   new GattSimulation(size).wcuCallbacks(mode);
+ }
  static void my32(){
    for(String mode:new String[]{"A","B"}){
      new GattSimulation().my32Hour(mode);
-     new GattSimulation().my32Busy(mode);
-     new GattSimulation().my32Slow(mode);
-     new GattSimulation().my32Queue(mode);
-     new GattSimulation().my32Callbacks(mode);
+     wcuTransport(3,mode);
      new GattSimulation().my32Pause(mode);
      new GattSimulation().my32Reconnect(mode);
      System.out.println("GAN -> MY32 "+mode+" API "+Build.VERSION.SDK_INT+
        " passed: simulated 60 min, 3600 turns, busy, slow, congestion, correction, resync, reconnect");
    }
  }
+
+ // A 251 UI reports a 16-bit source sequence and can encode a half turn
+ // in a single record. MY22 instead reports individual U/R/F quarter turns.
+ final class Gan251 {
+   final byte[] sourceId=Wire.mac("C0:00:00:01:02:03");
+   final Wire.Codec codec=Wire.gan251(sourceId);
+   final InputCodec gan=new InputCodec("gan",4,sourceId,false,2);
+   final Cube actual=new Cube(2);
+   final long start=SystemClock.elapsedRealtime();
+   int serial=65530,steps;
+   Gan251(){
+     InputCodec.Batch b=gan.feed(codec.encrypt(Pocket.ganState(actual,serial)));
+     chk(b.state!=null&&b.state.solved()&&gan.anchor()==serial,"251 UI 16-bit starting sequence");
+   }
+   void turn(int face,int turn){
+     serial=(serial+1)&65535;
+     long tick=(0xffffff00L+SystemClock.elapsedRealtime()-start)&0xffffffffL;
+     InputCodec.Batch b=gan.feed(codec.encrypt(Pocket.ganMove(face,turn,serial,tick)));
+     chk(!b.mismatch&&gan.anchor()==serial&&b.moves.size()==(turn==1?2:1),"251 UI turn and clock wrap");
+     actual.move(face,turn);
+     for(InputCodec.Move m:b.moves){
+       chk(m.face==face&&m.turn==(turn==1?0:turn),"251 UI axis and direction");
+       v.move(m.face,m.turn,m.timeMs);steps++;
+     }
+   }
+ }
+ void my22Hold(String mode){
+   InputCodec app=wcu(mode);
+   int before=s.packets.size();
+   v.move(0,0,15);v.move(1,0,30);v.pauseForState();
+   byte[] reset=Pocket.myState(new Cube(2),0);reset[0]=(byte)0xa2;
+   write(Wire.moyu(id).encrypt(reset));
+   for(int i=0;i<30;i++)write(app.stateRequest());
+   ack();
+   chk(!s.pending && !s.cancel && s.packets.size()==before+1 && num("QUEUE_FULL")==0,
+       "MY22 queued turn discarded, repeated state queries held");
+   Cube fresh=new Cube(2);fresh.move(2,0);
+   v.state(fresh,79);flush();
+   chk(!s.cancel && s.packets.size()==before+3 && approvals==0,"single held state request, no reset");
+   checkState(before+1,fresh);checkState(before+2,fresh);stop();
+ }
+ void my22Hour(String mode){
+   InputCodec app=wcu(mode);
+   Gan251 source=new Gan251();
+   for(int minute=0;minute<60;minute++){
+     // 54 single and 3 double turns, batched completions, then no traffic.
+     for(int i=0;i<57;i++){
+       int f=(minute+i)%3,t=i>=54?1:((minute+i/3)%2)*2;
+       int next=s.packets.size();
+       source.turn(f,t);flush();
+       chk(s.packets.size()==next+(t==1?2:1),"MY22 half turn split exactly once");
+       for(int j=next;j<s.packets.size();j++)oneMove(app,s.packets.get(j),f,t==1?0:t);
+       chk(app.anchor()==(source.steps&255),"MY22 8-bit serial independent of GAN source");
+       Handler.run(45);
+     }
+     Handler.run(60000-57*45);
+     int next=s.packets.size(),previous=queries;
+     write(app.batteryRequest());flush();
+     chk(queries==previous&&s.packets.size()==next+1&&app.feed(s.packets.get(next)).writes.isEmpty()&&
+         app.battery()==79,"MY22 cached A4, no 3x3 gyro commands or upstream query");
+     write(app.stateRequest());flush();
+     InputCodec.Batch b=app.feed(s.packets.get(next+1));
+     chk(queries==previous+1&&b.state!=null&&b.state.facelets().length()==24&&
+         b.state.facelets().equals(source.actual.facelets()),"24 stickers match 251 after idle and A3");
+   }
+   chk(SystemClock.elapsedRealtime()-source.start==3600000&&source.steps==3600&&
+       num("MOVE_TX")==3600&&num("SUBSCRIBE")==1&&num("MY22_STATE_QUERY")==61&&
+       num("TX_ERROR")==0&&!s.cancel&&s.packets.size()==3721,"MY22 one simulated hour");
+   write(op(Wire.moyu(id),0xa0));
+   chk(s.cancel&&num("PEER_REQUEST_CLOSE")==1,"MY22 explicit A0 closure");
+   drop();stop();
+ }
+ void my22Rediscover(String mode,boolean named,boolean failFirst,boolean cancelRetry){
+   setup("moyu",mode,named);
+   byte[] advertised=radio.data.payload.clone();
+   String original=context.m.adapter.name;
+   link();subscribe();
+   write(wcuClient().stateRequest());flush();
+   Gan251 source=new Gan251();
+   source.turn(1,0);source.turn(0,2);
+   chk(s.pending&&s.packets.size()==2,"MY22 one accepted, one queued at link loss");
+   s.pending=false;
+   if(failFirst)radio.failNext=AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR;
+   cb.onConnectionStateChange(tablet,8,BluetoothProfile.STATE_DISCONNECTED);run();
+   chk(num("PEER_STATUS_8")==1&&num("PEER_DOWN")==1&&!s.cancel,"MY22 remote loss while GAN remains active");
+   Handler.run(199);source.turn(2,0);
+   chk(radio.starts==1&&!radio.active,"wait before re-advertising MY22");
+   Handler.run(1);
+   chk(radio.starts==2&&radio.active!=failFirst,"MY22 recovery begins at 200ms");
+   if(failFirst){
+     if(cancelRetry){
+       stop();chk(radio.starts==2,"stop cancels pending MY22 advertising retry");return;
+     }
+     source.turn(1,1);Handler.run(699);
+     chk(!radio.active&&radio.starts==2,"no premature MY22 restart after internal error");
+     Handler.run(1);
+     chk(radio.starts==3&&num("ADV_STATUS_4")==1&&num("ADV_RETRY")==1,"recover from one temporary advertising failure");
+   }
+   chk(radio.active&&radio.mode==AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY&&
+       phase.equals("ADVERTISING")&&radio.data.name==named&&
+       context.m.adapter.name.equals(original)&&Arrays.equals(advertised,radio.data.payload),
+       "MY22 rediscoverable with unchanged name, suffix and manufacturer data");
+   source.turn(0,0);
+   chk(s.packets.size()==2&&!s.pending,"251 keeps turning offline without replaying stale MY22 turns");
+   link();subscribe();
+   InputCodec app=wcuClient();
+   write(op(Wire.moyu(id),0xa1));write(app.stateRequest());flush();
+   chk(num("MY22_INFO_QUERY")==1&&s.packets.size()==4,"MY22 info and one current baseline on reconnect");
+   checkState(3,source.actual);
+   app.feed(s.packets.get(3));
+   source.turn(2,2);flush();oneMove(app,s.packets.get(4),2,2);
+   Handler.run(6500);
+   chk(!s.cancel&&num("TX_TIMEOUT")==0&&num("TX_ERROR")==0&&num("SUBSCRIBE")==2&&
+       s.packets.size()==5&&phase.equals("SUBSCRIBED"),"MY22 first turn and no stale timeout");
+   stop();
+ }
+ void my22FailedRecovery(String mode){
+   wcu(mode);
+   radio.forcedFailure=AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR;
+   cb.onConnectionStateChange(tablet,8,BluetoothProfile.STATE_DISCONNECTED);run();
+   Handler.run(10000);
+   chk(!radio.active&&radio.starts==4&&num("ADV_RETRY")==2&&phase.equals("ERROR"),
+       "MY22 restarts bounded to two retries, no false advertising");
+   stop();
+ }
+ void my22Subscription(String mode,boolean initiallySubscribed,boolean recover){
+   setup("moyu",mode,false);link();
+   // A transport connection is not yet ownership. Read the registered CCCD
+   // to claim the server, then simulate a client stuck before subscribing.
+   cb.onDescriptorReadRequest(tablet,5,0,descriptor);run();
+   chk(s.response==0&&!radio.active,"MY22 peer claimed server");
+   if(initiallySubscribed){
+     subscribe();write(wcuClient().stateRequest());flush();
+     Handler.run(1500);unsubscribe();
+   }
+   Handler.run(11999);
+   chk(!s.cancel&&num("SUBSCRIBE_TIMEOUT")==0,"allow full MY22 subscription grace");
+   if(recover){
+     subscribe();write(wcuClient().stateRequest());flush();
+     Handler.run(25000);
+     chk(!s.cancel&&num("SUBSCRIBE_TIMEOUT")==0&&phase.equals("SUBSCRIBED"),
+         "MY22 resubscribed before deadline survives inactive period");
+     int next=s.packets.size();
+     InputCodec app=wcuClient();app.feed(s.packets.get(next-1));
+     v.move(2,2,40000);flush();oneMove(app,s.packets.get(next),2,2);
+   }else{
+     Handler.run(1);
+     chk(s.cancel&&num("SUBSCRIBE_TIMEOUT")==1&&num("TX_ERROR")==0,"MY22 stale peer closed at 12s");
+     drop();
+   }
+   stop();
+ }
+ void my22NameFallback(String mode,boolean responseTooLarge){
+   radio.failSize=true;
+   radio.failResponseName=responseTooLarge;
+   setup("moyu",mode,true);
+   chk(context.m.adapter.name.equals(v.suggestedName("moyu",mode)),"oversized advertisement does not rename phone");
+   if(responseTooLarge){
+     chk(radio.starts==3&&!radio.data.name&&!radio.rsp.name&&num("ADV_NO_NAME")==1&&
+         radio.data.company==0&&radio.data.payload[2]==0x20,"MY22 anonymous only after both named layouts fail");
+   }else{
+     chk(radio.starts==2&&radio.data.svc!=null&&radio.rsp.name&&!radio.rsp.tx&&
+         radio.rsp.company==0&&radio.rsp.payload[2]==0x20&&num("ADV_OK")==1&&num("ADV_NAME_RESPONSE")==1,
+         "MY22 retains name and manufacturer fields in scan response");
+   }
+   link();subscribe();write(wcuClient().stateRequest());flush();checkState(0,new Cube(2));
+   stop();
+ }
+ void my22MissingStart(String mode){
+   radio.delay=true;setup("moyu",mode,true);
+   Handler.run(4999);
+   chk(!radio.active&&phase.equals("STARTING"),"no success reported while waiting for advertisement");
+   Handler.run(1);
+   chk(!radio.active&&phase.equals("ERROR")&&num("ADV_TIMEOUT")==1,"missing startup callback fails explicitly at 5s");
+   radio.success();run();
+   chk(!radio.active&&phase.equals("ERROR"),"late start cannot re-enable stale MY22 advertisement");
+   stop();
+ }
+ void my22PartialReconnect(String mode){
+   wcu(mode);drop();
+   cb.onConnectionStateChange(other,0,BluetoothProfile.STATE_CONNECTED);run();
+   Handler.run(13000);
+   chk(!s.cancel&&radio.active&&num("SUBSCRIBE_TIMEOUT")==0,"unrelated link cannot block or claim MY22");
+   cb.onConnectionStateChange(other,0,BluetoothProfile.STATE_DISCONNECTED);run();
+   chk(radio.starts==2&&radio.active,"unrelated disconnect does not restart MY22");
+   link();drop();
+   chk(num("ADV_RESTART")==1&&radio.starts==3,"same WCU disappears before CCCD, refresh MY22 advertisement");
+   link();subscribe();write(wcuClient().stateRequest());flush();checkState(1,new Cube(2));
+   stop();
+ }
+ static void my22(){
+   for(String mode:new String[]{"A","B"}){
+     new GattSimulation(2).my22Hour(mode);
+     new GattSimulation(2).my22Hold(mode);
+     wcuTransport(2,mode);
+     for(boolean named:new boolean[]{true,false}){
+       new GattSimulation(2).my22Rediscover(mode,named,false,false);
+       new GattSimulation(2).my22Rediscover(mode,named,true,false);
+     }
+     new GattSimulation(2).my22Rediscover(mode,false,true,true);
+     new GattSimulation(2).my22FailedRecovery(mode);
+     new GattSimulation(2).my22NameFallback(mode,false);
+     new GattSimulation(2).my22NameFallback(mode,true);
+     new GattSimulation(2).my22MissingStart(mode);
+     new GattSimulation(2).my22PartialReconnect(mode);
+     for(boolean subscribed:new boolean[]{false,true}){
+       new GattSimulation(2).my22Subscription(mode,subscribed,false);
+       new GattSimulation(2).my22Subscription(mode,subscribed,true);
+     }
+     System.out.println("GAN 251 UI -> MY22 "+mode+" API "+Build.VERSION.SDK_INT+
+       " passed: simulated 60 min, 3600 quarter turns, idle, wrap, congestion, rediscovery and reconnect");
+   }
+ }
  public static void main(String[] args){
  for(int api:new int[]{26,33,35}){
  Build.VERSION.SDK_INT=api;
+ if(args.length==1&&"my22".equals(args[0])){my22();continue;}
  my32();
  if(args.length==1&&"my32".equals(args[0]))continue;
+ my22();
  profiles();
  if(args.length==0){new GattSimulation().gan();new GattSimulation().cancelInitial();new GattSimulation().earlyQuery();}new GattSimulation(2).pocket(false);new GattSimulation(2).pocket(true);new GattSimulation().moyu("A");new GattSimulation().moyu("B");
  new GattSimulation().qiyi(false);new GattSimulation().qiyi(true);

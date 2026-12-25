@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 制作者：z的三次方**（GitHub 账号 zzz-cuber）
+**CubeBridge Mobile Android 版移植与开发：z的三次方**（GitHub 账号 zzz-cuber）
 
-本版为 0.2.0-beta.5 测试版。项目地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。请在再分发时保留署名、原始版权声明和许可信息。
+本次修改（2026-12-25）包括 GAN 251 UI 转 WCU CUBE 时的通知重试、空闲核对、断开后恢复广播、连接诊断，以及本机签名核对与许可查看。原发布版本由 zzz-cuber 账号在项目 Releases 页面提供。
+
+本版为 0.2.0-beta.6 测试版（构建 9）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
+
+欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 
 本程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权声明为 Copyright (C) 2026 The cubebridge authors。此分发版是面向 Android 的修改版本，修改包括将协议与状态逻辑移植到 Java，增加手机蓝牙服务、单机核对、本地控制台和模拟测试。许可正文见 LICENSE。
 

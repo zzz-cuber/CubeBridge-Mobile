@@ -215,18 +215,20 @@ window.update=function(v){
  if(first&&alone&&v.checked>=0)txt('loop',v.fault?'本机回放发现差异，请停止测试并保存摘要。':defs[a][1]+(two?' 实验报文':' 协议')+' · 本机核对 '+v.checked+' / '+v.turns+' 步。未连接平板。');
  if(first){drawNet(v.faces,v.order);txt('moves',v.moves.length?v.moves.join('  '):'等待转动');txt('turns',v.turns);txt('sent',alone?'本机计数':'通知 '+v.tx+' 次');txt('solved',v.solved?'记录为已复原':'记录为未复原')}
  show('out',first&&!alone);txt('stage',stages[v.stage]||v.stage);txt('outInfo',v.outDetail);
- const my32=!two&&a==='moyu'&&!direct&&!alone;
- show('restartWcu',my32&&r&&first&&third&&!!v.wcuTicket&&!v.recovering&&!v.writing&&!v.approval);
+ const wcu=a==='moyu'&&!direct&&!alone;
+ show('restartWcu',wcu&&r&&first&&third&&!!v.wcuTicket&&!v.recovering&&!v.writing&&!v.approval);
  if(v.recovering){
     txt('how','请短暂停手，正在原连接上重新读取状态。');
     txt('solved','等待核对');txt('moves','图案暂未更新');txt('outInfo','等待实体状态，暂缓转译。');
- }else if(my32&&third){
+ }else if(wcu&&third){
     txt('stage',v.wcuBusy?'WCU 通知等待中':'WCU 已订阅');
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+(v.myCommands||0)+' 条有效指令。'+
        (v.wcuBusy?'请短暂停手，等待蓝牙发送。':'若 WCU 已掉线，先保存连接摘要。'));
- }else if(my32&&v.wcuDown&&v.stage==='ADVERTISING'){
-    txt('how','实体仍在跟转，请在 WCU CUBE 里重新连接。');
-    txt('outInfo','WCU 连接已断开，广播已恢复。无需重新连接实体魔方。');
+ }else if(wcu&&v.wcuDown&&v.stage==='ADVERTISING'){
+    txt('how','实体仍连接，请在 WCU 设备列表刷新并重连。');
+    txt('outInfo','WCU 连接已断开，手机广播已恢复。若仍找不到设备，退出 WCU 设备列表再进入，或点下方「重新开启广播」。');
+ }else if(wcu&&v.wcuDown&&v.stage==='CONNECTED'){
+    txt('how','WCU 尚未恢复订阅，请稍候。');
  }else if(third&&a==='gan'&&!two){
     const commands=v.ganCommands||0;
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
@@ -236,7 +238,7 @@ window.update=function(v){
  const mayChange=my22&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
  show('myInfo',my22&&first&&!v.recovering&&(v.stage==='ADVERTISING'||third));
  txt('markerText',(v.oldMarker?'旧版对照':'二阶识别实验')+' · '+(v.namedAdv?'已带建议名':'未附带名称')+
-     (third?'。WCU 有效指令 '+(v.myCommands||0)+' 条。':'。若 WCU 标为三阶，可切换对照后再刷新列表。'));
+     (third?'。WCU 有效指令 '+(v.myCommands||0)+' 条。':v.wcuDown?'。重连时请先保持原方案和尾号。':'。若 WCU 标为三阶，可切换对照后再刷新列表。'));
  show('marker',mayChange);
  txt('marker',v.oldMarker?'切回二阶识别实验':'切换到旧版对照');
  show('retry',!third&&!v.recovering&&!v.writing&&!v.approval&&!v.naming&&v.stage!=='STARTING');
@@ -246,11 +248,11 @@ window.update=function(v){
  show('aliasCard',!direct&&!alone&&!!alias&&(!r||first)&&!third);
  show('alias',!!alias);txt('alias',alias);
  document.querySelector('[data-cmd=copy]').hidden=!supplied;
- const named=v.namedAdv||v.match;
+ const named=r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  txt('nameHint',!supplied?'上方仅为示例，请等待实际建议名。':
-  my22?(named?'能搜到就无需改名。请核对本次尾号。':'先用原名搜索。能搜到就无需改名，显示三阶请试广播对照。'):
+  my22?(named?'能搜到就无需改名。请核对本次尾号。':v.match?'本机名称匹配，但本次广播未带名称。请先刷新 WCU，仍搜不到可重新开启广播。':'先用原名搜索。能搜到就无需改名，显示三阶请试广播对照。'):
   named?'名称已匹配。手动改名后请重新开启广播。':'先保持原名搜索。搜不到时可临时改用建议名，测完请恢复。');
- show('tempName',mayChange&&!!supplied&&!named&&!v.leased&&!v.restorable);
+ show('tempName',mayChange&&!!supplied&&!named&&!v.match&&!v.leased&&!v.restorable);
  show('nameMessage',!!v.nameStatus||!!v.restorable);
  txt('nameStatus',v.nameStatus||'请检查系统蓝牙名称。');
  show('restoreName',!!v.restorable);

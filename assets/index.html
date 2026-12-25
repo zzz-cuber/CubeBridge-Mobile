@@ -91,7 +91,7 @@
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <details><summary>如何测试和排查连接问题</summary>
- <p>三阶转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，直接在 WCU 里重连。若手机仍显示已订阅，但 WCU 已断开，可点“只重开 WCU 广播”。实体连接和手机步数会保留。重新连接后请核对图案。</p>
+ <p>二阶或三阶转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点“只重开 WCU 广播”。实体连接和手机步数会保留。重新连接后请核对图案。</p>
  <p>GAN 二阶转 WCU 时，先选 B，按新尾号找 WCU_MY22。已搜到但标三阶时，不必改名。可在连接前试一次旧版对照，刷新 WCU 列表，记录两次显示的阶数及能否连接。对照只切换一个广播字段，A、B 为独立的连接方案。</p>
  <p>完全搜不到时才试临时使用建议名。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
  <p>二阶丢步时会先在原连接上更新图案。看到“正在重读”请停手，恢复后核对实物，漏步不会补算。连续重连仍失败会暂停，请先保存连接摘要。</p>
@@ -106,8 +106,9 @@
  <p>首次测试建议手机亮屏、保留本页面。请勿绑定账号、升级固件或改写未复原的魔方。失败时先查看本次摘要再开始下一次测试。</p>
  <button class="link" data-cmd="permissions">检查本机权限</button>
  </details>
+ <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.5　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.6　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

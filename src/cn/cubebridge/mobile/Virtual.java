@@ -139,9 +139,9 @@ final class Virtual {
     // forward a reset while the physical side is being checked.
     void pauseForState() {
         Session s=active;
-        if (s==null || (order!=2 && !s.my32())) return;
+        if (s==null || (order!=2 && !s.wcu())) return;
         s.hold=true;
-        if (s.my32()) {
+        if (s.wcu()) {
             // Never erase the platform's outstanding operation. Its callback
             // must arrive before we can submit the new baseline.
             s.queue.clear();
@@ -258,7 +258,9 @@ final class Virtual {
         int epoch, mtu=23;
         long lastQuery=-1000;
         byte[] staged, inFlight, mtuBlocked, retrying;
-        int retries, callbackErrors, flightEpoch;
+        int retries, callbackErrors, flightEpoch, advFailures;
+        boolean advStarted;
+        BluetoothDevice lastOwner;
 
         Session(String app,String profile,Cube initial,int battery) {
             gan="gan".equals(app);
@@ -289,7 +291,7 @@ final class Virtual {
         boolean streaming() { return subscribed && peer!=null && out.ready() && !closing && !hold; }
         boolean gan3() { return gan && order==3; }
         boolean my22() { return order==2 && !gan && !qiyi; }
-        boolean my32() { return order==3 && !gan && !qiyi; }
+        boolean wcu() { return !gan && !qiyi; }
 
         void addText(BluetoothGattService svc,int uuid,String value) {
             characteristic(svc,shortId(uuid),R);
@@ -365,23 +367,30 @@ final class Virtual {
             });
         }
 
-        void advertise(boolean allowName) {
+        void advertise(boolean allowName) { advertise(allowName,false); }
+        void advertise(boolean allowName, boolean split) {
             if (peer!=null || advert!=null || !services.isEmpty()) return;
             // Legacy Android advertisements use the system name or no name.
             // Only include a name the owner intentionally set to this profile.
             final boolean named=allowName && suggested.equals(adapter.getName());
             AdvertiseSettings settings=new AdvertiseSettings.Builder()
-                .setAdvertiseMode(order==2 ? AdvertiseSettings.ADVERTISE_MODE_BALANCED :
+                .setAdvertiseMode(order==2 && !my22() ? AdvertiseSettings.ADVERTISE_MODE_BALANCED :
                         AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .setConnectable(true).setTimeout(0).build();
-            AdvertiseData.Builder data=new AdvertiseData.Builder().setIncludeDeviceName(named);
+            AdvertiseData.Builder data=new AdvertiseData.Builder().setIncludeDeviceName(named && !split);
             AdvertiseData.Builder response=new AdvertiseData.Builder();
             byte[] payload=new byte[qiyi ? 6 : 9];
             for (int i=0;i<6;i++) payload[payload.length-1-i]=id[i];
             if (qiyi) {
                 data.addServiceUuid(new ParcelUuid(layout.service));
                 response.addManufacturerData(0x0504,payload);
+            } else if (my22() && split && named) {
+                // The primary packet was too large. Keep both the model
+                // marker and the name the user has already chosen.
+                payload[2]=(byte)(legacyMy22?0x30:0x20);
+                data.addServiceUuid(new ParcelUuid(layout.service));
+                response.addManufacturerData(0,payload).setIncludeDeviceName(true);
             } else {
                 // 0x30 was observed on MY32. The 0x20 candidate for MY22 is
                 // experimental. Keep a same-name control for real WCU tests.
@@ -398,7 +407,10 @@ final class Virtual {
                             try { radio.stopAdvertising(this); } catch (RuntimeException ignored) {}
                             return;
                         }
+                        advStarted=true;
+                        advFailures=0;
                         namedBroadcast=named;
+                        if (named && split) listener.onEvent("ADV_NAME_RESPONSE");
                         listener.onEvent(named?"ADV_OK":"ADV_NO_NAME");
                         if (my22()) listener.onEvent(legacyMy22?"MY22_AD_30":"MY22_AD_20");
                         if (prospective==null) advertisingPhase();
@@ -408,14 +420,35 @@ final class Virtual {
                     post(() -> {
                         if (advert!=this) return;
                         advert=null;
-                        if (code==ADVERTISE_FAILED_DATA_TOO_LARGE && named) { advertise(false); return; }
+                        if (code==ADVERTISE_FAILED_DATA_TOO_LARGE && named) {
+                            if (my22() && !split) advertise(true,true);
+                            else advertise(false);
+                            return;
+                        }
+                        if (my22()) {
+                            listener.onEvent("ADV_STATUS_"+(code&65535));
+                            if ((code==ADVERTISE_FAILED_INTERNAL_ERROR || code==ADVERTISE_FAILED_TOO_MANY_ADVERTISERS)
+                                    && advFailures<2 && peer==null) {
+                                int delay=++advFailures==1?700:1600;
+                                listener.onEvent("ADV_RETRY");
+                                listener.onPhase("STARTING","蓝牙暂时繁忙，正在重试二阶广播");
+                                laterEpoch(delay,()->advertise(allowName,split));
+                                return;
+                            }
+                        }
                         listener.onEvent("ADV_ERROR");
                         error("无法开启蓝牙广播，系统返回 "+code+"。请关闭其他蓝牙广播后重试");
                     });
                 }
             };
+            advStarted=false;
             advert=pending;
             radio.startAdvertising(settings,data.build(),response.build(),pending);
+            if (my22()) later(5000,()->{
+                if (advert!=pending || advStarted) return;
+                listener.onEvent("ADV_TIMEOUT");
+                error("系统未确认二阶广播。请点重新开启广播，实体魔方会保持连接。");
+            });
         }
 
         void advertisingPhase() {
@@ -479,14 +512,28 @@ final class Virtual {
             if (!d.equals(prospective)) listener.onEvent("PEER_UP");
             prospective=null;
             listener.onPhase("CONNECTED","平板已访问服务，等待订阅通知");
+            if (my22()) {
+                lastOwner=d;
+                waitForSubscription();
+            }
             return true;
+        }
+
+        // Only the owner that accessed our service can block its advertising.
+        // A physical cube connection or a link-only callback is never cancelled.
+        void waitForSubscription() {
+            laterEpoch(12000,() -> {
+                if (subscribed || closing || peer==null) return;
+                listener.onEvent("SUBSCRIBE_TIMEOUT");
+                disconnect("WCU 未重新订阅，正在恢复广播");
+            });
         }
 
         void disconnect(String detail) {
             if (peer==null || closing) return;
             closing=true;
             subscribed=false;
-            if (my32()) listener.onEvent("LOCAL_CLOSE");
+            if (wcu()) listener.onEvent("LOCAL_CLOSE");
             listener.onPhase("CONNECTED",detail);
             server.cancelConnection(peer);
             laterEpoch(4000,() -> {
@@ -509,13 +556,20 @@ final class Virtual {
                     mtus.remove(device);
                     if (device.equals(prospective)) {
                         prospective=null;
-                        if (my32()) listener.onEvent("PEER_STATUS_"+(status&65535));
+                        if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
                         listener.onEvent("PEER_DOWN");
-                        if (advert!=null) advertisingPhase();
+                        if (my22() && device.equals(lastOwner) && advert!=null) {
+                            // The same client came back but disappeared before
+                            // accessing a characteristic. Verify a fresh start.
+                            stopAdvert();
+                            listener.onEvent("ADV_RESTART");
+                            listener.onPhase("STARTING","正在恢复二阶广播");
+                            laterEpoch(200,() -> advertise(true));
+                        } else if (advert!=null && advStarted) advertisingPhase();
                         return;
                     }
                     if (!device.equals(peer)) return;
-                    if (my32()) listener.onEvent("PEER_STATUS_"+(status&65535));
+                    if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
                     resetLink(true);
                     listener.onEvent("PEER_DOWN");
                     listener.onPhase("STARTING","平板已断开，正在恢复广播");
@@ -583,6 +637,7 @@ final class Virtual {
                     resetLink(false);
                     listener.onEvent("UNSUBSCRIBE");
                     listener.onPhase("CONNECTED","平板已取消订阅");
+                    if (my22()) waitForSubscription();
                 }
             });
         }
@@ -673,7 +728,7 @@ final class Virtual {
 
         void receive(byte[] frame) {
             listener.onEvent("RX");
-            if (hold && my32()) {
+            if (hold && wcu()) {
                 // A client can poll repeatedly before we finish re-reading.
                 // Retain just one of each request, never execute a queued reset.
                 for (byte[] old : beforeSubscribe) if (Arrays.equals(old,frame)) return;
@@ -691,8 +746,10 @@ final class Virtual {
                 listener.onEvent("MY22_REQUEST");
                 if (reply.infoQuery) listener.onEvent("MY22_INFO_QUERY");
                 if (reply.stateQuery) listener.onEvent("MY22_STATE_QUERY");
+                else if (reply.query) listener.onEvent("MY22_POWER_QUERY");
+                if (reply.historyFallback) listener.onEvent("MY22_HISTORY_SNAPSHOT");
             }
-            if (my32()) {
+            else if (wcu()) {
                 listener.onEvent("MY32_REQUEST");
                 if (reply.stateQuery) listener.onEvent("MY32_STATE_QUERY");
                 else if (reply.query) listener.onEvent("MY32_POWER_QUERY");
@@ -718,7 +775,7 @@ final class Virtual {
                     listener.onEvent("RESET_REQUEST");
                     listener.onReset();
                 }
-            } else if (reply.query && (!my32() || reply.stateQuery) && now()-lastQuery>=750) {
+            } else if (reply.query && (!wcu() || reply.stateQuery) && now()-lastQuery>=750) {
                 lastQuery=now();
                 listener.onEvent("QUERY");
                 listener.onQuery();
@@ -730,8 +787,8 @@ final class Virtual {
         }
         void emit(byte[] f) {
             if (!subscribed || closing) return;
-            if (my32() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
-            if (queue.size()>=(my32()?128:48)) {
+            if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
+            if (queue.size()>=(wcu()?128:48)) {
                 listener.onEvent("QUEUE_FULL");
                 disconnect("平板接收速度不足，重新连接后同步当前状态");
                 return;
@@ -745,7 +802,7 @@ final class Virtual {
         @SuppressWarnings("deprecation")
         void pump() {
             if (!subscribed || closing || peer==null || inFlight!=null || retryWait ||
-                    (hold && my32()) || queue.isEmpty()) return;
+                    (hold && wcu()) || queue.isEmpty()) return;
             long delay=sendAfter-now();
             if (gan3() && delay>0) {
                 if (!paced) {
@@ -773,18 +830,18 @@ final class Virtual {
             if (Build.VERSION.SDK_INT>=33) {
                 int result=server.notifyCharacteristicChanged(peer,notifyChar,false,f);
                 ok=result==android.bluetooth.BluetoothStatusCodes.SUCCESS;
-                if (!ok && my32()) listener.onEvent("REJECT_STATUS_"+(result&65535));
+                if (!ok && wcu()) listener.onEvent("REJECT_STATUS_"+(result&65535));
             } else {
                 ok=notifyChar.setValue(f) && server.notifyCharacteristicChanged(peer,notifyChar,false);
             }
             if (!ok) {
                 if (retrying!=f) { retrying=f; retries=0; }
                 listener.onEvent("TX_REJECT");
-                if (++retries>(my32()?11:5)) { txFailure(); return; }
+                if (++retries>(wcu()?11:5)) { txFailure(); return; }
                 // Enqueuing more turns or a new MTU must not advance this retry.
                 // Retry only a frame the platform did not accept.
                 retryWait=true;
-                int backoff=my32()?Math.min(240,40 << Math.min(3,retries-1)):40;
+                int backoff=wcu()?Math.min(240,40 << Math.min(3,retries-1)):40;
                 laterEpoch(backoff,() -> {
                     if (retrying!=f) return;
                     retryWait=false;
@@ -796,10 +853,10 @@ final class Virtual {
             if (gan3()) sendAfter=now()+20;
             inFlight=queue.remove();
             flightEpoch=epoch;
-            if (my32()) later(2500,() -> {
+            if (wcu()) later(2500,() -> {
                 if (inFlight==f && !closing) listener.onEvent("TX_SLOW");
             });
-            later(my32()?6000:2500,() -> {
+            later(wcu()?6000:2500,() -> {
                 if (inFlight!=f || closing) return;
                 listener.onEvent("TX_TIMEOUT");
                 txFailure();
@@ -818,7 +875,7 @@ final class Virtual {
                 if (flightEpoch!=epoch) { pump(); return; }
                 if (status!=GATT_SUCCESS) {
                     listener.onEvent("TX_CALLBACK_"+(status&65535));
-                    if (!my32() || ++callbackErrors>=3) { txFailure(); return; }
+                    if (!wcu() || ++callbackErrors>=3) { txFailure(); return; }
                     // Delivery of the failed frame is uncertain. Never replay a turn.
                     // Correct the state AFTER all already queued turns, in FIFO order.
                     if (streaming()) {

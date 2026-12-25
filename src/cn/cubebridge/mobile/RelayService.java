@@ -93,7 +93,7 @@ public final class RelayService extends Service {
         if(tempName.pending())restoreName();
     }
     private boolean my22(){return order==2 && "moyu".equals(app) && !solo;}
-    private boolean my32(){return order==3 && "moyu".equals(app) && !solo;}
+    private boolean wcuTarget(){return "moyu".equals(app) && !solo;}
     private boolean canConfigure(String session){
         return running && ready && my22() && !recovering && !writing && !gate.pending &&
                 "ADVERTISING".equals(stage) && Integer.toString(generation).equals(session);
@@ -226,7 +226,7 @@ public final class RelayService extends Service {
                     phase=p;detail=info==null?"":info;
                     if(!p.equals("RUN")){
                         if(ready){
-                            if(my32())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
+                            if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
                             if(recovering) notice="";
                             recovering=false;
                             ready=false;closeOutput();cube=rawCube=null;level=-1;
@@ -380,11 +380,13 @@ public final class RelayService extends Service {
                 @Override public void onEvent(String e){
                     if(!live())return;
                     count("OUT_"+e);
-                    if(my32()){
+                    if(wcuTarget()){
                         wcu.event(e,SystemClock.elapsedRealtime(),turns,linkMoves);
                         if("MY32_REQUEST".equals(e))myCommands++;
                         if("CLOSE_TIMEOUT".equals(e))closeStuck=true;
                         if(e.startsWith("PEER_STATUS_") || e.startsWith("TX_CALLBACK_") ||
+                           e.startsWith("ADV_STATUS_") || "ADV_RESTART".equals(e) || "ADV_TIMEOUT".equals(e) ||
+                           "ADV_RETRY".equals(e) || "SUBSCRIBE_TIMEOUT".equals(e) ||
                            "UNSUBSCRIBE".equals(e) || "PEER_REQUEST_CLOSE".equals(e) ||
                            "TX_SLOW".equals(e) || "TX_TIMEOUT".equals(e) || "CLOSE_TIMEOUT".equals(e) ||
                            "RESPONSE_FAIL".equals(e) || "LOCAL_CLOSE".equals(e) ||
@@ -398,7 +400,7 @@ public final class RelayService extends Service {
                     }
                     if(e.startsWith("MY22_AD_"))trace("OUT_"+e);
                     if("MY22_REQUEST".equals(e) && ++myCommands==1)trace("OUT_MY22_FIRST_REQUEST");
-                    if("SUBSCRIBE".equals(e))myCommands=0;
+                    if("SUBSCRIBE".equals(e)){myCommands=0;if(wcuTarget())trace("OUT_SUBSCRIBE");}
                     if("SUBSCRIBE".equals(e))linkMoves=ganCommands=ganInvalid=0;
                     if("MOVE_TX".equals(e) && ++linkMoves==1)trace("OUT_FIRST_MOVE_TX");
                     if("GAN_REQUEST".equals(e) && ++ganCommands==1)trace("OUT_FIRST_GAN_REQUEST");
@@ -432,7 +434,7 @@ public final class RelayService extends Service {
         reopen();
     }
     boolean canRestartWcu(String ticket){
-        return running && my32() && ready && !recovering && !writing && !gate.pending &&
+        return running && wcuTarget() && ready && !recovering && !writing && !gate.pending &&
                 "SUBSCRIBED".equals(stage) && !ticket.isEmpty() && ticket.equals(wcu.ticket(generation,revision));
     }
     void restartWcu(String ticket){
@@ -448,7 +450,7 @@ public final class RelayService extends Service {
     private void requestState(boolean manual){
         long n=SystemClock.elapsedRealtime();
         if(!ready||recovering||input==null||writing||gate.pending||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
-        lastQuery=n;input.query();count("STATE_REQUEST");changed();
+        lastQuery=n;input.query(!manual && my22());count("STATE_REQUEST");changed();
     }
     private boolean sessionOnly(){return order==2 && "moyu".equals(brand);}
     private boolean canConfirm(){return running && ready && cube!=null && rawCube!=null && input!=null && input.stable();}
@@ -537,7 +539,7 @@ public final class RelayService extends Service {
         }catch(RuntimeException e){return "PERMISSION";}
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.5 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.6 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -547,7 +549,7 @@ public final class RelayService extends Service {
             if(reportOrder==3 && "gan".equals(targetOfReport))s.append("GAN 有效指令 ").append(ganCommands)
                     .append("  未识别指令 ").append(ganInvalid).append('\n');
         }
-        if(reportOrder==3 && "moyu".equals(targetOfReport)){
+        if("moyu".equals(targetOfReport)){
             s.append(wcu.summary()).append("系统未受理通知 ").append(counts.getOrDefault("OUT_TX_REJECT",0))
               .append(" 次，回调较慢 ").append(counts.getOrDefault("OUT_TX_SLOW",0))
               .append(" 次，补发图案 ").append(counts.getOrDefault("OUT_TX_CORRECTION",0)).append(" 次\n");
@@ -574,8 +576,8 @@ public final class RelayService extends Service {
               .put("phase",phase).put("stage",stage).put("detail",detail).put("outDetail",outDetail)
               .put("alias",alias).put("nameOkay",nameOkay).put("ready",ready).put("battery",level)
               .put("oldMarker",oldMarker).put("namedAdv",namedAdv).put("myCommands",myCommands)
-              .put("wcuTicket",my32()?wcu.ticket(generation,revision):"")
-              .put("wcuBusy",my32() && wcu.busy).put("wcuDown",my32() && wcu.interrupted())
+              .put("wcuTicket",wcuTarget()?wcu.ticket(generation,revision):"")
+              .put("wcuBusy",wcuTarget() && wcu.busy).put("wcuDown",wcuTarget() && wcu.interrupted())
               .put("nameStatus",nameStatus).put("restorable",!leaseActive&&tempName.pending())
               .put("leased",leaseActive).put("naming",leaseActive&&nameDeadline!=0)
               .put("checked",verifier==null?-1:verifier.checked()).put("fault",verifier!=null&&verifier.failed())

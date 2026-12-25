@@ -26,6 +26,7 @@ async function run(){
   const approval=page.locator('[data-cmd=approve]'), cancel=page.locator('[data-cmd=reject]');
   await paint({});
   assert.equal(await page.locator('#creator').innerText(),'制作者：z的三次方');
+  await page.locator('#about').tap();assert.deepEqual(await lastCommand(),['about','']);
   assert(await page.locator('#creator').isVisible());
   await snap('phone');
   await page.locator('#brandsqiyi').tap();await page.locator('#appsmoyu').tap();
@@ -165,7 +166,7 @@ async function run(){
   assert.match(await page.locator('#stage').innerText(),/WCU 已订阅/);
   await restart.tap();assert.deepEqual(await lastCommand(),['restartWcu','9-3-1']);
   await paint({...my32,wcuBusy:true});assert.match(await page.locator('#stage').innerText(),/等待/);
-  for(const extra of [{writing:true},{approval:true},{wcuTicket:''},{solo:true},{order:2},{recovering:true}]){
+  for(const extra of [{writing:true},{approval:true},{wcuTicket:''},{solo:true},{app:'gan'},{recovering:true}]){
     await paint({...my32,...extra});assert(!await restart.isVisible());
   }
   assert.equal(await page.locator('#phase').innerText(),'正在重读三阶图案');
@@ -175,6 +176,19 @@ async function run(){
   assert(!await restart.isVisible());assert(await page.locator('#retry').isVisible());
   await paint({...my32,stage:'ADVERTISING',wcuDown:false,wcuTicket:''});
   assert(!/已断开/.test(await page.locator('#outInfo').innerText()));
+  const wcu2={...my22,stage:'SUBSCRIBED',myCommands:5,linkMoves:6,tx:10,wcuTicket:'9-4-1'};
+  await paint(wcu2);assert(await restart.isVisible());
+  await restart.tap();assert.deepEqual(await lastCommand(),['restartWcu','9-4-1']);
+  assert.match(await page.locator('#outInfo').innerText(),/6 条转动通知/);
+  await paint({...wcu2,wcuBusy:true});assert.match(await page.locator('#stage').innerText(),/等待/);
+  await paint({...wcu2,stage:'ADVERTISING',wcuDown:true,wcuTicket:''});
+  assert(!await restart.isVisible());assert(await page.locator('#retry').isVisible());
+  assert.match(await page.locator('#outInfo').innerText(),/广播已恢复/);
+  assert.match(await page.locator('#how').innerText(),/刷新并重连/);
+  await snap('my22-reconnect');
+  await paint({...my22,match:true,namedAdv:false});
+  assert.match(await page.locator('#nameHint').innerText(),/未带名称/);
+  assert(!await page.locator('#tempName').isVisible());
   await paint({restorable:true,nameStatus:'等待恢复蓝牙名'});
   await page.locator('#restoreName').tap();assert.deepEqual(await lastCommand(),['restoreName','']);
   await paint({...twoLive,selected:{name:'GAN251Ui_1234',tail:'5F89'},brand:'gan',app:'moyu',solo:false,stage:'SUBSCRIBED',recovering:true});

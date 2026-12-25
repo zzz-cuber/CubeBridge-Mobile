@@ -163,6 +163,63 @@ public final class MainActivity extends Activity {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("CubeBridge",text));
         toast(result);
     }
+    private static final String ORIGIN="https://github.com/zzz-cuber/CubeBridge-Mobile";
+    // A public certificate fingerprint for comparison only. Never gate access to forks.
+    private static final String RELEASE_CERT="3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7";
+    @SuppressWarnings("deprecation")
+    private String installedVersion(){
+        try{
+            android.content.pm.PackageInfo p=getPackageManager().getPackageInfo(getPackageName(),0);
+            long build=Build.VERSION.SDK_INT>=28?p.getLongVersionCode():p.versionCode;
+            return p.versionName+"（构建 "+build+"）";
+        }catch(PackageManager.NameNotFoundException ignored){return "版本信息不可用";}
+    }
+    @SuppressWarnings("deprecation")
+    private String installedSigner(){
+        try{
+            PackageManager pm=getPackageManager();
+            android.content.pm.Signature[] signatures;
+            if(Build.VERSION.SDK_INT>=28){
+                android.content.pm.PackageInfo p=pm.getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+                signatures=p.signingInfo==null?null:p.signingInfo.getApkContentsSigners();
+            }else{
+                signatures=pm.getPackageInfo(getPackageName(),PackageManager.GET_SIGNATURES).signatures;
+            }
+            if(signatures==null||signatures.length!=1)return "未能读取唯一签名证书";
+            byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(signatures[0].toByteArray());
+            StringBuilder out=new StringBuilder();
+            for(byte b:digest)out.append(String.format(Locale.ROOT,"%02x",b&255));
+            return out.toString();
+        }catch(Exception ignored){return "未能读取证书，请以独立核验结果为准";}
+    }
+    private void about(){
+        String signer=installedSigner();
+        String status=RELEASE_CERT.equals(signer)?"与制作者「z的三次方」的发布证书一致":
+            signer.matches("[0-9a-f]{64}")?"与原发布证书不同，可能是自行编译或第三方修改的版本":"无法核对签名";
+        String value="Android 版移植与开发\nz的三次方（GitHub · zzz-cuber）\n"+
+            "CubeBridge Mobile "+installedVersion()+"\n\n"+
+            "本应用基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（GPL-3.0-only）。\n\n"+
+            "欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。\n\n"+
+            "原始发布地址\n"+ORIGIN+"\n\n"+
+            "本机签名核对\n"+status+"\n\n"+
+            "签名证书 SHA-256\n"+signer+
+            "\n\n如安装包来源不明，请到项目发布页独立核对 APK 文件摘要。";
+        new AlertDialog.Builder(this).setTitle("关于 CubeBridge Mobile")
+            .setMessage(value)
+            .setPositiveButton("关闭",null)
+            .setNegativeButton("复制来源",(d,w)->copy(value,"已复制项目地址与签名信息"))
+            .setNeutralButton("开源许可",(d,w)->licenses()).show();
+    }
+    private void licenses(){
+        final String[] files={"THIRD_PARTY_NOTICES.md","GPL-3.0.txt","gan2x2ui.txt","smartcube-web-bluetooth.txt"};
+        final String[] names={"来源、署名与修改说明","GNU GPL v3","gan2x2ui · MIT","smartcube-web-bluetooth · MIT"};
+        new AlertDialog.Builder(this).setTitle("开源许可").setItems(names,(d,i)->{
+            try{
+                new AlertDialog.Builder(this).setTitle(names[i]).setMessage(asset(files[i]))
+                    .setNegativeButton("返回",(dd,w)->licenses()).setPositiveButton("关闭",null).show();
+            }catch(IOException e){toast("未能读取许可，请查看项目主页。");}
+        }).setPositiveButton("关闭",null).show();
+    }
     private void report(){
         final String value=service.report()+"本机自检  "+(health.isEmpty()?"未测":health)+"\n";
         new AlertDialog.Builder(this).setTitle("本次连接摘要")
@@ -221,6 +278,7 @@ public final class MainActivity extends Activity {
             case "reject":service.sync(false,argument);break;
             case "approve":service.sync(true,argument);break;
             case "report":report();break;
+            case "about":about();break;
             case "settings":settings(false);break;
             case "permissions":settings(true);break;
             case "copy":if(!suggestion.isEmpty())copy(suggestion,"已复制建议名称。");break;

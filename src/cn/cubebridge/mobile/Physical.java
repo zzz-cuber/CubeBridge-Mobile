@@ -63,7 +63,7 @@ final class Physical {
     private final Map<String,Candidate> choices = new HashMap<>();
     private String brand;
     private int order;
-    private boolean ganToWcu;
+    private boolean ganToWcu, gan251ToWcu;
     private BluetoothLeScanner scanner;
     private Search search;
     private Candidate chosen;
@@ -234,6 +234,7 @@ final class Physical {
         this.brand=brand;
         this.order=order;
         ganToWcu=wcuTarget && order==3 && "gan".equals(brand);
+        gan251ToWcu=wcuTarget && order==2 && "gan".equals(brand);
         endScan();
         choices.clear();
         chosen = target;
@@ -280,12 +281,14 @@ final class Physical {
         listener.onPhase("ERROR",message);
     }
 
-    void query() {
+    void query() { query(false); }
+
+    void query(boolean background) {
         Session s = current;
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
-                && (!ganToWcu || (!s.codec.waitingForTurn() && s.active==null))
+                && (!(ganToWcu||gan251ToWcu) || (!s.codec.waitingForTurn() && s.active==null))
                 && now()-s.lastQuery >= 450 && s.queue.size()<3) {
-            s.guarded(s::requestState);
+            s.guarded(()->s.requestState(background));
         }
     }
 
@@ -478,7 +481,10 @@ final class Physical {
             pump();
         }
 
-        private void requestState() {
+        private boolean quietCheck;
+        private void requestState() { requestState(false); }
+        private void requestState(boolean background) {
+            quietCheck=gan251ToWcu && background && stage==RUN && !recovering && resetPacket==null;
             lastQuery = now();
             enqueue(codec.stateRequest());
             pump();
@@ -580,6 +586,10 @@ final class Physical {
                     listener.onEvent("RESET_OK");
                 }
                 if (batch.state != null && current == this) {
+                    // A matching background read is internal evidence only.
+                    // The iPad already received the state on its original A3.
+                    boolean duplicate=quietCheck && stage==RUN && !recovering && !batch.resetConfirmed;
+                    quietCheck=false;
                     if (stage == INITIAL) {
                         stage = RUN;
                         lastMove = now(); // observe a quiet interval even after reconnect
@@ -594,7 +604,8 @@ final class Physical {
                         nextProbe=lastMove+5000;
                         listener.onEvent("RESYNC_OK");
                     }
-                    if (running()) listener.onState(batch.state,codec.battery());
+                    if (duplicate) listener.onEvent("QUIET_MATCH");
+                    else if (running()) listener.onState(batch.state,codec.battery());
                 }
                 if (running() && batch.battery >= 0) listener.onBattery(batch.battery);
                 for (InputCodec.Move move : batch.moves) {
@@ -647,7 +658,7 @@ final class Physical {
                 } else if (resetPacket == null && active == null) {
                     if (codec.missing()) {
                         if (time >= nextHistory) recover();
-                    } else if (time >= nextPower && (!ganToWcu ||
+                    } else if (time >= nextPower && (!(ganToWcu||gan251ToWcu) ||
                             (!codec.waitingForTurn() && time-lastMove>=1500 && queue.isEmpty()))) {
                         nextPower = time+120000;
                         enqueue(codec.batteryRequest());
@@ -658,7 +669,7 @@ final class Physical {
                         // 15 seconds. Silence alone is never a disconnect signal.
                         nextProbe=time+15000;
                         listener.onEvent("IDLE_READ");
-                        requestState();
+                        requestState(true);
                     }
                 }
             }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package cn.cubebridge.mobile;
 
-/** A small, address-free record of the most recent MY32 subscription loss.
+/** A small, address-free record of the most recent MY22 / MY32 subscription loss.
  * Service events and clock readings are serialized on the Android main thread. */
 final class WcuLink {
-    private long since=-1, lastSent=-1;
+    private long since=-1, lastSent=-1, lastNotification=-1, lastCommand=-1;
     private int subscription, startMoves, breaks;
     private String reason="", last="";
     boolean busy;
@@ -16,13 +16,14 @@ final class WcuLink {
     void event(String e,long now,int moves,int delivered) {
         if ("SUBSCRIBE".equals(e)) {
             subscription++;
-            since=now; lastSent=-1; startMoves=moves;
+            since=now; lastSent=lastNotification=lastCommand=-1; startMoves=moves;
             reason=""; busy=false;
             return;
         }
         if (since<0) return;
         if ("MOVE_TX".equals(e)) lastSent=now;
-        if ("TX".equals(e)) busy=false;
+        if ("TX".equals(e)) { busy=false; lastNotification=now; }
+        if ("MY22_REQUEST".equals(e) || "MY32_REQUEST".equals(e)) lastCommand=now;
         if ("TX_SLOW".equals(e) || "TX_REJECT".equals(e) || "QUEUE_HIGH".equals(e)) busy=true;
         if ("PEER_REQUEST_CLOSE".equals(e)) reason="WCU 发来断开指令";
         else if ("QUEUE_FULL".equals(e)) reason="待发队列已满";
@@ -40,7 +41,9 @@ final class WcuLink {
             if (!"MANUAL_RESTART".equals(e)) breaks++;
             last=(reason.isEmpty()?"蓝牙连接结束":reason)+"，订阅持续 "+(now-since)/1000+
                  " 秒，实体 "+(moves-startMoves)+" 步，转动通知成功 "+delivered+" 次，"+
-                 (lastSent<0?"尚无成功转动通知":"距上次成功 "+(now-lastSent)+" 毫秒");
+                 (lastSent<0?"尚无成功转动通知":"距上次成功 "+(now-lastSent)+" 毫秒")+
+                 (lastNotification<0?"":"，距最后通知 "+(now-lastNotification)+" 毫秒")+
+                 (lastCommand<0?"":"，距最后有效指令 "+(now-lastCommand)+" 毫秒");
             since=lastSent=-1;
             busy=false;
         }

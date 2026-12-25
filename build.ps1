@@ -34,11 +34,16 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.5.apk'
+$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.6.apk'
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")
-  Invoke-BridgeTool "$BuildTools\aapt2.exe" @('link','-o',"$work\base.apk",'-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work\gen",'-A','assets',"$work\res.zip")
+  # Keep the author credits and redistribution terms readable in an offline APK.
+  $assets=Join-Path $work 'assets'
+  Copy-Item -LiteralPath 'assets' -Destination $assets -Recurse
+  Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $assets 'GPL-3.0.txt')
+  Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt' -Destination $assets
+  Invoke-BridgeTool "$BuildTools\aapt2.exe" @('link','-o',"$work\base.apk",'-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work\gen",'-A',$assets,"$work\res.zip")
   $sources=@(Get-ChildItem -Path 'src',"$work\gen" -Recurse -Filter *.java -File | ForEach-Object {$_.FullName})
   Invoke-BridgeTool "$JdkBin\javac.exe" (@('-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-g:none','-d',"$work\classes",'-classpath',$AndroidJar)+$sources)
   if($Test) {

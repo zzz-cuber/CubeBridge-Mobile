@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: 统计公开发行版的 APK 与 ZIP 下载次数
+      - name: 汇总历史下载和当前公开的 APK 与 ZIP 下载
         shell: python
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -43,7 +43,15 @@ jobs:
                   return json.load(response)
 
           def downloads():
-              page, count = 1, 0
+              # Public downloads before these releases were withdrawn, by asset ID.
+              # Re-publishing an existing asset must not count its baseline twice.
+              counts = {
+                  933536642: 5, 933536348: 2,    # v0.1.0-beta.1
+                  934143465: 11, 934143219: 10,  # v0.2.0-beta.1
+                  939962306: 5, 939962474: 3,    # v0.2.0-beta.3
+                  940580083: 4, 940580209: 3,    # v0.2.0-beta.5
+              }
+              page = 1
               while True:
                   releases = api(f"/releases?per_page=100&page={page}")
                   for release in releases:
@@ -51,9 +59,10 @@ jobs:
                           continue
                       for item in release["assets"]:
                           if item["state"] == "uploaded" and item["name"].lower().endswith((".apk", ".zip")):
-                              count += item["download_count"]
+                              key = item["id"]
+                              counts[key] = max(counts.get(key, 0), item["download_count"])
                   if len(releases) < 100:
-                      return count
+                      return sum(counts.values())
                   page += 1
 
           def render(count):
