@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="24" role="img" aria-label="APK 和 ZIP 累计下载 78 次">
-  <title>APK 和 ZIP 累计下载 78 次</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="24" role="img" aria-label="APK 和 ZIP 累计下载 82 次">
+  <title>APK 和 ZIP 累计下载 82 次</title>
   <clipPath id="round"><rect width="160" height="24" rx="5"/></clipPath>
   <g clip-path="url(#round)">
     <rect width="122" height="24" fill="#153257"/>
@@ -8,6 +8,6 @@
   <path d="M15 5.5v8m-3.5-3 3.5 3.5 3.5-3.5M9 14.5v3h12v-3" fill="none" stroke="white" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
   <g fill="white" text-anchor="middle" font-family="Verdana,Arial,sans-serif" font-size="12">
     <text x="72" y="16.4">APK + ZIP 下载</text>
-    <text x="141.0" y="16.4" font-weight="bold">78</text>
+    <text x="141.0" y="16.4" font-weight="bold">82</text>
   </g>
 </svg>
