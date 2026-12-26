@@ -181,7 +181,25 @@ async function run(){
   await page.locator('#center').tap();assert.deepEqual(await lastCommand(),['center','29']);
   const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
      turns:365,tx:379,linkMoves:361,myCommands:8,wcuTicket:'9-3-1'};
+  const watch={...my22,session:'31',stage:'SUBSCRIBED',protocol:'GAN Gen4',hardware:'251Ui',
+      poseCount:716,poseOnline:true,poseAngle:70,turns:29,tx:37,linkMoves:29,myCommands:3,
+      pocketKeep:true,pocketSeen:true,pocketLive:176,pocketIdle:3,namedAdv:true,match:true,
+      outDetail:'平板已订阅，MTU 23'};
+  await paint(watch);await snap('my22-keep');
+  assert.match(await page.locator('#keepReport').innerText(),/已发姿态 176 帧 · 空闲补帧 3 次/);
+  await page.locator('#pocketOff').tap();assert.deepEqual(await lastCommand(),['pocketOff','31']);
+  await paint({...watch,pocketKeep:false});
+  await page.locator('#pocketOn').tap();assert.deepEqual(await lastCommand(),['pocketOn','31']);
+  for(const [extra,label] of [[{pocketOff:true},'WCU 已要求关闭'],[{pocketPaused:true},'通知暂停'],
+      [{pocketSeen:false},'等待状态请求'],[{recovering:true},'等待同步']]){
+    await paint({...watch,...extra});
+    assert.equal(await page.locator('#keepState').textContent(),label);
+  }
+  await paint({...watch,stage:'ADVERTISING',wcuDown:true});
+  assert.match(await page.locator('#keepReport').innerText(),/上次订阅/);
+  await paint({...watch,solo:true,stage:'OFF'});assert(!await page.locator('#keepPanel').isVisible());
   await paint(my32);await snap('my32');
+  assert(!await page.locator('#keepPanel').isVisible());
   const restart=page.locator('#restartWcu');
   assert.match(await page.locator('#outInfo').innerText(),/361 条转动通知.*8 条有效/);
   assert.match(await page.locator('#stage').innerText(),/WCU 已订阅/);

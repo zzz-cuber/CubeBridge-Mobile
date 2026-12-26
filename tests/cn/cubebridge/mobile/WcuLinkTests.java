@@ -45,6 +45,26 @@ public final class WcuLinkTests {
         link.event("PEER_DOWN",22000,52,0);
         assert link.summary().contains("收到蓝牙断开回调") && link.summary().contains("中断 5 次");
         assert link.summary().contains("距最后通知 1550 毫秒") && link.summary().contains("距最后有效指令 1600 毫秒");
+        WcuLink pocket=new WcuLink();
+        pocket.event("SUBSCRIBE",1000,29,0);
+        pocket.event("MY22_MTU_23",1000,29,0);
+        pocket.event("MY22_STATE_QUERY",1150,29,0);
+        pocket.event("MY22_POSE_TX",1600,29,0);
+        pocket.event("MY22_IDLE_TX",30500,29,0);
+        assert pocket.recent(30600).contains("距最后姿态 100 毫秒");
+        pocket.event("MY22_AC_OFF",30600,29,0);
+        pocket.event("PEER_STATUS_8",31000,29,0);
+        pocket.event("PEER_DOWN",31000,29,0);
+        String last=pocket.summary();
+        assert last.contains("持续 30 秒") && last.contains("实体 0 步") && last.contains("MTU 23");
+        assert last.contains("空闲补帧 1") && last.contains("实时姿态 1") && last.contains("姿态开关 关");
+        assert last.contains("距最后通知 500 毫秒") && last.contains("回调 8");
+        pocket.event("SUBSCRIBE",32000,29,0);
+        assert !pocket.pocketOff && pocket.pocketLive==0 && pocket.pocketIdle==0 && pocket.summary().contains("持续 30 秒");
+        pocket.event("MY22_FEED_TIMEOUT",38000,29,0);
+        pocket.event("TX_TIMEOUT",38000,29,0);
+        pocket.event("PEER_DOWN",38100,29,0);
+        assert pocket.summary().contains("二阶姿态通知回调超时");
         System.out.println("WCU subscription diagnostics, timeout and confirmation ticket tests PASS");
     }
 }

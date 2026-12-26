@@ -283,6 +283,8 @@ public final class MainActivity extends Activity {
             }
             case "center":service.center(argument);break;
             case "sensor":service.sensor(argument);break;
+            case "pocketOn":service.pocketKeep(argument,true);break;
+            case "pocketOff":service.pocketKeep(argument,false);break;
             case "poseOff":service.forwardPose(argument,false);break;
             case "poseOn":{
                 final RelayService owner=service;

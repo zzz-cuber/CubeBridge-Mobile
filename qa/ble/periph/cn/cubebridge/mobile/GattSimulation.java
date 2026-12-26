@@ -241,7 +241,11 @@ public final class GattSimulation implements Virtual.Listener {
  InputCodec wcuClient(){return new InputCodec("moyu",0,id,false,order);}
  int axes(){return order==2?3:6;}
  InputCodec wcu(String mode){
-   setup("moyu",mode,true);link();subscribe();
+   setup("moyu",mode,true);
+   // These transport fixtures count only commands and turns, including an
+   // intentionally silent 57-second stretch. Exercise compatibility below.
+   if(order==2)v.my22Compatibility(false);
+   link();subscribe();
    InputCodec app=wcuClient();
    write(app.stateRequest());flush();Handler.run(800);
    chk(s.packets.size()==1&&app.feed(s.packets.get(0)).state.solved(),"WCU starts with solved A3");
@@ -510,6 +514,7 @@ public final class GattSimulation implements Virtual.Listener {
  }
  void my22Rediscover(String mode,boolean named,boolean failFirst,boolean cancelRetry){
    setup("moyu",mode,named);
+   v.my22Compatibility(false);
    byte[] advertised=radio.data.payload.clone();
    String original=context.m.adapter.name;
    link();subscribe();
@@ -562,7 +567,7 @@ public final class GattSimulation implements Virtual.Listener {
    stop();
  }
  void my22Subscription(String mode,boolean initiallySubscribed,boolean recover){
-   setup("moyu",mode,false);link();
+   setup("moyu",mode,false);v.my22Compatibility(false);link();
    // A transport connection is not yet ownership. Read the registered CCCD
    // to claim the server, then simulate a client stuck before subscribing.
    cb.onDescriptorReadRequest(tablet,5,0,descriptor);run();
@@ -626,8 +631,207 @@ public final class GattSimulation implements Virtual.Listener {
    link();subscribe();write(wcuClient().stateRequest());flush();checkState(1,new Cube(2));
    stop();
  }
+ // Use signed Q30 unit vectors with a single nonzero component (w,x,y,z).
+ // The zero-angle standby packet is the first vector, never a turn or A3.
+ static byte[] my22Vector(int axis){
+   byte[] d=new byte[20];d[0]=(byte)0xab;d[4+4*axis]=0x40;return d;
+ }
+ void my22Begin(String mode,int mtu){
+   setup("moyu",mode,true);link();cb.onMtuChanged(tablet,mtu);run();subscribe();
+ }
+ InputCodec my22Baseline(){
+   int next=s.packets.size();
+   InputCodec app=wcuClient();
+   write(app.stateRequest());flush();
+   chk(s.packets.size()==next+1 && app.feed(s.packets.get(next)).state!=null,
+       "MY22 requested A3 arrives before any orientation");
+   return app;
+ }
+ void my22AC(boolean enabled){
+   Wire.Codec wire=Wire.moyu(id);
+   byte[] d=new byte[20];d[0]=(byte)0xac;d[2]=(byte)(enabled?1:0);
+   int next=s.packets.size();
+   write(wire.encrypt(d));flush();d[1]=1;
+   chk(s.packets.size()==next+1 && Arrays.equals(wire.decrypt(s.packets.get(next)),d),
+       "MY22 AC confirmation retains the requested on/off value");
+ }
+ // A synthetic client watchdog tests the reported symptom. It does not
+ // assert that a particular WCU version uses this timeout or packet policy.
+ void my22Watchdog(String mode,boolean enabled,int mtu){
+   my22Begin(mode,mtu);
+   if(!enabled)v.my22Compatibility(false);
+   InputCodec app=my22Baseline();
+   Wire.Codec wire=Wire.moyu(id);
+   long start=SystemClock.elapsedRealtime(),last=start;
+   int seen=1;
+   boolean disconnected=false;
+   while(SystemClock.elapsedRealtime()-start<180000){
+     Handler.run(50);flush();
+     while(seen<s.packets.size()){
+       byte[] packet=s.packets.get(seen);
+       long sent=s.times.get(seen);
+       chk(sent-last>=500 && sent-last<=(seen==1?2500:1000),"MY22 bounded idle cadence");
+       chk(Arrays.equals(wire.decrypt(packet),my22Vector(0)),"MY22 neutral only when no real sample");
+       InputCodec.Batch b=app.feed(packet);
+       chk(b.pose!=null && b.moves.isEmpty() && b.state==null && !b.mismatch && app.anchor()==0,
+           "idle notification never changes physical or virtual steps");
+       last=sent;seen++;
+     }
+     if(s.cancel || !phase.equals("SUBSCRIBED"))throw new AssertionError("MY22 local close while client listens");
+     if(SystemClock.elapsedRealtime()-last>=30000){
+       disconnected=true;
+       cb.onConnectionStateChange(tablet,8,BluetoothProfile.STATE_DISCONNECTED);run();
+       break;
+     }
+   }
+   chk(num("MOVE_TX")==0 && num("MY22_IDLE_TX")==seen-1 && num("MY22_POSE_TX")==0 &&
+       num("MY22_REQUEST")==1 && queries==1,"MY22 no client polls, source probes or phantom turns");
+   if(enabled && mtu<=64){
+     chk(!disconnected && seen>175 && SystemClock.elapsedRealtime()-start==180000,
+         "MY22 subscribed for three minutes without peer polls");
+     new Gan251().turn(1,0);flush();
+     chk(s.packets.size()==seen+1 && num("MOVE_TX")==1,"one first turn after three minutes");
+     oneMove(app,s.packets.get(seen),1,0);
+   }else{
+     chk(disconnected && SystemClock.elapsedRealtime()-start==30000 && seen==1 &&
+         num("PEER_DOWN")==1 && num("LOCAL_CLOSE")==0,"silent control trips simulated client at 30s");
+     Handler.run(201);chk(radio.active,"MY22 available after simulated remote timeout");
+   }
+   stop();
+ }
+ void my22Live(String mode,int mtu){
+   my22Begin(mode,mtu);
+   Attitude real=Attitude.moyu(my22Vector(1));
+   // The automatic baseline alone must not opt a client into the stream.
+   elapse(2200);int start=s.packets.size();v.pose(real);elapse(1500);
+   chk(start==3 && s.packets.size()==start,"MY22 waits for WCU A3 even after fallback initialization");
+   InputCodec app=my22Baseline();
+   Wire.Codec wire=Wire.moyu(id);
+   elapse(1500);int first=s.packets.size();
+   for(int i=0;i<100;i++){v.pose(real);flush();Handler.run(10);}
+   int end=s.packets.size();
+   chk(end-first>=8 && end-first<=10 && num("MY22_POSE_TX")==end-first,"MY22 live samples rate limited");
+   for(int i=first;i<end;i++){
+     chk(Arrays.equals(wire.decrypt(s.packets.get(i)),my22Vector(1)),"MY22 forwards observed orientation");
+     if(i>first)chk(s.times.get(i)-s.times.get(i-1)>=100,"MY22 live minimum interval");
+   }
+   elapse(2100);
+   if(mtu<=64){
+     chk(s.packets.size()>end,"MY22 stationary sample repeated at low MTU");
+     for(int i=end;i<s.packets.size();i++)
+       chk(Arrays.equals(wire.decrypt(s.packets.get(i)),my22Vector(1)),"MY22 standby retains last real sample");
+   }else chk(s.packets.size()==end,"MY22 high MTU sends live data only");
+   // Do not let an overdue idle packet cut ahead of queued turns.
+   int next=s.packets.size();
+   v.move(1,0,10);v.move(1,2,40);Handler.run(1300);
+   for(int i=0;i<10;i++)v.pose(real);
+   chk(s.pending && s.packets.size()==next+1,"MY22 busy transport has one in-flight turn");
+   flush();chk(s.packets.size()==next+2,"MY22 no deferred sensor backlog after turns");
+   oneMove(app,s.packets.get(next),1,0);oneMove(app,s.packets.get(next+1),1,2);
+   v.move(2,0,1400);flush();oneMove(app,s.packets.get(next+2),2,0);
+   for(int i=0;i<13;i++){v.pose(real);flush();Handler.run(10);}
+   chk(s.packets.size()==next+3 && num("MOVE_TX")==3 && !s.cancel,"MY22 turn priority for first 130ms");
+   Handler.run(100);v.pose(real);flush();
+   chk(s.packets.size()==next+4 && Arrays.equals(wire.decrypt(s.packets.get(next+3)),my22Vector(1)),
+       "MY22 resumes live samples after quiet interval");
+   stop();
+ }
+ void my22Control(String mode){
+   my22Begin(mode,23);my22Baseline();elapse(1800);
+   Attitude a=Attitude.moyu(my22Vector(2));
+   for(int i=0;i<2;i++){
+     if(i==0)my22AC(false);else v.my22Compatibility(false);
+     int before=s.packets.size();
+     for(int j=0;j<20;j++){v.pose(a);elapse(100);}
+     chk(s.packets.size()==before,"MY22 client or user disabled both live and idle traffic");
+     if(i==0)my22AC(true);else v.my22Compatibility(true);
+     int count=num("MY22_POSE_TX");
+     for(int j=0;j<20;j++){v.pose(a);elapse(100);}
+     chk(num("MY22_POSE_TX")>count,"MY22 resumes after on/off toggle without reconnect");
+   }
+   v.pauseForState();int before=s.packets.size();v.pose(a);elapse(2100);
+   chk(s.packets.size()==before,"MY22 no orientation during baseline recovery");
+   Cube fresh=new Cube(2);fresh.move(0,2);v.state(fresh,79);flush();checkState(before,fresh);
+   int idle=num("MY22_IDLE_TX");elapse(2000);
+   chk(num("MY22_IDLE_TX")>idle,"MY22 idle traffic resumes after fresh baseline");
+   my22AC(false);unsubscribe();before=s.packets.size();elapse(2000);
+   chk(s.packets.size()==before,"MY22 no compatibility sends without subscription");
+   subscribe();my22Baseline();idle=num("MY22_IDLE_TX");elapse(2500);
+   chk(num("MY22_IDLE_TX")>idle && num("SUBSCRIBE")==2 && !s.cancel,
+       "MY22 disable command from previous subscription does not leak");
+   drop();before=s.packets.size();elapse(3000);
+   chk(s.packets.size()==before && radio.active,"MY22 no orphaned timers while advertising");
+   stop();
+ }
+ void my22FeedFault(String mode){
+   my22Begin(mode,23);InputCodec app=my22Baseline();
+   // Refused standby packets must not enter the normal turn retry queue.
+   s.retries=1;elapse(1500);
+   chk(num("MY22_FEED_PAUSED")==1 && num("MY22_IDLE_TX")==0 && !s.pending &&
+       s.attempts.size()==2 && s.packets.size()==1 && num("TX_REJECT")==0,"idle rejection pauses feed only");
+   Attitude real=Attitude.moyu(my22Vector(3));
+   v.pose(real);v.move(1,0,10);flush();oneMove(app,s.packets.get(1),1,0);
+   elapse(1000);
+   chk(s.packets.size()==2 && num("MOVE_TX")==1 && !s.cancel,"suspended feed preserves ordinary turns");
+   v.my22Compatibility(false);v.my22Compatibility(true);Handler.run(160);
+   v.pose(real);chk(s.pending && s.packets.size()==3,"manual re-enable permits a fresh sample");
+   v.move(1,2,40);s.ack(tablet,133);run();flush();
+   oneMove(app,s.packets.get(3),1,2);
+   elapse(1800);v.pose(real);flush();
+   chk(num("MY22_FEED_PAUSED")==2 && num("MY22_POSE_TX")==0 && num("MOVE_TX")==2 &&
+       num("TX_ERROR")==0 && s.packets.size()==4 && !s.cancel,"failed pose callback drains queued move once");
+   unsubscribe();subscribe();my22Baseline();elapse(2000);
+   chk(num("MY22_IDLE_TX")>0 && num("MY22_FEED_PAUSED")==2 && !s.cancel,
+       "next subscription starts with a healthy feed");
+   stop();
+ }
+ // Synthetic reproduction of the visible counters, not a capture of a user's device.
+ // 29 turns, then three minutes at 716 Gen4 posture notifications per 30 s.
+ void my22Gen4Soak(String mode,int mtu){
+   my22Begin(mode,mtu);
+   Gan251 source=new Gan251();
+   InputCodec tabletCodec=my22Baseline();
+   for(int i=0;i<29;i++){
+     int before=s.packets.size();source.turn(i%3,0);flush();
+     oneMove(tabletCodec,s.packets.get(before),i%3,0);Handler.run(35);
+   }
+   int seen=s.packets.size(),serial=source.serial;
+   long start=SystemClock.elapsedRealtime(),last=start;
+   for(int i=0;i<716*6;i++){
+     long time=start+(i+1)*30000L/716;
+     Handler.run(time-SystemClock.elapsedRealtime());
+     int[] q=new int[8];int axis=(i/30)%4;q[axis*2]=127;q[axis*2+1]=255;
+     InputCodec.Batch b=source.gan.feed(source.codec.encrypt(Pocket.ganRecord(0xec,q)));
+     chk(b.pose!=null && b.moves.isEmpty() && source.gan.anchor()==serial,"GAN orientation never advances move serial");
+     v.pose(b.pose);flush();
+     while(seen<s.packets.size()){
+        byte[] frame=s.packets.get(seen++);
+        InputCodec.Batch event=tabletCodec.feed(frame);
+        chk(event.pose!=null && event.moves.isEmpty() && event.state==null &&
+            tabletCodec.anchor()==29 && Arrays.equals(Wire.moyu(id).decrypt(frame),my22Vector(axis)),
+            "MY22 orientation decoded, no new turn");
+        last=time;
+     }
+     chk(time-last<30000 && !s.cancel,"continuous Gen4 posture feeds synthetic idle watchdog");
+   }
+   chk(num("MY22_POSE_TX")>1200 && num("MY22_IDLE_TX")==0 && num("MOVE_TX")==29 &&
+       SystemClock.elapsedRealtime()-start==180000,"Gen4 stream keeps both MTU groups active without extra data");
+   source.turn(1,2);flush();oneMove(tabletCodec,s.packets.get(seen),1,2);
+   chk(num("MOVE_TX")==30 && s.packets.size()==seen+1 && tabletCodec.anchor()==30,"first real turn after long gyro-only interval");
+   stop();
+ }
  static void my22(){
    for(String mode:new String[]{"A","B"}){
+     new GattSimulation(2).my22Watchdog(mode,false,23);
+     new GattSimulation(2).my22Watchdog(mode,true,23);
+     new GattSimulation(2).my22Watchdog(mode,true,64);
+     new GattSimulation(2).my22Watchdog(mode,true,65);
+     new GattSimulation(2).my22Live(mode,23);
+     new GattSimulation(2).my22Live(mode,185);
+     new GattSimulation(2).my22Gen4Soak(mode,23);
+     new GattSimulation(2).my22Gen4Soak(mode,185);
+     new GattSimulation(2).my22Control(mode);
+     new GattSimulation(2).my22FeedFault(mode);
      new GattSimulation(2).my22Hour(mode);
      new GattSimulation(2).my22Hold(mode);
      wcuTransport(2,mode);
@@ -646,7 +850,7 @@ public final class GattSimulation implements Virtual.Listener {
        new GattSimulation(2).my22Subscription(mode,subscribed,true);
      }
      System.out.println("GAN 251 UI -> MY22 "+mode+" API "+Build.VERSION.SDK_INT+
-       " passed: simulated 60 min, 3600 quarter turns, idle, wrap, congestion, rediscovery and reconnect");
+       " passed: 30s client watchdog, 180s idle, pose, AC switch, 60 min, 3600 turns, wrap, congestion, rediscovery and reconnect");
    }
  }
  void poseFault(String dest,boolean throwsError){

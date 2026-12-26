@@ -39,7 +39,18 @@ final class OutputCodec {
         return codec.encrypt(gan ? a.ganFrame() : a.moyuFrame());
     }
 
+    // MY22 status is separate from a turn. No counters, history or power writes.
+    byte[] my22Status(Attitude sample) {
+        if(!pocket || gan || qiyi || !ready || poseBlocked)return null;
+        if(sample!=null)return codec.encrypt(sample.moyuFrame());
+        byte[] neutral=new byte[20];
+        neutral[0]=(byte)0xab;
+        neutral[4]=0x40; // unit quaternion, Q30 little endian
+        return codec.encrypt(neutral);
+    }
+
     static final class Reply {
+        int my22Gyro=-1;
         final List<byte[]> data = new ArrayList<>(3);
         boolean reset, query, stateQuery, infoQuery, close, ignored, historyFallback;
     }
@@ -381,8 +392,13 @@ final class OutputCodec {
                     r.historyFallback=pocket;
                     r.data.add(moyuMoves((serial-end)&255, 6)); break;
                 case 0xac:
-                    if(!pocket)poseBlocked=count!=1;
                     byte[] gyro = new byte[20]; gyro[0] = (byte)op;
+                    if(pocket){
+                        // Acknowledge the client's requested reporting state, including OFF.
+                        poseBlocked=count==0;
+                        r.my22Gyro=poseBlocked?0:1;
+                        gyro[1]=1;gyro[2]=(byte)r.my22Gyro;
+                    }else poseBlocked=count!=1;
                     r.data.add(codec.encrypt(gyro)); break;
                 default: r.ignored = true;
             }

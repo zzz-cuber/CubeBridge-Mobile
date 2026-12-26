@@ -2,9 +2,9 @@
 
 **CubeBridge Mobile Android 版移植与开发：z的三次方**（GitHub 账号 zzz-cuber）
 
-本次修改（2026-12-25）增加实体协议和硬件信息显示、跨品牌临时改名、三家姿态数据解析、三阶姿态试发及兼容性说明。原发布版本由 zzz-cuber 账号在项目 Releases 页面提供。
+本次修改（2026-12-26）增加 GAN 二阶转 WCU 的姿态保活、开关应答、连接诊断及模拟测试。互操作行为对照了魔友提供的 G2M Bridge V1.1 及其说明。功能在本项目中独立实现，未引入该软件的代码或资源。原发布版本由 zzz-cuber 账号在项目 Releases 页面提供。
 
-本版为 0.2.0-beta.7 测试版（构建 10）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
+本版为 0.2.0-beta.8 测试版（构建 11）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
 
 欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 

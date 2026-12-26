@@ -68,7 +68,7 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
  }else if(cmd==='restartWcu'){
    if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
    send(cmd,current.wcuTicket);
- }else if(['sensor','poseOn','poseOff','center'].includes(cmd)){
+ }else if(['sensor','poseOn','poseOff','center','pocketOn','pocketOff'].includes(cmd)){
    if(current&&current.running&&current.ready&&!b.hidden&&!b.disabled)send(cmd,String(current.session));
  }else if(cmd==='marker'||cmd==='tempName'){
    if(!current||!current.running||current.stage!=='ADVERTISING'||b.disabled||b.hidden)return;
@@ -276,7 +276,23 @@ window.update=function(v){
  show('poseOn',activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused);
  show('poseOff',liveMotion&&v.forwardPose);
  $('poseOn').disabled=$('poseOff').disabled=!availableMotion;
- txt('poseHint',v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
+ const pocketRoute=my22&&liveMotion&&c==='gan', keep=v.pocketKeep!==false;
+ show('keepPanel',pocketRoute);
+ show('pocketOn',pocketRoute&&!keep);
+ show('pocketOff',pocketRoute&&keep);
+ $('pocketOn').disabled=$('pocketOff').disabled=!availableMotion;
+ const keepRunning=keep&&third&&availableMotion&&v.pocketSeen&&!v.pocketPaused&&!v.pocketOff;
+ txt('keepState',!keep?'本次已关闭':!third?'已开启 · 等待连接':!availableMotion?'等待同步':
+     v.pocketOff?'WCU 已要求关闭':v.pocketPaused?'通知暂停':!v.pocketSeen?'等待状态请求':
+     v.pocketLive||v.pocketIdle?'已发送':'等待发送');
+ $('keepState').classList.toggle('active',!!(keepRunning&&(v.pocketLive||v.pocketIdle)));
+ const pocketNumbers='已发姿态 '+(v.pocketLive||0)+' 帧 · 空闲补帧 '+(v.pocketIdle||0)+' 次';
+ txt('keepReport',!keep?'保留面转动，暂停向 WCU 发送姿态。':
+     !third?(v.wcuDown?'上次订阅 · '+pocketNumbers+'。请先复制连接摘要。':'WCU 订阅后低频发送姿态，面转动优先。'):
+     v.pocketOff?'已按 WCU 要求暂停姿态，面转动仍可同步。':
+     v.pocketPaused?'发送未成功，面转动仍可同步。可先关闭再开启保活。':
+     !v.pocketSeen?'等 WCU 请求图案后再发送姿态。':pocketNumbers+'。仅统计手机发送回调。');
+ txt('poseHint',pocketRoute?'姿态不计步。小 MTU 连接静置时可补发最近姿态，未收到时用中性姿态。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
    v.forwardPose?'试发中。发送成功不代表目标 App 能显示，请检查方向。':
    activeMotion?(two||alone?'仅在本机检测，角度不计入步数。':'默认只转译面转动。姿态试发需要目标 App 支持。'):
    v.sensorNote||(c==='moyu'&&!two?'停手两秒后可请求姿态数据。':''));
