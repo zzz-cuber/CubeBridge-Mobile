@@ -66,7 +66,8 @@ final class Physical {
     private final Map<String,Candidate> choices = new HashMap<>();
     private String brand;
     private int order;
-    private boolean ganToWcu, gan251ToWcu;
+    private boolean ganToWcu;
+    private TwoCentral two;
     private BluetoothLeScanner scanner;
     private Search search;
     private Candidate chosen;
@@ -237,12 +238,16 @@ final class Physical {
         this.brand=brand;
         this.order=order;
         ganToWcu=wcuTarget && order==3 && "gan".equals(brand);
-        gan251ToWcu=wcuTarget && order==2 && "gan".equals(brand);
         endScan();
         choices.clear();
         chosen = target;
         if ("moyu".equals(brand) && order==2) listener.onEvent(target.myMarker<0 ?
                 "MY22_FIELD_UNKNOWN" : String.format(java.util.Locale.US,"MY22_FIELD_%02X",target.myMarker));
+        if(order==2){
+            two=new TwoCentral(context,handler,listener,target.device,target.name,brand,target.advertised,wcuTarget);
+            two.open();
+            return;
+        }
         retries = 0;
         open(target);
     }
@@ -274,6 +279,7 @@ final class Physical {
         endScan();
         choices.clear();
         handler.removeCallbacksAndMessages(null);
+        if(two!=null){two.stop();two=null;}
         if (current != null) current.close();
     }
 
@@ -287,11 +293,12 @@ final class Physical {
     void query() { query(false); }
 
     void query(boolean background) {
+        if(two!=null){two.query(background);return;}
         Session s = current;
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
-                && (!(ganToWcu||gan251ToWcu) || (!s.codec.waitingForTurn() && s.active==null))
+                && (!ganToWcu || (!s.codec.waitingForTurn() && s.active==null))
                 && now()-s.lastQuery >= 450 && s.queue.size()<3) {
-            s.guarded(()->s.requestState(background));
+            s.guarded(()->s.requestState());
         }
     }
 
@@ -306,12 +313,14 @@ final class Physical {
         return current==s && s.gyroRequest!=null;
     }
     boolean stable() {
+        if(two!=null)return two.stable();
         Session s=current;
         return s!=null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && !s.codec.waitingForTurn() && now()-s.lastMove>=ResetGate.QUIET;
     }
 
     boolean reset() {
+        if(two!=null)return two.reset();
         Session s = current;
         if (s == null || !s.running() || s.recovering || s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn()
                 || s.active != null || !s.queue.isEmpty() || now()-s.lastMove<ResetGate.QUIET) return false;
@@ -343,7 +352,7 @@ final class Physical {
         private int historyAnchor=-1, attempts;
         private boolean verifying;
         private boolean recovering;
-        private long runningSince, lastFrame=-1, resyncUntil, nextProbe;
+        private long runningSince, lastFrame=-1, resyncUntil;
         private int reads;
 
         private boolean live(BluetoothGatt g) { return current == this && gatt == g; }
@@ -376,7 +385,7 @@ final class Physical {
         void fail(String event,String message) {
             if (current != this) return;
             Candidate target = chosen;
-            if ((order==2 || ganToWcu) && running()) {
+            if (ganToWcu && running()) {
                 long t=now();
                 if (t-runningSince>=30000) retries=0;
                 listener.onEvent("SILENT_SEC_"+Math.min(9999,(t-lastFrame)/1000));
@@ -384,15 +393,9 @@ final class Physical {
             close();
             listener.onEvent(event);
             if (target == null || target != chosen) return;
-            if (order==2 && retries>=4) {
-                listener.onEvent("RETRY_LIMIT");
-                error("二阶连续重连仍不稳定，已停止自动重试。请先保存连接摘要，再唤醒魔方并重新搜索。");
-                return;
-            }
             int delay = Math.min(15000,1000 << Math.min(4,retries++));
             handler.postDelayed(() -> open(target),delay);
-            listener.onPhase("RECONNECT",order==2 ?
-                    "实体连接中断，"+delay/1000+" 秒后重试（"+retries+"/4）。请转动魔方唤醒。" : message);
+            listener.onPhase("RECONNECT",message);
         }
 
         @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state) {
@@ -402,10 +405,10 @@ final class Physical {
                 fail("LINK_LOST");
             } else if (state == BluetoothProfile.STATE_CONNECTED && stage == CONNECTING) {
                 guarded(() -> {
-                    // MY and GAN 251 UI use 20-byte payloads; keep the default ATT MTU.
+                    // MY uses 20-byte payloads; keep the default ATT MTU.
                     stage = MTU;
                     deadline = now()+3000;
-                    if (order==2 || "moyu".equals(brand) || !g.requestMtu(247)) discover();
+                    if ("moyu".equals(brand) || !g.requestMtu(247)) discover();
                 });
             }
         }
@@ -438,9 +441,6 @@ final class Physical {
                 if (service == null) continue;
                 notify = service.getCharacteristic(p.notify);
                 write = service.getCharacteristic(p.write);
-                if (order==2 && p.generation==4 && (write==null || (write.getProperties() &
-                        (BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))==0))
-                    write=service.getCharacteristic(InputProfile.GAN251_ALT);
                 if (notify == null || write == null) continue;
                 cccd = notify.getDescriptor(InputProfile.CCCD);
                 if (cccd == null) continue;
@@ -462,7 +462,7 @@ final class Physical {
                 codec = new InputCodec(brand,p.generation,address,
                         chosen.name.regionMatches(true,0,"AiCube",0,6),order,ganToWcu);
                 listener.onIdentity("gan".equals(brand)?"GAN Gen"+p.generation:
-                        "qiyi".equals(brand)?"奇艺 QYSC":order==2?"魔域 MY22":"魔域 MY3",chosen.advertised!=null);
+                        "qiyi".equals(brand)?"奇艺 QYSC":"魔域 MY3",chosen.advertised!=null);
                 stage = SUBSCRIBE;
                 deadline = now()+7000;
                 if (!gatt.setCharacteristicNotification(notify,true)) {
@@ -497,10 +497,7 @@ final class Physical {
         }
 
         private byte[] gyroRequest;
-        private boolean quietCheck;
-        private void requestState() { requestState(false); }
-        private void requestState(boolean background) {
-            quietCheck=gan251ToWcu && background && stage==RUN && !recovering && resetPacket==null;
+        private void requestState() {
             lastQuery = now();
             enqueue(codec.stateRequest());
             pump();
@@ -558,7 +555,7 @@ final class Physical {
         // A hole in the move stream is not proof that the radio disconnected.
         // Keep both subscriptions; only an absolute state can resume this stream.
         private void resync(String cause) {
-            if ((order!=2 && !ganToWcu) || !running() || resetPacket!=null || codec.verifying()) {
+            if (!ganToWcu || !running() || resetPacket!=null || codec.verifying()) {
                 fail(cause);
                 return;
             }
@@ -597,7 +594,7 @@ final class Physical {
                 return;
             }
             if (batch.mismatch) {
-                if (order==2 || ganToWcu) { resync("STATE_MISMATCH"); return; }
+                if (ganToWcu) { resync("STATE_MISMATCH"); return; }
                 fail("STATE_MISMATCH","实体回读和本机状态不一致，已暂停转译，正在重连核对");
                 return;
             }
@@ -614,26 +611,19 @@ final class Physical {
                     listener.onEvent("RESET_OK");
                 }
                 if (batch.state != null && current == this) {
-                    // A matching background read is internal evidence only.
-                    // The iPad already received the state on its original A3.
-                    boolean duplicate=quietCheck && stage==RUN && !recovering && !batch.resetConfirmed;
-                    quietCheck=false;
                     if (stage == INITIAL) {
                         stage = RUN;
                         lastMove = now(); // observe a quiet interval even after reconnect
                         runningSince=now();
-                        nextProbe=runningSince+5000;
-                        if(order!=2) retries = 0;
+                        retries = 0;
                         nextPower = now()+120000;
                         listener.onPhase("RUN","实体魔方已同步");
                     } else if (recovering) {
                         recovering=false;
                         lastMove=now();
-                        nextProbe=lastMove+5000;
                         listener.onEvent("RESYNC_OK");
                     }
-                    if (duplicate) listener.onEvent("QUIET_MATCH");
-                    else if (running()) listener.onState(batch.state,codec.battery());
+                    if (running()) listener.onState(batch.state,codec.battery());
                 }
                 if (running() && batch.battery >= 0) listener.onBattery(batch.battery);
                 for (InputCodec.Move move : batch.moves) {
@@ -686,18 +676,11 @@ final class Physical {
                 } else if (resetPacket == null && active == null) {
                     if (codec.missing()) {
                         if (time >= nextHistory) recover();
-                    } else if (time >= nextPower && (!(ganToWcu||gan251ToWcu) ||
+                    } else if (time >= nextPower && (!ganToWcu ||
                             (!codec.waitingForTurn() && time-lastMove>=1500 && queue.isEmpty()))) {
                         nextPower = time+120000;
                         enqueue(codec.batteryRequest());
                         pump();
-                    } else if (order==2 && "gan".equals(brand) && time>=nextProbe &&
-                            time-lastFrame>=5000 && time-lastQuery>=5000 && queue.isEmpty()) {
-                        // Read once after a quiet interval, then at most once per
-                        // 15 seconds. Silence alone is never a disconnect signal.
-                        nextProbe=time+15000;
-                        listener.onEvent("IDLE_READ");
-                        requestState(true);
                     }
                 }
             }

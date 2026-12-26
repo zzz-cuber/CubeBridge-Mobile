@@ -62,7 +62,11 @@ public final class PocketTests {
                 && InputProfile.route(3,"gan","qiyi"), "brand limits");
         rejects(() -> input("qiyi"), "QiYi 2x2 input");
         rejects(() -> new InputCodec("gan",2,MAC,false,2), "251 using Gen2");
-        rejects(() -> new OutputCodec("qiyi",MAC,new Cube(2),90), "QiYi 2x2 output");
+        rejects(() -> new TwoWire("qiyi",MAC,new Cube(2),90), "QiYi 2x2 output");
+        for(String brand:new String[]{"gan","moyu","qiyi"})
+            rejects(() -> new OutputCodec(brand,MAC,new Cube(2),90),"3x3 output cannot accept 2x2 "+brand);
+        for(String brand:new String[]{"gan","moyu"})
+            check(Frames.create(brand,MAC,new Cube(2),90) instanceof TwoWire, "2x2 output factory "+brand);
     }
 
     private static void corners() {
@@ -149,7 +153,7 @@ public final class PocketTests {
         String[] states={R,HOME,U,HOME,F,HOME};
         int[] faces={1,1,0,0,2,2};
         int[] times={0,723,5755,6366,9031,10053};
-        OutputCodec sender = new OutputCodec("moyu",MAC,new Cube(2),91);
+        TwoWire sender = new TwoWire("moyu",MAC,new Cube(2),91);
         byte[] sent = null;
         for (int i=0;i<6;++i) {
             InputCodec.Move m = b.moves.get(i);
@@ -317,22 +321,28 @@ public final class PocketTests {
                 "negative 251 reset result");
 
         for (String target : new String[]{"gan","moyu"}) {
-            OutputCodec out=new OutputCodec(target,MAC,Cube.fromPocket(R),72);
-            boolean isGan="gan".equals(target);
-            byte[] reset=isGan ? request : myWrite(MY_HOME);
-            check(!out.command(reset,0).reset, "no request before subscription");
-            out.initial(0);
-            byte[] malformed=hex(RESET);
-            malformed[19]=1;
-            byte[] bad=isGan ? GAN.encrypt(malformed) : myWrite(MY_R);
-            check(!out.command(bad,1).reset, "reject non-solved reset "+target);
-            OutputCodec.Reply pending=out.command(reset,2);
-            check(pending.reset && pending.data.isEmpty() && !out.solved(), "wait for confirmation "+target);
-            out.state(new Cube(2),72);
-            check(input(target).feed(out.refreshed(3,true)).state.solved(), "virtual reset snapshot "+target);
-            check((out.resetAck()!=null)==isGan, "target reset ACK "+target);
+            TwoWire out=new TwoWire(target,MAC,Cube.fromPocket(R),72);
+            byte[] before=out.snapshot();
+            if(out.gan) {
+                check(TwoWire.validReset(out.request(request)), "GAN recognizes solved request");
+                byte[] malformed=hex(RESET);
+                for(int i=0;i<malformed.length;i++) {
+                    malformed[i]^=1;
+                    check(!TwoWire.validReset(out.request(GAN.encrypt(malformed))), "GAN invalid reset byte "+i);
+                    malformed[i]^=1;
+                }
+                check(Arrays.equals(GAN.decrypt(out.record(0xd2,1)),Pocket.ganRecord(0xd2,1)),
+                        "GAN reset ACK frame");
+            }else{
+                check(!TwoWire.validReset(out.request(myWrite(MY_HOME))) &&
+                      !TwoWire.validReset(out.request(myWrite(MY_R))),"MY22 commands cannot act as GAN reset");
+            }
+            check(Arrays.equals(before,out.snapshot()),"decoding request cannot apply it "+target);
+            check(out.reconcile(new Cube(2),72), "change after confirmed state "+target);
+            check(input(target).feed(out.snapshot()).state.solved(), "virtual reset snapshot "+target);
+            check(!out.reconcile(new Cube(2),71), "power changes alone preserve timeline "+target);
             rejects(() -> out.move(3,0,3), "invented 2x2 axis");
-            rejects(() -> out.state(new Cube(),90), "swapped order");
+            rejects(() -> out.reconcile(new Cube(),90), "swapped order");
         }
     }
 
@@ -343,26 +353,37 @@ public final class PocketTests {
         return MY.encrypt(raw);
     }
 
-    private static Cube connect(OutputCodec sender, InputCodec receiver) {
+    private static Cube connect(TwoWire sender, InputCodec receiver) {
+        List<byte[]> requests=receiver.begin(), replies=sender.initial(0);
+        check(requests.size()==3 && replies.size()==3,"info, state and power");
+        int[] requestsExpected=sender.gan?new int[]{0xdf,0xdd,0xdd}:new int[]{0xa1,0xa3,0xa4};
+        int[] repliesExpected=sender.gan?new int[]{0xfc,0xed,0xef}:new int[]{0xa1,0xa3,0xa4};
         Cube initial=null;
-        for (byte[] request : receiver.begin()) {
-            OutputCodec.Reply reply=sender.command(request,1);
-            check(!reply.ignored && !reply.reset && !reply.data.isEmpty(), "handshake");
-            for (byte[] frame : reply.data) {
-                InputCodec.Batch b=receiver.feed(frame);
-                if (b.state!=null) initial=b.state;
-                check(b.moves.isEmpty() && b.writes.isEmpty() && !b.mismatch, "no phantom initial moves");
+        for(int i=0;i<3;i++){
+            byte[] request=sender.request(requests.get(i));
+            check((request[0]&255)==requestsExpected[i], "2x2 request opcode "+i);
+            if(sender.gan && i>0)check((request[3]&255)==repliesExpected[i],"GAN selector "+i);
+            byte[] frame=replies.get(i);
+            byte[] data=sender.request(frame);
+            check((data[0]&255)==repliesExpected[i], "2x2 reply opcode "+i);
+            InputCodec.Batch b=receiver.feed(frame);
+            if(i==0){
+                check((sender.gan?Pocket.GAN_NAME:Pocket.MY_NAME).equals(b.hardware),"reported 2x2 model");
+                if(!sender.gan)check(Arrays.equals(Arrays.copyOfRange(data,9,15),hex("0201020ce0b1")),
+                        "MY22 hardware profile");
             }
+            if(b.state!=null)initial=b.state;
+            check(b.moves.isEmpty() && b.writes.isEmpty() && !b.mismatch, "no phantom initial moves");
         }
-        check(initial!=null && receiver.ready() && sender.ready() && receiver.battery()==84, "ready");
+        check(initial!=null && receiver.ready() && receiver.battery()==84, "ready");
         return initial;
     }
 
     private static int bridge(String from, String to) {
         Cube actual=Cube.fromPocket(R);
-        OutputCodec cube=new OutputCodec(from,MAC,actual,84);
+        TwoWire cube=new TwoWire(from,MAC,actual,84);
         InputCodec source=input(from);
-        OutputCodec phone=new OutputCodec(to,MAC,connect(cube,source),84);
+        TwoWire phone=new TwoWire(to,MAC,connect(cube,source),84);
         InputCodec app=input(to);
         Cube shown=connect(phone,app);
         LocalCheck local=new LocalCheck(to);
@@ -371,7 +392,7 @@ public final class PocketTests {
         Random random=new Random(222);
         for (int i=0;i<360;i++) {
             if (i==177) {
-                phone.newSession();
+                phone.forget();
                 app=input(to);
                 shown=connect(phone,app);
                 check(actual.facelets().equals(shown.facelets()), "state on reconnect");
@@ -392,7 +413,10 @@ public final class PocketTests {
                 shown.move(step.face,step.turn);
                 emitted++;
             }
-            check(actual.facelets().equals(shown.facelets()) && actual.solved()==phone.solved(),
+            app.stateRequest();
+            InputCodec.Batch current=app.feed(phone.snapshot());
+            check(actual.facelets().equals(shown.facelets()) && current.state!=null &&
+                    actual.facelets().equals(current.state.facelets()) && actual.solved()==current.state.solved(),
                     "state mismatch "+from+" to "+to+" at "+i);
             check(!local.failed() && local.checked()==emitted, "local check "+i);
         }

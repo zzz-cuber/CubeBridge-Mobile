@@ -9,7 +9,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $source=Join-Path $PSScriptRoot '../../src/cn/cubebridge/mobile'
 $work=Join-Path ([IO.Path]::GetTempPath()) ('cb-gyro-'+[guid]::NewGuid().ToString('N'))
-$files=@('Wire','Cube','Pocket','Attitude','InputProfile','InputCodec') |
+$files=@('Wire','Cube','Pocket','Attitude','InputProfile','InputCodec','TwoInput') |
   ForEach-Object { Join-Path $source "$_.java" }
 & "$JdkBin/javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -d $work $files (Join-Path $PSScriptRoot 'Replay.java')
 if ($LASTEXITCODE) { throw 'Replay compilation failed' }

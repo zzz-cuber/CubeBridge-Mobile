@@ -253,6 +253,32 @@ public final class MainActivity extends Activity {
                 try{startActivity(Intent.createChooser(send,"分享连接摘要"));}catch(RuntimeException ex){toast("请改用复制摘要。");}
             }).setNeutralButton("复制摘要",(d,w)->copy(value,"已复制摘要")).setNegativeButton("关闭",null).show();
     }
+    // Keep the saved diagnostic in native code. A fresh disconnection can replace
+    // it while the user is reading the dialog or confirming deletion.
+    private void dropAction(String action) {
+        final RelayService owner=service;
+        final String saved=owner.lastDrop();
+        if(saved.isEmpty()){toast("暂无二阶断开摘要。");render();return;}
+        if("copyDrop".equals(action)){
+            copy(saved,"已复制上次二阶断开摘要。");
+        }else if("clearDrop".equals(action)){
+            new AlertDialog.Builder(this).setTitle("清除上次二阶断开摘要？")
+                .setMessage("将删除本机保存的这条记录，不会中断当前转译。")
+                .setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->{
+                    if(!here || service!=owner || isFinishing() || isDestroyed())return;
+                    if(saved.equals(owner.lastDrop())){
+                        owner.clearDrop();
+                        toast(owner.lastDrop().isEmpty()?"已清除断开摘要。":"未能清除摘要，请重试。");
+                    }else toast("记录已更新，请先核对新摘要。");
+                    render();
+                }).show();
+        }else{
+            new AlertDialog.Builder(this).setTitle("上次二阶断开摘要")
+                .setMessage(saved)
+                .setNegativeButton("关闭",null)
+                .setPositiveButton("复制摘要",(d,w)->copy(saved,"已复制上次二阶断开摘要。")).show();
+        }
+    }
     private void command(String action,String argument){
         if(service==null||!here||isFinishing()||isDestroyed())return;
         switch(action){
@@ -318,6 +344,9 @@ public final class MainActivity extends Activity {
             case "reject":service.sync(false,argument);break;
             case "approve":service.sync(true,argument);break;
             case "report":report();break;
+            case "viewDrop":
+            case "copyDrop":
+            case "clearDrop":dropAction(action);break;
             case "about":about();break;
             case "settings":settings(false);break;
             case "permissions":settings(true);break;

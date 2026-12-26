@@ -7,7 +7,7 @@ final class LocalCheck {
     private final String target;
     private static final byte[] FIXTURE={(byte)0xc1,7,9,2,18,6};
     private InputCodec receiver;
-    private OutputCodec sender;
+    private Frames sender;
     private Cube mirror;
     private int verified;
     private boolean fault;
@@ -17,7 +17,7 @@ final class LocalCheck {
     void seed(Cube source,int level){
         if(fault)return;
         try{
-            sender=new OutputCodec(target,FIXTURE,source,level);
+            sender=Frames.create(target,FIXTURE,source,level);
             receiver=new InputCodec(target,source.order==2?4:2,FIXTURE,false,source.order);
             mirror=null;
             for(byte[] data:sender.initial(0)){

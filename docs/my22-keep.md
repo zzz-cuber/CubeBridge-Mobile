@@ -1,3 +1,5 @@
+> 本文仅记录 beta.8 的旧实现。beta.9 的二阶流程已重写，请看 [当前二阶说明](two-engine.md)。
+
 # GAN 251 UI → WCU CUBE 二阶连接保活
 
 CubeBridge Mobile 0.2.0-beta.8 · 构建 11 · z的三次方

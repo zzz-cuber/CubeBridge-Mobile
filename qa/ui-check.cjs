@@ -5,7 +5,7 @@ const html=read('index.html').replace('/*STYLE*/',()=>read('style.css')).replace
 const main={
   brand:'moyu',app:'gan',profile:'B',phase:'IDLE',stage:'OFF',running:false,solo:false,
   moves:[],devices:[],suggestion:'GAN356iCarry',detail:'',outDetail:'',faces:'',battery:-1,tx:0,turns:0,
-  ready:false,approval:false,solved:false,writing:false,cap:'ON',health:'',note:'',reset:'',lastTest:false
+  ready:false,approval:false,solved:false,writing:false,cap:'ON',health:'',note:'',reset:'',lastTest:false,hasDrop:false
 };
 const capture=process.argv[2];if(capture)fs.mkdirSync(capture,{recursive:true});
 async function run(){
@@ -29,6 +29,20 @@ async function run(){
   await page.locator('#about').tap();assert.deepEqual(await lastCommand(),['about','']);
   assert(await page.locator('#creator').isVisible());
   await snap('phone');
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.9/);
+  const drop=page.locator('#savedDrop');
+  assert(!await drop.isVisible());
+  // Re-open with a saved diagnostic, before a session, self-check or permission.
+  await paint({hasDrop:true,cap:'PERMISSION'});
+  assert(await drop.isVisible());assert(await page.locator('#report').isDisabled());
+  for(const cmd of ['viewDrop','copyDrop','clearDrop']){
+    await page.locator('#'+cmd).tap();assert.deepEqual(await lastCommand(),[cmd,'']);
+  }
+  await paint({hasDrop:true});
+  await snap('my22-last-drop');
+  await paint({});assert(!await drop.isVisible());
+  await page.evaluate(()=>document.getElementById('viewDrop').click());
+  assert.equal(await lastCommand(),undefined);
   await page.locator('#brandsqiyi').tap();await page.locator('#appsmoyu').tap();
   assert.deepEqual(await lastCommand(),['select','qiyi|moyu|B|3']);
   await paint({brand:'qiyi',app:'moyu'});await page.locator('#a').tap();
@@ -183,19 +197,28 @@ async function run(){
      turns:365,tx:379,linkMoves:361,myCommands:8,wcuTicket:'9-3-1'};
   const watch={...my22,session:'31',stage:'SUBSCRIBED',protocol:'GAN Gen4',hardware:'251Ui',
       poseCount:716,poseOnline:true,poseAngle:70,turns:29,tx:37,linkMoves:29,myCommands:3,
-      pocketKeep:true,pocketSeen:true,pocketLive:176,pocketIdle:3,namedAdv:true,match:true,
+      pocketKeep:true,pocketSeen:true,pocketReady:true,pocketLive:176,pocketMerged:42,pocketIdle:3,namedAdv:true,match:true,
       outDetail:'平板已订阅，MTU 23'};
   await paint(watch);await snap('my22-keep');
-  assert.match(await page.locator('#keepReport').innerText(),/已发姿态 176 帧 · 空闲补帧 3 次/);
+  assert.deepEqual(await page.locator('#keepCounts span').allTextContents(),['176','42','3']);
+  assert.match(await page.locator('#keepReport').innerText(),/核对整方朝向/);
+  assert.equal(await page.locator('#keepState').textContent(),'已发姿态');
+  assert(await page.locator('#keepState.active').isVisible());
+  assert(!await drop.isVisible());
   await page.locator('#pocketOff').tap();assert.deepEqual(await lastCommand(),['pocketOff','31']);
   await paint({...watch,pocketKeep:false});
+  assert.equal(await page.locator('#keepState').textContent(),'本次已关闭');
   await page.locator('#pocketOn').tap();assert.deepEqual(await lastCommand(),['pocketOn','31']);
   for(const [extra,label] of [[{pocketOff:true},'WCU 已要求关闭'],[{pocketPaused:true},'通知暂停'],
-      [{pocketSeen:false},'等待状态请求'],[{recovering:true},'等待同步']]){
+      [{pocketSeen:false,pocketReady:false},'等待图案请求'],[{pocketReady:false},'等待图案确认'],
+      [{pocketLive:0,pocketIdle:0},'等待姿态'],[{pocketLive:0},'仅空闲补帧'],[{recovering:true},'等待同步']]){
     await paint({...watch,...extra});
     assert.equal(await page.locator('#keepState').textContent(),label);
+    assert(!await page.locator('#keepState.active').isVisible());
   }
-  await paint({...watch,stage:'ADVERTISING',wcuDown:true});
+  await paint({...watch,stage:'ADVERTISING',wcuDown:true,hasDrop:true});
+  assert(await drop.isVisible());assert(await page.locator('#report').isEnabled());
+  await snap('my22-drop');
   assert.match(await page.locator('#keepReport').innerText(),/上次订阅/);
   await paint({...watch,solo:true,stage:'OFF'});assert(!await page.locator('#keepPanel').isVisible());
   await paint(my32);await snap('my32');
@@ -281,6 +304,10 @@ async function run(){
    }
    if(width===320)await snap('narrow');
    await paint(my22);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 overflow '+width);
+   await paint({...watch,hasDrop:true,pocketLive:63680,pocketIdle:3412,pocketMerged:234021});
+   assert(await drop.isVisible());
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 saved diagnostic overflow '+width);
+   assert(await page.locator('#keepCounts').isVisible());
    await paint(my32);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY32 overflow '+width);
    await paint({...search,devices:[...devices,{...devices[1],id:'7-5',name:'GAN'+'9'.repeat(45)}]});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'scan overflow '+width);
@@ -292,7 +319,7 @@ async function run(){
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, 5 scan layouts, duplicate names, switch, reconnect, permissions, profile, errors, ticketed reset, zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, 5 scan layouts, duplicate names, switch, reconnect, permissions, profile, errors, ticketed reset, MY22 handshake, pose counters, saved diagnostic (idle, restart and connected), zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});

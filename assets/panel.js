@@ -65,6 +65,8 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    sentTicket=current.ticket;
    approveButton.disabled=rejectButton.disabled=true;
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
+ }else if(['viewDrop','copyDrop','clearDrop'].includes(cmd)){
+  if(current&&current.hasDrop&&!b.disabled)send(cmd);
  }else if(cmd==='restartWcu'){
    if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
    send(cmd,current.wcuTicket);
@@ -281,18 +283,24 @@ window.update=function(v){
  show('pocketOn',pocketRoute&&!keep);
  show('pocketOff',pocketRoute&&keep);
  $('pocketOn').disabled=$('pocketOff').disabled=!availableMotion;
- const keepRunning=keep&&third&&availableMotion&&v.pocketSeen&&!v.pocketPaused&&!v.pocketOff;
- txt('keepState',!keep?'本次已关闭':!third?'已开启 · 等待连接':!availableMotion?'等待同步':
-     v.pocketOff?'WCU 已要求关闭':v.pocketPaused?'通知暂停':!v.pocketSeen?'等待状态请求':
-     v.pocketLive||v.pocketIdle?'已发送':'等待发送');
- $('keepState').classList.toggle('active',!!(keepRunning&&(v.pocketLive||v.pocketIdle)));
- const pocketNumbers='已发姿态 '+(v.pocketLive||0)+' 帧 · 空闲补帧 '+(v.pocketIdle||0)+' 次';
- txt('keepReport',!keep?'保留面转动，暂停向 WCU 发送姿态。':
-     !third?(v.wcuDown?'上次订阅 · '+pocketNumbers+'。请先复制连接摘要。':'WCU 订阅后低频发送姿态，面转动优先。'):
-     v.pocketOff?'已按 WCU 要求暂停姿态，面转动仍可同步。':
-     v.pocketPaused?'发送未成功，面转动仍可同步。可先关闭再开启保活。':
-     !v.pocketSeen?'等 WCU 请求图案后再发送姿态。':pocketNumbers+'。仅统计手机发送回调。');
- txt('poseHint',pocketRoute?'姿态不计步。小 MTU 连接静置时可补发最近姿态，未收到时用中性姿态。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
+ const liveSent=v.pocketLive||0, idleSent=v.pocketIdle||0, merged=v.pocketMerged||0;
+ const keepRunning=keep&&third&&availableMotion&&v.pocketSeen&&v.pocketReady&&!v.pocketPaused&&!v.pocketOff;
+ txt('keepState',!keep?'本次已关闭':!third?'等待连接':!availableMotion?'等待同步':
+     v.pocketOff?'WCU 已要求关闭':v.pocketPaused?'通知暂停':!v.pocketSeen?'等待图案请求':
+     !v.pocketReady?'等待图案确认':liveSent?'已发姿态':idleSent?'仅空闲补帧':'等待姿态');
+ $('keepState').classList.toggle('active',!!(keepRunning&&liveSent));
+ show('keepCounts',pocketRoute&&(third||v.wcuDown));
+ txt('sentLive',liveSent);txt('mergedLive',merged);txt('sentIdle',idleSent);
+ txt('keepReport',!keep?'已暂停向 WCU 发送姿态，面转动不受此开关影响。':
+     !third?(v.wcuDown?'上次订阅已断开。'+(v.hasDrop?'可在「测试与反馈」查看断开摘要。':'请先保存本次连接摘要。'):'在另一台设备上打开 WCU，连接虚拟二阶。'):
+     !availableMotion?'当前操作完成后再转发姿态。':
+     v.pocketOff?'已按 WCU 要求暂停姿态，仍可同步面转动。':
+     v.pocketPaused?'姿态发送异常。请先保存连接摘要，再关闭并重新开启保活。':
+     !v.pocketSeen?'WCU 已订阅，正在等它请求二阶图案。':
+     !v.pocketReady?'图案发送成功后再等 250 毫秒，随后转发姿态。':
+     !liveSent?'请整体转动魔方。空闲补帧只用于保持连接。':
+     '按手机蓝牙发送回调计数。请在 WCU 核对整方朝向。');
+ txt('poseHint',pocketRoute?'面转动优先。忙时合并姿态，只保留最新一帧。仅小 MTU 连接会空闲补帧。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
    v.forwardPose?'试发中。发送成功不代表目标 App 能显示，请检查方向。':
    activeMotion?(two||alone?'仅在本机检测，角度不计入步数。':'默认只转译面转动。姿态试发需要目标 App 支持。'):
    v.sensorNote||(c==='moyu'&&!two?'停手两秒后可请求姿态数据。':''));
@@ -301,5 +309,6 @@ window.update=function(v){
  show('restoreName',!!v.restorable);
  const notice=[v.note,v.permissionHint].filter(Boolean).join(' ');
  txt('msg',v.phase==='ERROR'?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机验转。':''));
+ show('savedDrop',!!v.hasDrop);
  txt('health',v.health||'离线检查转动码，无需魔方');$('report').disabled=!v.lastTest&&!v.health;
 };

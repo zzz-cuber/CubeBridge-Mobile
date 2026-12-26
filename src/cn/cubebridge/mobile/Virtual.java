@@ -35,41 +35,21 @@ import java.util.UUID;
 import static android.bluetooth.BluetoothGatt.*;
 import static android.bluetooth.BluetoothGattCharacteristic.*;
 
-/** One upstream cube and a single downstream tablet. All state lives on the main looper. */
-final class Virtual {
-    interface Listener {
-        void onPhase(String phase,String info);
-        void onEvent(String code);
-        void onReset();
-        void onQuery();
-        default boolean allowPocketStatus(){return true;}
-    }
-
+/** Three-layer output only. All callbacks are serialized on the main looper. */
+final class Virtual implements OutputPort {
     private final Context context;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long seed;
-    private final int order;
-    private final boolean legacyMy22;
     private Session active;
-    private boolean pocketStatus=true;
-    void my22Compatibility(boolean enabled){
-        if(order!=2 || pocketStatus==enabled)return;
-        pocketStatus=enabled;
-        Session s=active;
-        if(s!=null && s.my22()){
-            s.lastPocketSample=null;
-            s.sensorAfter=now()+150;
-            if(enabled)s.sensorPaused=false;
-        }
-    }
 
-    Virtual(Context context, Listener listener,int order) {
-        this(context,listener,order,false);
+    @Override public void my22Compatibility(boolean enabled) { /* Not used for 3x3. */ }
+
+    Virtual(Context context,Listener listener) {
+        this(context,listener,3);
     }
-    Virtual(Context context, Listener listener,int order,boolean legacyMy22) {
-        this.order=order;
-        this.legacyMy22=legacyMy22 && order==2;
+    Virtual(Context context,Listener listener,int order) {
+        if (order!=3) throw new IllegalArgumentException("Virtual requires a 3x3 cube");
         this.context = context.getApplicationContext();
         this.listener = listener;
         SharedPreferences prefs = this.context.getSharedPreferences("peripheral", Context.MODE_PRIVATE);
@@ -87,15 +67,11 @@ final class Virtual {
             byte[] bytes = new byte[6];
             for (int i=0;i<6;i++) bytes[i]=(byte)(seed >>> (8*i));
             bytes[0] |= (byte)0xc0;
-            if(order==2)bytes[3]^=0x22;
             return bytes;
         }
         byte hi=(byte)(seed>>>56), lo=(byte)(seed>>>48);
         if ("qiyi".equals(app)) return new byte[]{(byte)0xcc,(byte)0xa3,0,0,hi,lo};
         if ("moyu".equals(app)) {
-            // Separate MY22 and MY32 protocol IDs, including the name suffix.
-            // The controller's own BLE address is not changed.
-            if (order==2) hi^=0x22;
             return new byte[]{(byte)0xcf,0x30,0x16,1,hi,
                     (byte)(lo ^ ("A".equals(profile) ? 3 : 11))};
         }
@@ -103,11 +79,6 @@ final class Virtual {
     }
 
     public String suggestedName(String app, String profile) {
-        if (order==2) {
-            byte[] addr=identity(app,profile);
-            return ("gan".equals(app)?Pocket.GAN_NAME:Pocket.MY_NAME)+
-                   String.format(Locale.US,"_%02X%02X",addr[4]&255,addr[5]&255);
-        }
         if ("gan".equals(app)) return OutputCodec.GAN_NAME;
         byte[] id = identity(app,profile);
         return ("qiyi".equals(app) ? "QY-QYSC-S-" : "WCU_MY32_") +
@@ -116,7 +87,7 @@ final class Virtual {
 
     public void start(String app, String profile, Cube initial, int battery) {
         stop();
-        if (initial==null || initial.order!=order) { error("尚未取得实体状态"); return; }
+        if (initial==null || initial.order!=3) { error("尚未取得实体状态"); return; }
         listener.onPhase("STARTING", "正在准备蓝牙服务");
         try {
             active = new Session(app, profile, initial, battery);
@@ -133,20 +104,13 @@ final class Virtual {
 
     // Orientation must never sit in the turn queue. Drop it if a turn, initialization,
     // resync or a command response is pending. At most ten idle samples per second.
-    void pose(Attitude value) {
+    public void pose(Attitude value) {
         Session s=active;
         // A vendor BLE exception here belongs to the output session, never the
         // physical callback that happened to deliver the sample.
         if(s==null)return;
         s.run(()->{
-            if(s.my22()){
-                if(value!=null && pocketStatus && s.streaming() && s.pocketStateRequested && !s.clientDisabled){
-                    s.lastPocketSample=value;
-                    s.pocketFrame(false);
-                }
-                return;
-            }
-            if(order!=3 || value==null || !s.streaming() || s.warming || s.waitReset ||
+            if(value==null || !s.streaming() || s.warming || s.waitReset ||
                s.sensorPaused || s.retryWait || s.paced || s.inFlight!=null || !s.queue.isEmpty() ||
                now()<s.sensorAfter || now()<s.sendAfter || s.callbackErrors!=0)return;
             byte[] f=s.out.pose(value,now());
@@ -168,26 +132,23 @@ final class Virtual {
                     s.emit(frame);
                 }
                 s.out.movePublished(now());
-                if (s.gan3()) s.settle();
+                if (s.gan) s.settle();
             }
         });
     }
 
     // A physical baseline is being re-read. Do not serve a stale state or
     // forward a reset while the physical side is being checked.
-    void pauseForState() {
+    public void pauseForState() {
         Session s=active;
-        if (s==null || (order!=2 && !s.wcu())) return;
+        if (s==null || !s.wcu()) return;
         s.hold=true;
-        if (s.wcu()) {
-            // Never erase the platform's outstanding operation. Its callback
-            // must arrive before we can submit the new baseline.
-            s.queue.clear();
-            s.turns.clear();
-            s.mtuBlocked=s.retrying=null;
-            s.retryWait=false;
-            s.out.forgetHistory();
-        }
+        // The outstanding operation must complete before the new baseline.
+        s.queue.clear();
+        s.turns.clear();
+        s.mtuBlocked=s.retrying=null;
+        s.retryWait=false;
+        s.out.forgetHistory();
     }
 
     public void state(Cube value,int level) {
@@ -209,8 +170,6 @@ final class Virtual {
             s.resetReadback=false;
             if (confirmed) {
                 s.waitReset=false;
-                byte[] ack=s.out.resetAck();
-                if (ack!=null) s.emit(ack);
                 listener.onEvent("RESET_OK");
             }
             s.emit(s.out.refreshed(now(),confirmed));
@@ -294,17 +253,13 @@ final class Virtual {
         long sendAfter,sensorAfter;
         byte[] sensor;
         boolean sensorPaused;
-        boolean pocketStateRequested,clientDisabled,idleInFlight;
-        Attitude lastPocketSample;
-        long nextPocketIdle;
 
         int burst;
         int epoch, mtu=23;
         long lastQuery=-1000;
         byte[] staged, inFlight, mtuBlocked, retrying;
-        int retries, callbackErrors, flightEpoch, advFailures;
+        int retries, callbackErrors, flightEpoch;
         boolean advStarted;
-        BluetoothDevice lastOwner;
 
         Session(String app,String profile,Cube initial,int battery) {
             gan="gan".equals(app);
@@ -313,7 +268,7 @@ final class Virtual {
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
             out=new OutputCodec(app,id,initial,battery);
-            InputProfile[] options=InputProfile.profiles(app,order);
+            InputProfile[] options=InputProfile.profiles(app);
             layout=options[options.length-1]; // GAN2, QYSC or MY3
             configure();
         }
@@ -333,34 +288,8 @@ final class Virtual {
             later(delay,() -> { if (epoch==generation) task.run(); });
         }
         boolean streaming() { return subscribed && peer!=null && out.ready() && !closing && !hold; }
-        boolean gan3() { return gan && order==3; }
-        boolean my22() { return order==2 && !gan && !qiyi; }
         boolean wcu() { return !gan && !qiyi; }
 
-        // Do not send any supplemental status before the WCU state handshake.
-        // Low-MTU clients may stop receiving new data when a cube is at rest.
-        // Never enqueue a backlog, replay a move or request an upstream read.
-        void pocketFrame(boolean idle){
-            long t=now();
-            if(!pocketStatus || !streaming() || !pocketStateRequested || clientDisabled ||
-                    sensorPaused || waitReset || retryWait || inFlight!=null || !queue.isEmpty() ||
-                    callbackErrors!=0 || t<sensorAfter || !listener.allowPocketStatus())return;
-            if(idle && (mtu>64 || t<nextPocketIdle))return;
-            byte[] frame=out.my22Status(lastPocketSample);
-            if(frame==null || frame.length+3>mtu)return;
-            sensorAfter=t+100;
-            nextPocketIdle=t+500;
-            idleInFlight=idle;
-            sensor=frame;
-            emit(frame);
-        }
-        void pocketTimer(){
-            laterEpoch(250,()->{
-                if(!subscribed || closing)return;
-                pocketFrame(true);
-                if(subscribed && !closing)pocketTimer();
-            });
-        }
         void addText(BluetoothGattService svc,int uuid,String value) {
             characteristic(svc,shortId(uuid),R);
             readValues.put(shortId(uuid),value.getBytes(StandardCharsets.US_ASCII));
@@ -377,7 +306,7 @@ final class Virtual {
                 characteristic(mainService,layout.write,W);
                 readValues.put(layout.notify,new byte[20]);
                 BluetoothGattService dis=service(shortId(0x180a));
-                addText(dis,0x2a24,order==2 ? Pocket.GAN_NAME : OutputCodec.GAN_NAME);
+                addText(dis,0x2a24,OutputCodec.GAN_NAME);
                 addText(dis,0x2a26,"1.0");
                 addText(dis,0x2a27,"1.1");
                 addText(dis,0x2a29,"GANCUBE");
@@ -442,8 +371,7 @@ final class Virtual {
             // Only include a name the owner intentionally set to this profile.
             final boolean named=allowName && suggested.equals(adapter.getName());
             AdvertiseSettings settings=new AdvertiseSettings.Builder()
-                .setAdvertiseMode(order==2 && !my22() ? AdvertiseSettings.ADVERTISE_MODE_BALANCED :
-                        AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .setConnectable(true).setTimeout(0).build();
             AdvertiseData.Builder data=new AdvertiseData.Builder().setIncludeDeviceName(named && !split);
@@ -454,16 +382,8 @@ final class Virtual {
                 if(named && split) response.setIncludeDeviceName(true);
                 data.addServiceUuid(new ParcelUuid(layout.service));
                 response.addManufacturerData(0x0504,payload);
-            } else if (my22() && split && named) {
-                // The primary packet was too large. Keep both the model
-                // marker and the name the user has already chosen.
-                payload[2]=(byte)(legacyMy22?0x30:0x20);
-                data.addServiceUuid(new ParcelUuid(layout.service));
-                response.addManufacturerData(0,payload).setIncludeDeviceName(true);
             } else {
-                // 0x30 was observed on MY32. The 0x20 candidate for MY22 is
-                // experimental. Keep a same-name control for real WCU tests.
-                if (!gan) payload[2]=(byte)(my22() && !legacyMy22 ? 0x20 : 0x30);
+                if (!gan) payload[2]=0x30;
                 data.addManufacturerData(gan ? 0x0101 : 0,payload);
                 if (gan || compact || !named) response.addServiceUuid(new ParcelUuid(layout.service));
                 if (!gan) response.setIncludeTxPowerLevel(true);
@@ -477,11 +397,9 @@ final class Virtual {
                             return;
                         }
                         advStarted=true;
-                        advFailures=0;
                         namedBroadcast=named;
                         if (named && split) listener.onEvent("ADV_NAME_RESPONSE");
                         listener.onEvent(named?"ADV_OK":"ADV_NO_NAME");
-                        if (my22()) listener.onEvent(legacyMy22?"MY22_AD_30":"MY22_AD_20");
                         if (prospective==null) advertisingPhase();
                     });
                 }
@@ -490,20 +408,9 @@ final class Virtual {
                         if (advert!=this) return;
                         advert=null;
                         if (code==ADVERTISE_FAILED_DATA_TOO_LARGE && named) {
-                            if (!split && (my22() || qiyi)) advertise(true,true);
+                            if (!split && qiyi) advertise(true,true);
                             else advertise(false);
                             return;
-                        }
-                        if (my22()) {
-                            listener.onEvent("ADV_STATUS_"+(code&65535));
-                            if ((code==ADVERTISE_FAILED_INTERNAL_ERROR || code==ADVERTISE_FAILED_TOO_MANY_ADVERTISERS)
-                                    && advFailures<2 && peer==null) {
-                                int delay=++advFailures==1?700:1600;
-                                listener.onEvent("ADV_RETRY");
-                                listener.onPhase("STARTING","蓝牙暂时繁忙，正在重试二阶广播");
-                                laterEpoch(delay,()->advertise(allowName,split));
-                                return;
-                            }
                         }
                         listener.onEvent("ADV_ERROR");
                         error("无法开启蓝牙广播，系统返回 "+code+"。请关闭其他蓝牙广播后重试");
@@ -513,20 +420,9 @@ final class Virtual {
             advStarted=false;
             advert=pending;
             radio.startAdvertising(settings,data.build(),response.build(),pending);
-            if (my22()) later(5000,()->{
-                if (advert!=pending || advStarted) return;
-                listener.onEvent("ADV_TIMEOUT");
-                error("系统未确认二阶广播。请点重新开启广播，实体魔方会保持连接。");
-            });
         }
 
         void advertisingPhase() {
-            if (my22()) {
-                listener.onPhase("ADVERTISING",namedBroadcast ?
-                        "已带名称广播，请在 WCU 刷新列表。能搜到就不用再改名。" :
-                        "先在 WCU 刷新设备列表。只有搜不到时，才需要试用建议名。");
-                return;
-            }
             listener.onPhase("ADVERTISING",namedBroadcast ? "广播已开启，请在平板中选择 "+suggested :
                     "已广播协议字段。先在另一台设备搜索，搜不到时再试建议名。");
         }
@@ -554,8 +450,6 @@ final class Virtual {
             callbackErrors=0;
             sensorPaused=false;
             if(disconnect)sensor=null;
-            pocketStateRequested=clientDisabled=false;
-            lastPocketSample=null;
             sendAfter=0;
             burst=0;
             turns.clear();
@@ -585,21 +479,7 @@ final class Virtual {
             if (!d.equals(prospective)) listener.onEvent("PEER_UP");
             prospective=null;
             listener.onPhase("CONNECTED","平板已访问服务，等待订阅通知");
-            if (my22()) {
-                lastOwner=d;
-                waitForSubscription();
-            }
             return true;
-        }
-
-        // Only the owner that accessed our service can block its advertising.
-        // A physical cube connection or a link-only callback is never cancelled.
-        void waitForSubscription() {
-            laterEpoch(12000,() -> {
-                if (subscribed || closing || peer==null) return;
-                listener.onEvent("SUBSCRIBE_TIMEOUT");
-                disconnect("WCU 未重新订阅，正在恢复广播");
-            });
         }
 
         void disconnect(String detail) {
@@ -631,14 +511,7 @@ final class Virtual {
                         prospective=null;
                         if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
                         listener.onEvent("PEER_DOWN");
-                        if (my22() && device.equals(lastOwner) && advert!=null) {
-                            // The same client came back but disappeared before
-                            // accessing a characteristic. Verify a fresh start.
-                            stopAdvert();
-                            listener.onEvent("ADV_RESTART");
-                            listener.onPhase("STARTING","正在恢复二阶广播");
-                            laterEpoch(200,() -> advertise(true));
-                        } else if (advert!=null && advStarted) advertisingPhase();
+                        if (advert!=null && advStarted) advertisingPhase();
                         return;
                     }
                     if (!device.equals(peer)) return;
@@ -656,7 +529,6 @@ final class Virtual {
                 mtus.put(device,value);
                 if (device.equals(peer)) {
                     mtu=value;
-                    if(my22() && subscribed)listener.onEvent("MY22_MTU_"+mtu);
                     listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
                     pump();
                 } else if (device.equals(prospective))
@@ -677,10 +549,9 @@ final class Virtual {
         @Override public void onCharacteristicReadRequest(BluetoothDevice d,int req,int off,BluetoothGattCharacteristic c) {
             post(() -> {
                 UUID u=c.getUuid();
-                byte[] data=(gan3() || compact) && u.equals(layout.notify) ?
+                byte[] data=(gan || compact) && u.equals(layout.notify) ?
                         (hold ? null : out.snapshot()) : readValues.get(u);
                 read(d,req,off,data);
-                if(my22() && data!=null && d.equals(peer) && u.equals(layout.notify)) listener.onEvent("MY22_READ");
             });
         }
         @Override public void onDescriptorReadRequest(BluetoothDevice d,int req,int off,BluetoothGattDescriptor desc) {
@@ -711,7 +582,6 @@ final class Virtual {
                     resetLink(false);
                     listener.onEvent("UNSUBSCRIBE");
                     listener.onPhase("CONNECTED","平板已取消订阅");
-                    if (my22()) waitForSubscription();
                 }
             });
         }
@@ -760,14 +630,9 @@ final class Virtual {
             subscribed=true;
             sensorAfter=now()+1200;
             listener.onEvent("SUBSCRIBE");
-            if(my22()){
-                listener.onEvent("MY22_MTU_"+mtu);
-                nextPocketIdle=now()+500;
-                pocketTimer();
-            }
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
-            if (gan3()) {
+            if (gan) {
                 // Let the descriptor response settle. Turns during this short
                 // window are already in out's cube, never replay them twice.
                 warming=true;
@@ -786,9 +651,8 @@ final class Virtual {
                 return;
             }
             if (hold) return;
-            if (gan) emit(out.initial(now()));
             drainEarly();
-            if (!gan && !closing) laterEpoch(qiyi?800:750,() -> {
+            if (!closing) laterEpoch(qiyi?800:750,() -> {
                 if (subscribed && !out.ready() && !closing && !hold) emit(out.initial(now()));
             });
         }
@@ -822,27 +686,12 @@ final class Virtual {
         void process(byte[] frame,boolean early) {
             OutputCodec.Reply reply=out.command(frame,now());
             if (reply.ignored) { listener.onEvent("RX_INVALID"); return; }
-            if (my22()) {
-                listener.onEvent("MY22_REQUEST");
-                if (reply.infoQuery) listener.onEvent("MY22_INFO_QUERY");
-                if(reply.my22Gyro>=0) {
-                    clientDisabled=reply.my22Gyro==0;
-                    if(clientDisabled)lastPocketSample=null;
-                    listener.onEvent(clientDisabled?"MY22_AC_OFF":"MY22_AC_ON");
-                }
-                if (reply.stateQuery){
-                    pocketStateRequested=true;
-                    listener.onEvent("MY22_STATE_QUERY");
-                }
-                else if (reply.query) listener.onEvent("MY22_POWER_QUERY");
-                if (reply.historyFallback) listener.onEvent("MY22_HISTORY_SNAPSHOT");
-            }
-            else if (wcu()) {
+            if (wcu()) {
                 listener.onEvent("MY32_REQUEST");
                 if (reply.stateQuery) listener.onEvent("MY32_STATE_QUERY");
                 else if (reply.query) listener.onEvent("MY32_POWER_QUERY");
             }
-            if (gan3()) {
+            if (gan) {
                 listener.onEvent("GAN_REQUEST");
                 if (reply.stateQuery) {
                     queried=true;
@@ -875,7 +724,6 @@ final class Virtual {
         }
         void emit(byte[] f) {
             if (!subscribed || closing) return;
-            if(my22() && f!=sensor)nextPocketIdle=now()+500;
             if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
             if (queue.size()>=(wcu()?128:48)) {
                 listener.onEvent("QUEUE_FULL");
@@ -893,7 +741,7 @@ final class Virtual {
             if (!subscribed || closing || peer==null || inFlight!=null || retryWait ||
                     (hold && wcu()) || queue.isEmpty()) return;
             long delay=sendAfter-now();
-            if (gan3() && delay>0) {
+            if (gan && delay>0) {
                 if (!paced) {
                     paced=true;
                     laterEpoch(delay,() -> { paced=false; pump(); });
@@ -925,7 +773,7 @@ final class Virtual {
             }
             if (!ok && f==sensor) {
                 queue.remove();sensor=null;sensorPaused=true;
-                listener.onEvent(my22()?"MY22_FEED_PAUSED":"POSE_PAUSED");
+                listener.onEvent("POSE_PAUSED");
                 pump();return;
             }
             if (!ok) {
@@ -944,7 +792,7 @@ final class Virtual {
                 return;
             }
             retrying=null;
-            if (gan3() && f!=sensor) sendAfter=now()+20;
+            if (gan && f!=sensor) sendAfter=now()+20;
             inFlight=queue.remove();
             flightEpoch=epoch;
             if (wcu()) later(2500,() -> {
@@ -955,7 +803,7 @@ final class Virtual {
                 // Clearing inFlight here would risk acknowledging a later move
                 // with the missing callback. Close only the destination link.
                 if(flightEpoch!=epoch)listener.onEvent("PREVIOUS_TX_TIMEOUT");
-                else if(f==sensor)listener.onEvent(my22()?"MY22_FEED_TIMEOUT":"POSE_TIMEOUT");
+                else if(f==sensor)listener.onEvent("POSE_TIMEOUT");
                 listener.onEvent("TX_TIMEOUT");
                 txFailure();
             });
@@ -976,8 +824,8 @@ final class Virtual {
                 if(orientation) {
                     if(status!=GATT_SUCCESS) {
                         sensorPaused=true;
-                        listener.onEvent(my22()?"MY22_FEED_PAUSED":"POSE_PAUSED");
-                    }else if(my22())listener.onEvent(idleInFlight?"MY22_IDLE_TX":"MY22_POSE_TX");
+                        listener.onEvent("POSE_PAUSED");
+                }
                     else listener.onEvent("POSE_TX");
                     pump();return;
                 }

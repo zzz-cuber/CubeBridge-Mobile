@@ -45,6 +45,26 @@ public final class WcuLinkTests {
         link.event("PEER_DOWN",22000,52,0);
         assert link.summary().contains("收到蓝牙断开回调") && link.summary().contains("中断 5 次");
         assert link.summary().contains("距最后通知 1550 毫秒") && link.summary().contains("距最后有效指令 1600 毫秒");
+        // A second subscription must not erase the record from the previous 413 s.
+        WcuLink replay=new WcuLink();
+        replay.event("SUBSCRIBE",0,0,0);
+        replay.event("MY22_MTU_517",0,0,0);
+        replay.event("MY22_STATE_QUERY",100,0,0);
+        replay.event("MY22_BASE_PENDING",101,0,0);
+        assert replay.pocketSeen && !replay.pocketReady;
+        replay.event("MY22_BASE_READY",355,0,0);
+        replay.event("MY22_MERGED",400,0,0);
+        replay.event("MY22_REQUEST",387589,236,236);
+        replay.event("MOVE_TX",400846,248,248);
+        replay.event("MY22_POSE_TX",411932,248,248);
+        replay.event("PEER_STATUS_0",413000,248,248);
+        replay.event("PEER_DOWN",413000,248,248);
+        replay.event("SUBSCRIBE",480000,252,0);
+        assert !replay.pocketReady && replay.pocketMerged==0 && !replay.interrupted();
+        String past=replay.summary();
+        for(String part:new String[]{"回调 0","413 秒","中断 1 次","实体 248 步","成功 248 次",
+                "12154 毫秒","1068 毫秒","25411 毫秒","MTU 517","合并 1 帧","图案确认 完成"})
+            assert past.contains(part):past;
         WcuLink pocket=new WcuLink();
         pocket.event("SUBSCRIBE",1000,29,0);
         pocket.event("MY22_MTU_23",1000,29,0);

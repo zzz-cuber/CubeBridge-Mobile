@@ -92,6 +92,11 @@
  <p id="poseHint"></p>
  <div id="keepPanel" hidden>
    <div class="row"><b>二阶连接保活</b><strong id="keepState"></strong></div>
+   <div id="keepCounts" hidden>
+    <div>已发姿态<span id="sentLive">0</span></div>
+    <div>合并<span id="mergedLive">0</span></div>
+    <div>空闲补帧<span id="sentIdle">0</span></div>
+   </div>
    <p id="keepReport"></p>
    <button id="pocketOff" class="link" data-cmd="pocketOff" hidden>关闭本次保活</button>
    <button id="pocketOn" class="link" data-cmd="pocketOn" hidden>开启本次保活</button>
@@ -110,16 +115,26 @@
 <section class="box diagnostics">
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
+ <div id="savedDrop" role="group" aria-labelledby="dropTitle" hidden>
+  <h3 id="dropTitle">上次二阶断开摘要</h3>
+  <p>本机只保留最近一条，重启后仍可查看。</p>
+  <div class="dropActions">
+   <button class="link" id="viewDrop" data-cmd="viewDrop">查看摘要</button>
+   <button class="link" id="copyDrop" data-cmd="copyDrop" aria-label="复制上次二阶断开摘要">复制</button>
+   <button class="link" id="clearDrop" data-cmd="clearDrop" aria-label="清除上次二阶断开摘要">清除</button>
+  </div>
+ </div>
  <details><summary>如何测试和排查连接问题</summary>
+ <p>GAN 二阶转 WCU 时，若中转手机检测到 WCU 断开，会在本机自动保存最近一次断开摘要。重连或重开应用后，可在「测试与反馈」查看、复制或清除。反馈前请核对内容。</p>
  <p>二阶或三阶转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点“只重开 WCU 广播”。实体连接和手机步数会保留。重新连接后请核对图案。</p>
  <p>GAN 二阶转 WCU 时，先选 B，按新尾号找 WCU_MY22。已搜到但标三阶时，不必改名。可在连接前试一次旧版对照，刷新 WCU 列表，记录两次显示的阶数及能否连接。对照只切换一个广播字段，A、B 为独立的连接方案。</p>
  <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
- <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。GAN 二阶转 WCU 默认低频转发真实姿态。小 MTU 连接空闲时可补发最近姿态，尚无样本时使用中性姿态。保活不改变步数，确认 WCU 已订阅后可在「空间姿态」下方关闭对照。单机与魔域二阶转 GAN 只在本机检测。</p>
+ <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。GAN 二阶转 WCU 默认开启保活。手机确认图案已发出后稍等片刻，再转发姿态。发送繁忙时保留较新的姿态，合并次数不计入步数。只有小 MTU 连接会在空闲时补帧。可在「空间姿态」下方关闭保活做对照。单机与魔域二阶转 GAN 只在本机检测。</p>
  <p>二阶丢步时会先在原连接上更新图案。看到“正在重读”请停手，恢复后核对实物，漏步不会补算。连续重连仍失败会暂停，请先保存连接摘要。</p>
  <p>转到魔方星球时，请进入魔方练习，转 R、U、U′、R′。转动通知计数表示手机蓝牙已发送，实际跟转请看练习页。异常时点“查看连接摘要”。</p>
  <p>先断开魔方与其他 App 的连接，转动几下唤醒。列表会显示附近能识别的二阶、三阶魔方。按名称和地址尾号区分，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
  <p>换魔方时点“断开并换一只”。手机会停止之前的实体重连和虚拟魔方广播，再搜索附近的魔方。点“切换组合”只调整组合，核对后请再点连接。如需指定其他目标 App，请返回选择。换好后，平板也要重新连接。</p>
- <p>需要复原同步时，请先把实物六面复原，停手两秒，点“复原同步”，查看提示再确认。魔域二阶仅校准当前连接的起点，断开后需重新核对。GAN 二阶和三阶确认后会写回实物并回读，请等待结果。</p>
+ <p>需要复原同步时，请先把实物六面复原，停手两秒，点“复原同步”，查看提示再确认。魔域二阶仅校准当前连接的起点，断开后需重新核对。GAN 二阶和三阶确认后会尝试写回实物并回读，请等待结果。GAN 二阶转 WCU 时，请从中转手机发起复原同步。</p>
  <p>二阶按 U、R、F 三轴记录转动。请连续试 R、R′、U、U′、F、F′，核对这六步后是否回到原状。</p>
  <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。三阶可试 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
  <p>双设备转译时，在平板的官方 App 里选择手机广播的虚拟魔方。手机和平板不需要在系统蓝牙里互相配对。广播成功不代表官方 App 已认可设备。</p>
@@ -129,7 +144,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.8　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.9　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

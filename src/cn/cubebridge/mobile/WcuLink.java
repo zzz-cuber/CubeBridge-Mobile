@@ -8,7 +8,8 @@ final class WcuLink {
     private int subscription, startMoves, breaks;
     private String reason="", last="";
     boolean busy;
-    int pocketLive,pocketIdle;
+    int pocketLive,pocketIdle,pocketMerged;
+    boolean pocketReady;
     boolean pocketSeen,pocketOff,pocketPaused;
     private String pocketMtu="", pocketControl="";
     private long lastPocket=-1;
@@ -16,7 +17,7 @@ final class WcuLink {
     private String pocketStats(long now){
         if(pocketMtu.isEmpty())return "";
         return "，MY22 MTU "+pocketMtu+"，状态查询 "+(pocketSeen?"有":"无")+
-              "，姿态开关 "+pocketControl+"，实时姿态 "+pocketLive+" 帧，空闲补帧 "+pocketIdle+
+              "，姿态开关 "+pocketControl+"，图案确认 "+(pocketReady?"完成":"等待")+"，合并 "+pocketMerged+" 帧，实时姿态 "+pocketLive+" 帧，空闲补帧 "+pocketIdle+
               (lastPocket<0?"":"，距最后姿态 "+(now-lastPocket)+" 毫秒")+(pocketPaused?"，保活已暂停":"");
     }
 
@@ -29,7 +30,7 @@ final class WcuLink {
             subscription++;
             since=now; lastSent=lastNotification=lastCommand=-1; startMoves=moves;
             reason=""; busy=false;
-            pocketLive=pocketIdle=0;lastPocket=-1;
+            pocketReady=false;pocketLive=pocketIdle=pocketMerged=0;lastPocket=-1;
             pocketMtu="";pocketControl="未收到";
             pocketSeen=pocketOff=pocketPaused=false;
             return;
@@ -40,6 +41,9 @@ final class WcuLink {
         if("MY22_AC_OFF".equals(e)){pocketOff=true;pocketControl="关";}
         if("MY22_AC_ON".equals(e)){pocketOff=false;pocketControl="开";}
         if("MY22_STATE_QUERY".equals(e))pocketSeen=true;
+        if("MY22_BASE_PENDING".equals(e))pocketReady=false;
+        if("MY22_BASE_READY".equals(e))pocketReady=true;
+        if("MY22_MERGED".equals(e))pocketMerged++;
         if("MY22_FEED_PAUSED".equals(e))pocketPaused=true;
         if("MY22_POSE_TX".equals(e)){pocketLive++;lastPocket=now;}
         if("MY22_IDLE_TX".equals(e)){pocketIdle++;lastPocket=now;}
@@ -69,7 +73,7 @@ final class WcuLink {
                  (lastSent<0?"尚无成功转动通知":"距上次成功 "+(now-lastSent)+" 毫秒")+
                  (lastNotification<0?"":"，距最后通知 "+(now-lastNotification)+" 毫秒")+
                  (lastCommand<0?"":"，距最后有效指令 "+(now-lastCommand)+" 毫秒")+pocketStats(now);
-            since=lastSent=-1;
+            since=lastSent=-1;pocketReady=false;
             busy=false;
         }
     }

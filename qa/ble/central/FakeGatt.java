@@ -25,7 +25,7 @@ public class FakeGatt implements Physical.Listener {
     byte[] id;
     Cube displayed;
     BluetoothGatt g;
-    OutputCodec peripheral;
+    Frames peripheral;
     InputCodec reader;
     static int checks=0;
     void ck(boolean v,String note){checks++;if(!v)throw new AssertionError(note+" phases="+phase+" events="+events);}
@@ -37,7 +37,16 @@ public class FakeGatt implements Physical.Listener {
     public void onEvent(String s){events.add(s);}
     void answer(){
        byte[] op = g.active;ck(op!=null,"expected request");
-       OutputCodec.Reply result=peripheral.command(op,SystemClock.elapsedRealtime());
+       if(peripheral instanceof TwoWire){
+          TwoWire cube=(TwoWire)peripheral;
+          byte[] request=cube.request(op);
+          int cmd=request[0]&255;
+          if(cube.gan && cmd==0xdd)cmd=request[3]&255;
+          ck(cube.gan?(cmd==0xdf || cmd==0xed || cmd==0xef):(cmd==0xa1 || cmd==0xa3 || cmd==0xa4),"2x2 read-only request");
+          byte[] data=cmd==0xdf||cmd==0xa1?cube.info():cmd==0xef||cmd==0xa4?cube.power():cube.snapshot();
+          g.done();g.notify(data);return;
+       }
+       OutputCodec.Reply result=((OutputCodec)peripheral).command(op,SystemClock.elapsedRealtime());
        ck(!result.reset&&!result.close&&!result.ignored,"no mutating commands");
        g.done();
        for(byte[] data:result.data)g.notify(data);
@@ -51,7 +60,7 @@ public class FakeGatt implements Physical.Listener {
        ck(found==1,"GAN 251 identified");input.connect(address,"gan",2,wcu);
        g=BluetoothGatt.latest;
        id=Wire.mac(address);
-       peripheral=new OutputCodec("gan",id,new Cube(2),79);
+       peripheral=new TwoWire("gan",id,new Cube(2),79);
        reader=new InputCodec("gan",4,id,false,2);
        g.cb.onConnectionStateChange(g,0,2);
        if(!g.discovered)g.cb.onMtuChanged(g,247,0);
@@ -75,7 +84,11 @@ public class FakeGatt implements Physical.Listener {
        g.notify(peripheral.move(2,0,4100).get(0));
        for(int i=0;i<32 && g.active==null&&!g.closed;i++)Handler.tick(100);
        ck(!g.closed&&!g.disconnected&&reconnects==0,"gap must not tear down GATT");
-       ck(Arrays.equals(g.active,reader.stateRequest()),"read only state requested");
+       for(int i=0;i<2;i++){
+          ck(g.active!=null && (Wire.gan251(id).decrypt(g.active)[0]&255)==0xd1,"history request first");
+          g.done();Handler.tick(700);
+       }
+       ck(Arrays.equals(g.active,reader.stateRequest()),"read only state requested after history");
        g.notify(stale);
        ck(states==1&&!g.closed,"reject stale snapshot on gap");
        answer();
@@ -146,17 +159,32 @@ public class FakeGatt implements Physical.Listener {
     void timeout(int sdk){
        start(sdk);
        int initial=BluetoothGatt.opens;
-       g.notify(new byte[3]);
+       byte[] damaged=Pocket.ganMove(1,0,23,4100);
+       damaged[18]^=1;
+       g.notify(new byte[3]);g.notify(Wire.gan251(id).encrypt(damaged));
+       ck(events.contains("GAN251_SIZE")&&events.contains("GAN251_CRC") &&
+          !events.contains("RESYNC_START")&&!g.closed, "noise must not cancel a connection");
+       for(int i=0;i<25;i++){
+          Handler.tick(200);
+          if(g.active!=null)answer();
+       }
+       g.notify(peripheral.move(1,0,6000).get(0));
+       ck(moves==23 && !g.closed && !events.contains("RESYNC_START"),"valid turn after invalid frame");
+       for(int i=0;i<20;i++)peripheral.move(i%3,i%2*2,7000+i*50);
+       g.notify(peripheral.move(0,0,8300).get(0));
        int reads=0;
-       for(int i=0;i<56 && !g.closed;i++){
-          if(g.active!=null) {
+       for(int i=0;i<55;i++){
+          if(g.active!=null){
              ck(Arrays.equals(g.active,reader.stateRequest()),"recovery sends only read");
              g.done();reads++;
           }
           ck(!input.reset(),"reset prohibited while resync");
           Handler.tick(100);
        }
-       ck(reads==3 && g.closed&&events.contains("RESYNC_TIMEOUT"),"three bounded read attempts before reconnect, got "+reads);
+       ck(reads==3&&!g.closed&&events.contains("RESYNC_WAIT"),"missing snapshots keep subscription, got "+reads);
+       g.notify(peripheral.snapshot());
+       ck(states==2&&moves==23&&!g.closed&&events.contains("RESYNC_OK"),"late baseline resumes");
+       g.cb.onConnectionStateChange(g,133,0);
        for(int delay:new int[]{1000,2000,4000,8000}){
           BluetoothGatt previous=g;
           Handler.tick(delay-101);ck(g==BluetoothGatt.latest,"backoff "+delay);
@@ -171,7 +199,85 @@ public class FakeGatt implements Physical.Listener {
        Handler.tick(60000);
        ck(BluetoothGatt.opens-initial==4&&reconnects==4&&"ERROR".equals(phase)&&events.contains("RETRY_LIMIT"),"no infinite retry");
        input.stop();
-       System.out.println("GAN251 TIMEOUT API "+sdk+" OK three reads then 4 bounded retries");
+       System.out.println("GAN251 RESUME API "+sdk+" OK silent reads and four bounded retries on real disconnect");
+    }
+    int poses;
+    public void onPose(Attitude a){poses++;}
+    void periodic(int sdk){
+       start(sdk,true);
+       Wire.Codec wire=Wire.gan251(id);
+       byte[] pose=wire.encrypt(Pocket.ganRecord(0xec,127,255,0,0,0,0,0,0));
+       byte[] noise=Pocket.ganRecord(0xec,127,255,0,0,0,0,0,0);
+       noise[19]^=1;
+       byte[] bad=wire.encrypt(noise);
+       int initial=BluetoothGatt.opens;
+       for(int i=1;i<=2970;i++){
+          Handler.tick(200);
+          if(g.active!=null)answer();
+          if(i%25==0)g.notify(bad);
+          if(i<=1795)g.notify(pose);
+          if(i<=457)g.notify(peripheral.move(i%3,0,i*200+4000).get(0));
+       }
+       ck(initial==BluetoothGatt.opens && reconnects==0 && moves==479 && poses==1795 &&
+            !events.contains("RESYNC_START")&&Collections.frequency(events,"GAN251_CRC")==118,
+            "594s of repeated sensor failures must not induce a resync");
+       ck(states==1&&!g.closed,"checks stay local");
+       input.stop();
+       System.out.println("GAN251 PERIODIC API "+sdk+" OK simulated 594s, 457 turns, 1795 poses and 118 malformed notifications");
+    }
+    void reset251(int sdk){
+       start(sdk,true);
+       Handler.tick(2100);
+       ck(input.reset() && g.active!=null && TwoWire.validReset(((TwoWire)peripheral).request(g.active)),
+               "only explicit reset is mutating");
+       ck(!input.reset(),"busy reset cannot repeat");
+       g.done();
+       g.notify(((TwoWire)peripheral).record(0xd2,1));
+       ck(!events.contains("RESET_OK"),"reset ack alone is insufficient");
+       Handler.tick(400);
+       ck(Arrays.equals(g.active,reader.stateRequest()),"read back after reset");
+       peripheral=new TwoWire("gan",id,new Cube(2),72);
+       answer();
+       ck(events.contains("RESET_OK")&&states==2&&displayed.solved()&&!g.closed,"verified solved state");
+       input.stop();
+    }
+    void history251(int sdk){
+       start(sdk,true);
+       int initial=BluetoothGatt.opens;
+       peripheral.move(0,0,4100);
+       g.notify(peripheral.move(1,2,4200).get(0));
+       byte[] command=Wire.gan251(id).decrypt(g.active);
+       ck((command[0]&255)==0xd1 && command[2]==23 && command[4]==2,"short aligned history window");
+       g.done();
+       g.notify(Wire.gan251(id).encrypt(Pocket.ganRecord(0xd1,23,0x20)));
+       ck(events.contains("GAN251_HISTORY_OK") && states==1 && moves==24 && !g.closed &&
+              initial==BluetoothGatt.opens,"two turns recovered without resync");
+       ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"history matches real state");
+       input.stop();
+    }
+    void moyu22(int sdk){
+       Build.VERSION.SDK_INT=sdk;
+       input.scan();ScanResult ad=new ScanResult();ad.r.name="WCU_MY22_BB66";ad.d.address="CF:30:16:20:BB:66";
+       BluetoothLeScanner.active.onScanResult(0,ad);
+       input.connect(address,"moyu",2);
+       g=BluetoothGatt.latest;
+       id=InputProfile.fallback("moyu",ad.r.name,address);
+       TwoWire src=new TwoWire("moyu",id,new Cube(2),72);
+       peripheral=src;
+       g.cb.onConnectionStateChange(g,0,2);g.cb.onServicesDiscovered(g,0);
+       g.cb.onDescriptorWrite(g,g.service.nt.d,0);
+       while(g.active!=null)answer();
+       ck("RUN".equals(phase)&&states==1&&displayed.solved()&&battery==72,"MY22 initial");
+       for(int i=0;i<300;i++){
+           byte[] packet=src.move(i%3,(i%2)*2,i*90L).get(0);
+           if(i%6==5)g.notify(packet);
+       }
+       ck(moves==300&&states==1,"MY22 six-turn recovery and wrap");
+       Handler.tick(2300);ck(!input.reset()&&g.active==null,"no unverified MY22 write");
+       g.notify(new byte[12]);ck(events.contains("MY22_SIZE")&&!g.closed,"MY22 bad aux length");
+       input.query();answer();
+       ck(states==2&&moves==300&&reconnects==0,"MY22 consistent state");
+       input.stop();
     }
     void missingLast(int sdk){
        start(sdk);
@@ -280,6 +386,7 @@ public class FakeGatt implements Physical.Listener {
     public static void main(String[] args){for(int sdk:new int[]{26,33,35}){
        new FakeGatt().gan3Run(sdk);new FakeGatt().historyTimeout(sdk);
        new FakeGatt().gan3Boundary(sdk,true);new FakeGatt().gan3Boundary(sdk,false);
+       new FakeGatt().reset251(sdk);new FakeGatt().moyu22(sdk);new FakeGatt().periodic(sdk);new FakeGatt().history251(sdk);
        new FakeGatt().quietWcu(sdk);new FakeGatt().idle(sdk);new FakeGatt().gap(sdk);new FakeGatt().racingRead(sdk);new FakeGatt().timeout(sdk);new FakeGatt().missingLast(sdk);for(int i=0;i<3;i++)new FakeGatt().marker(i);}System.out.println("Central "+checks+" checks");}
 }
 

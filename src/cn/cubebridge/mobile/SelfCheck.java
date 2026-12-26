@@ -14,9 +14,9 @@ final class SelfCheck {
             try{
                 Cube ref=new Cube(order);
                 ref.move(1,0);ref.move(0,2);
-                OutputCodec src=new OutputCodec(a,FIRST,ref,81);
+                Frames src=Frames.create(a,FIRST,ref,81);
                 InputCodec read=new InputCodec(a,order==2?4:2,FIRST,false,order);
-                OutputCodec out=new OutputCodec(b,SECOND,ref,81);
+                Frames out=Frames.create(b,SECOND,ref,81);
                 InputCodec client=new InputCodec(b,order==2?4:2,SECOND,false,order);
                 for(byte[] frame:src.initial(1000))read.feed(frame);
                 for(byte[] frame:out.initial(1000))client.feed(frame);
