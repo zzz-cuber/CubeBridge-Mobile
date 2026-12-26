@@ -51,11 +51,11 @@ final class Physical {
 
     private static final class Candidate {
         final BluetoothDevice device;
+        ScanResult result;
         String name;
         Nearby model;
         boolean connectable;
         byte[] advertised;
-        int myMarker=-1;
         long reported;
         Candidate(BluetoothDevice d) { device = d; }
     }
@@ -67,7 +67,6 @@ final class Physical {
     private String brand;
     private int order;
     private boolean ganToWcu;
-    private TwoCentral two;
     private BluetoothLeScanner scanner;
     private Search search;
     private Candidate chosen;
@@ -111,18 +110,6 @@ final class Physical {
         // A controller may deliver the scan response (name) separately from
         // the advertisement (manufacturer data). Hold only plausible cube IDs.
         private final Map<String,byte[]> earlyIds = new HashMap<>();
-        private final Map<String,Integer> earlyMarkers = new HashMap<>();
-
-        // Only the single model candidate, never the six identifying bytes.
-        private int marker(SparseArray<byte[]> fields) {
-            if (fields!=null) for (int i=0;i<fields.size();i++) {
-                byte[] p=fields.valueAt(i);
-                if (fields.keyAt(i)==0 && p!=null && p.length==9 &&
-                        p[8]==(byte)0xcf && p[7]==0x30 && p[6]==0x16) return p[2]&255;
-            }
-            return -1;
-        }
-
         @Override public void run() {
             if (search != this) return;
             endScan();
@@ -167,7 +154,6 @@ final class Physical {
                     Nearby.identify(name,ganService(record,fields),qiyiId);
             if(model==null){
                 if(known==null && earlyIds.size()<96 && fields!=null){
-                    if(marker(fields)>=0) earlyMarkers.put(address,marker(fields));
                     for(String family:new String[]{"moyu","gan","qiyi"}){
                         byte[] found=id(fields,family);
                         if(found!=null && (!"moyu".equals(family) || (found[0]==(byte)0xcf &&
@@ -182,13 +168,11 @@ final class Physical {
             }
             if(!model.keepsAdvertisementOf(known.model)){
                 known.advertised=earlyIds.remove(model.brand+address);
-                Integer early=earlyMarkers.remove(address);
-                known.myMarker=early==null ? -1 : early;
                 known.connectable=false;
             }
-            if ("moyu".equals(model.brand) && marker(fields)>=0) known.myMarker=marker(fields);
             byte[] advertised=id(fields,model.brand);
             if(advertised!=null)known.advertised=advertised;
+            known.result=result;
             boolean available=known.connectable || result.isConnectable();
             if(model.name.equals(known.name) && available==known.connectable && now()-known.reported<1200)return;
             known.model=model;
@@ -225,13 +209,31 @@ final class Physical {
         scanner = null;
     }
 
+    /** Stop the shared discovery scan before handing one exact advertiser to G2M. */
+    static final class Pick {
+        final ScanResult result;
+        final String name;
+        final byte[] advertised;
+        Pick(Candidate item) {
+            result=item.result;name=item.name;
+            advertised=item.advertised==null?null:item.advertised.clone();
+        }
+    }
+    Pick takeTwo(String address,String expected) {
+        Candidate target=choices.get(address);
+        if(target==null || target.result==null || !target.connectable || !target.model.matches(expected,2))return null;
+        endScan();
+        choices.clear();
+        return new Pick(target);
+    }
+
     void connect(String address,String brand,int order) {
         connect(address,brand,order,false);
     }
 
     void connect(String address,String brand,int order,boolean wcuTarget) {
         Candidate target = choices.get(address);
-        if (target==null || !target.connectable || !target.model.matches(brand,order)) {
+        if (order!=3 || target==null || !target.connectable || !target.model.matches(brand,order)) {
             if (chosen == null) error("魔方信息已变化，请重新搜索并从列表选择");
             return;
         }
@@ -241,13 +243,6 @@ final class Physical {
         endScan();
         choices.clear();
         chosen = target;
-        if ("moyu".equals(brand) && order==2) listener.onEvent(target.myMarker<0 ?
-                "MY22_FIELD_UNKNOWN" : String.format(java.util.Locale.US,"MY22_FIELD_%02X",target.myMarker));
-        if(order==2){
-            two=new TwoCentral(context,handler,listener,target.device,target.name,brand,target.advertised,wcuTarget);
-            two.open();
-            return;
-        }
         retries = 0;
         open(target);
     }
@@ -279,7 +274,6 @@ final class Physical {
         endScan();
         choices.clear();
         handler.removeCallbacksAndMessages(null);
-        if(two!=null){two.stop();two=null;}
         if (current != null) current.close();
     }
 
@@ -293,7 +287,6 @@ final class Physical {
     void query() { query(false); }
 
     void query(boolean background) {
-        if(two!=null){two.query(background);return;}
         Session s = current;
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && !s.codec.waitingForTurn() && s.active==null && s.queue.isEmpty()
@@ -313,14 +306,12 @@ final class Physical {
         return current==s && s.gyroRequest!=null;
     }
     boolean stable() {
-        if(two!=null)return two.stable();
         Session s=current;
         return s!=null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && !s.codec.waitingForTurn() && now()-s.lastMove>=ResetGate.QUIET;
     }
 
     boolean reset() {
-        if(two!=null)return two.reset();
         Session s = current;
         if (s == null || !s.running() || s.recovering || s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn()
                 || s.active != null || !s.queue.isEmpty() || now()-s.lastMove<ResetGate.QUIET) return false;

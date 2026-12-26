@@ -9,19 +9,19 @@ final class SelfCheck {
     // A closed, strictly in-memory check. No advertising or physical writes.
     static String run(){
         int pairs=0;
-        for(int order:new int[]{3,2})for(String a:FAMILIES)for(String b:FAMILIES)
+        for(int order:new int[]{3})for(String a:FAMILIES)for(String b:FAMILIES)
             if(!a.equals(b) && InputProfile.route(order,a,b)){
             try{
                 Cube ref=new Cube(order);
                 ref.move(1,0);ref.move(0,2);
                 Frames src=Frames.create(a,FIRST,ref,81);
-                InputCodec read=new InputCodec(a,order==2?4:2,FIRST,false,order);
+                InputCodec read=new InputCodec(a,2,FIRST,false,order);
                 Frames out=Frames.create(b,SECOND,ref,81);
-                InputCodec client=new InputCodec(b,order==2?4:2,SECOND,false,order);
+                InputCodec client=new InputCodec(b,2,SECOND,false,order);
                 for(byte[] frame:src.initial(1000))read.feed(frame);
                 for(byte[] frame:out.initial(1000))client.feed(frame);
                 if(!read.ready()||!client.ready())throw new IllegalStateException();
-                for(int k=0;k<(order==2?6:12);k++){
+                for(int k=0;k<12;k++){
                     int face=k/2,turn=(k%2)*2;
                     long ms=1300+100*k;
                     int count=0;
@@ -44,6 +44,10 @@ final class SelfCheck {
                 pairs++;
             } catch(RuntimeException e){return "未通过  "+order+"阶 "+a+" → "+b;}
         }
+        try{
+            com.example.cubebridge.G2mPocket.INSTANCE.verify();
+            pairs+=2;
+        }catch(RuntimeException invalid){return "未通过  二阶 G2M 双向转译";}
         return pairs+" 条路径通过，三阶 72 步，二阶 12 步。";
     }
 }

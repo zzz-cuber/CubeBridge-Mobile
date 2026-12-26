@@ -2,6 +2,7 @@
 package cn.cubebridge.mobile;
 
 import android.app.*;
+import com.example.cubebridge.G2mSession;
 import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
@@ -35,18 +36,16 @@ public final class RelayService extends Service {
     private OutputPort livePort(OutputPort.Listener listener){
         Handler h=radioHandler();
         return new RadioPort(h::post,ui::post,listener,
-                relay->order==2?new TwoPeripheral(this,relay,oldMarker,h):new Virtual(this,relay,3,h));
+                relay->new Virtual(this,relay,3,h));
     }
     void speed(boolean on){
-        if(running || speedChoice==on)return;
+        if(order!=3 || running || speedChoice==on)return;
         speedChoice=on;
         prefs.edit().putBoolean("speed",on).apply();
         changedNow();
     }
-    private boolean holding;
-    private int holdToken;
     private OutputPort port(OutputPort.Listener listener){
-        return order==2?new TwoPeripheral(this,listener,oldMarker):new Virtual(this,listener,3);
+        return new Virtual(this,listener,3);
     }
     private String brand="moyu",app="gan",profile="B",phase="IDLE",stage="OFF",detail="",outDetail="",alias="";
     private String selected="",resetMessage="",notice="";
@@ -59,20 +58,7 @@ public final class RelayService extends Service {
     private int linkMoves,ganCommands,ganInvalid;
     private int myCommands, nameEpoch;
     private WcuLink wcu=new WcuLink();
-    private boolean pocketKeep=true;
-    private long pocketPaint;
-    private boolean my22Target(){
-        return order==2 && "gan".equals(brand) && wcuTarget();
-    }
-    void pocketKeep(String session,boolean enabled){
-        if(fast || !my22Target() || !motionAllowed(session) || enabled==pocketKeep)return;
-        pocketKeep=enabled;
-        if(enabled)wcu.pocketPaused=false;
-        if(output!=null)output.my22Compatibility(enabled);
-        trace(enabled?"MY22_KEEP_ON":"MY22_KEEP_OFF");
-        changedNow();
-    }
-    private boolean oldMarker,namedAdv,leaseActive;
+    private boolean namedAdv,leaseActive;
     private TemporaryName tempName;
     private final MotionState motion=new MotionState();
     private int promptGeneration=-1;
@@ -138,7 +124,17 @@ public final class RelayService extends Service {
         speedChoice=prefs.getBoolean("speed",false);
         prepareTemporaryName();
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
-        order=prefs.getInt("order",3);
+        // One-time landing for clean installs and upgrades. A live service is
+        // never reconfigured when the activity is recreated or resumed.
+        boolean first=!prefs.getBoolean("unifiedTwoHome",false);
+        order=G2mGate.home(first,prefs.getInt("order",3));
+        if(first){
+            if(prefs.getInt("order",3)==2){brand="moyu";app="gan";}
+            prefs.edit().putInt("order",3).putString("brand",brand).putString("app",app)
+                .putBoolean("unifiedTwoHome",true).apply();
+        }
+        g2mGyro=prefs.getBoolean("g2mGyro",true);
+        if(order==2)app="gan".equals(brand)?"moyu":"gan";
         if(!InputProfile.route(order,brand,app)){order=3;brand="moyu";app="gan";}
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CH,"转译状态",NotificationManager.IMPORTANCE_LOW));
@@ -178,17 +174,10 @@ public final class RelayService extends Service {
         });
         if(tempName.pending())restoreName();
     }
-    private boolean my22(){return order==2 && "moyu".equals(app) && !solo;}
-    private boolean wcuTarget(){return "moyu".equals(app) && !solo;}
+    private boolean wcuTarget(){return order==3 && "moyu".equals(app) && !solo;}
     private boolean canConfigure(String session){
-        return running && ready && !solo && !brand.equals(app) && !recovering && !writing && !gate.pending &&
+        return order==3 && running && ready && !solo && !brand.equals(app) && !recovering && !writing && !gate.pending &&
                 "ADVERTISING".equals(stage) && Integer.toString(generation).equals(session);
-    }
-    void switchMarker(String session){
-        if(!my22() || !canConfigure(session) || (leaseActive && !tempName.applied()))return;
-        oldMarker=!oldMarker;
-        trace(oldMarker?"MY22_CONTROL":"MY22_EXPERIMENT");
-        retryOutput();
     }
     boolean canBorrowName(String session,String suggested){
         return canConfigure(session) && !namedAdv && !tempName.pending() && alias.equals(suggested);
@@ -285,35 +274,149 @@ public final class RelayService extends Service {
         else startForeground(NOTIFY,notification());
     }
     void choose(String b,String a,String p,int size){
-        if(running||!InputProfile.route(size,b,a)||!("A".equals(p)||"B".equals(p)))return;
+        if(running||(size==2 && b.equals(a))||!InputProfile.route(size,b,a)||!("A".equals(p)||"B".equals(p)))return;
         brand=b;app=a;profile=p;order=size;saveChoice();
         phase="IDLE";detail="";outDetail="";stage="OFF";alias="";resetMessage="";notice="";
         changedNow();
     }
     private void deviceReset(){
-        meter=new TurnMeter();wcu=new WcuLink();myCommands=0;pocketKeep=true;pocketPaint=0;
+        meter=new TurnMeter();wcu=new WcuLink();myCommands=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
         turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();writing=recovering=false;rawCube=baseline=null;
     }
     private void prepareMode(boolean local) {
-        solo=local;fast=!local && speedChoice;
-        pocketKeep=!fast;
-        verifier=local && !brand.equals(app)?new LocalCheck(app):null;
-        reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=local||!app.equals("moyu")?"":profile;
+        solo=local;fast=order==3 && !local && speedChoice;
+        verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app):null;
+        reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":local||!app.equals("moyu")?"":profile;
     }
     private int pendingStops;
-    boolean selectMy22Gan(){
-        if(!idleForTwoShortcut())return false;
-        choose("moyu","gan",profile,2);
-        return true;
+    private G2mSession g2m;
+    private boolean g2mGyro=true;
+    private int poses,poseTx;
+    private final ArrayDeque<String> g2mLog=new ArrayDeque<>();
+    private void logTwo(String line) {
+        if(line.isEmpty())return;
+        if(g2mLog.size()>=36)g2mLog.removeFirst();
+        g2mLog.addLast(((SystemClock.elapsedRealtime()-started)/1000)+"s  "+line);
     }
-    boolean idleForTwoShortcut(){
-        return order==2 && !running && !writing && !recovering && !gate.pending &&
-            !leaseActive && !tempName.pending() && pendingStops==0 && !G2mHost.busy();
+    void clearG2m(String token){
+        if(order!=2 || !Integer.toString(generation).equals(token))return;
+        g2mLog.clear();changedNow();
+    }
+    void gyroTwo(String token,boolean on){
+        if(order!=2 || !Integer.toString(generation).equals(token))return;
+        g2mGyro=on;
+        prefs.edit().putBoolean("g2mGyro",on).apply();
+        if(g2m!=null)g2m.gyro(on);
+        if(running)logTwo(on?"陀螺仪转体转发已开启。":"已停止转发姿态，拧面照常同步。");
+        changedNow();
+    }
+    private String twoName(){
+        boolean gan="gan".equals(brand);
+        return G2mHost.alias(G2mHost.identity(this,gan),gan);
+    }
+    String temporaryAliasFor(String id){
+        Nearby.Row row=devices.find(id);
+        if(!running || solo || order!=2 || !"SCAN".equals(phase) || row==null ||
+                !row.connectable || !row.model.matches(brand,2))return "";
+        String chosen=twoName();
+        try { if(chosen.equals(getSystemService(BluetoothManager.class).getAdapter().getName()))return ""; }
+        catch(RuntimeException denied){ /* no rename without approval */ }
+        return chosen;
+    }
+    private void startTwo(Physical.Pick pick,String approved){
+        final boolean gan="gan".equals(brand);
+        final int ticket=generation;
+        final byte[] id=G2mHost.identity(this,gan);
+        final String name=G2mHost.alias(id,gan);
+        alias=solo?"":name;
+        logTwo(gan?"GAN 251 UI · G2M Bridge V1.1":"威魄 V5 AI · G2M 反向适配");
+        final long until=SystemClock.elapsedRealtime()+5500;
+        Runnable prepare=new Runnable(){
+            @Override public void run(){
+                if(!running || ticket!=generation || g2m!=null)return;
+                try{
+                    BluetoothAdapter adapter=getSystemService(BluetoothManager.class).getAdapter();
+                    long now=SystemClock.elapsedRealtime();
+                    if(pendingStops>0 || (!solo && !leaseActive && tempName.pending())){
+                        if(now>=until){fail("请等待蓝牙释放并核对手机原名，再重新搜索。");return;}
+                        detail="正在等待上次连接释放…";changed();ui.postDelayed(this,200);return;
+                    }
+                    if(!solo && !name.equals(adapter.getName())){
+                        if(!leaseActive){
+                            if(!name.equals(approved) || !tempName.begin(name)){
+                                fail("未能临时使用 "+name+"，请检查附近设备权限，或在蓝牙设置里修改后重试。");return;
+                            }
+                            leaseActive=true;nameDeadline=now+4500;nameEpoch++;
+                            nameStatus="正在等待手机确认临时蓝牙名…";changed();
+                        }
+                        if(now>=nameDeadline){fail("手机未确认临时蓝牙名，请检查蓝牙设置后重试。");return;}
+                        ui.postDelayed(this,160);return;
+                    }
+                    if(leaseActive){
+                        nameDeadline=0;
+                        nameStatus="正在临时使用魔方名称，停止时会尝试恢复手机原名。";
+                    }
+                    nameOkay=!solo;
+                    detail="正在连接所选二阶魔方…";
+                    g2m=new G2mSession(getApplicationContext(),adapter,radioHandler().getLooper(),id,name,solo,gan,
+                            (kind,value)->ui.post(()->{
+                                if(running && ticket==generation && g2m!=null)eventTwo(kind,value);
+                            }));
+                    g2m.start(pick.result,pick.advertised,pick.name,g2mGyro);
+                    changedNow();
+                }catch(RuntimeException denied){fail("启动二阶连接失败，请核对附近设备权限和蓝牙开关。");}
+            }
+        };
+        prepare.run();
+    }
+    private void eventTwo(String type,String text){
+        count("G2M_"+type);
+        switch(type){
+            case "MOVE":
+                turns++;lastTurn=SystemClock.elapsedRealtime();meter.received(lastTurn,1);
+                cube=Cube.fromPocket(text);changed();return;
+            case "TX":linkMoves++;tx++;changed();return;
+            case "GYRO_TX":poseTx++;changed();return;
+            case "POSE":poses++;changed();return;
+            case "BATTERY":
+                try{level=Integer.parseInt(text);}catch(NumberFormatException ignored){}
+                changed();return;
+            case "LOG":logTwo(text);changed();return;
+            case "READY":
+                ready=true;recovering=false;phase="RUN";detail="二阶跟转已就绪";
+                if(!solo && stage.equals("OFF"))stage="STARTING";
+                cube=Cube.fromPocket(text);
+                prefs.edit().putString(Nearby.pairKey(brand,2),selected).apply();
+                notice="";logTwo("实体已就绪，转动魔方可检查步数。");break;
+            case "ADV":
+                if(!stage.equals("SUBSCRIBED") && !stage.equals("CONNECTED"))stage="ADVERTISING";
+                namedAdv=true;outDetail="";logTwo("已开启二阶广播。");break;
+            case "PEER":stage="CONNECTED";logTwo("另一台设备已连接，等待订阅。");break;
+            case "SUB":
+                stage="SUBSCRIBED";seenPhone=true;notice="";outDetail="";
+                logTwo("目标 App 已订阅。");break;
+            case "UNSUB":
+                stage="CONNECTED";logTwo("目标 App 已取消订阅。");break;
+            case "DOWN":
+                stage="STARTING";notice="实体仍连接时，可在目标 App 刷新列表后重连。";
+                logTwo("另一台设备已断开，等待重新连接。");
+                if(seenPhone)saveDrop("目标 App 连接已断开");break;
+            case "RECONNECT":
+                ready=false;recovering=true;phase="RECONNECT";detail="正在重连所选魔方…";
+                logTwo(detail);break;
+            case "ERROR":
+                trace("G2M_ERROR");logTwo(text);
+                if(seenPhone)saveDrop("二阶连接异常");
+                fail(text);return;
+            default:return;
+        }
+        trace("G2M_"+type);notifyState();changed();
     }
     void scan(boolean local){
-        if(running || G2mHost.busy() || (!local && brand.equals(app)))return;
-        deviceReset();motion.entered("",false);counts.clear();phases.clear();seenPhone=oldMarker=namedAdv=false;
+        if(running || (!local && brand.equals(app)))return;
+        g2mLog.clear();poses=poseTx=0;
+        deviceReset();motion.entered("",false);counts.clear();phases.clear();seenPhone=namedAdv=false;
         if(!tempName.pending())nameStatus="";
         prepareMode(local);
         started=SystemClock.elapsedRealtime();lastTurn=lastQuery=0;
@@ -344,7 +447,7 @@ public final class RelayService extends Service {
                         changed();
                     }
                     if(!fast && ready && !gate.pending && !recovering && !writing && output!=null &&
-                            ((my22Target() && pocketKeep) || (motion.forwarding && clock-lastTurn>=130)))
+                            (motion.forwarding && clock-lastTurn>=130))
                         output.pose(a);
                 }
                 @Override public void onFound(String addr,Nearby model,int rssi,boolean connectable){
@@ -356,22 +459,7 @@ public final class RelayService extends Service {
                     if(!phase.equals(p))trace("IN_"+p);
                     phase=p;detail=info==null?"":info;
                     if(!p.equals("RUN")){
-                        if(order==2 && ready && "RECONNECT".equals(p) && output!=null && !writing && !gate.pending){
-                            // Only the same selected donor can be retried by this session.
-                            holding=true;ready=false;recovering=true;
-                            output.pauseForState();
-                            count("TWO_HOLD");trace("TWO_HOLD");
-                            notice="二阶实体重连中，暂时保留平板连接。";
-                            final int round=++holdToken;
-                            ui.postDelayed(()->{
-                                if(!live() || round!=holdToken || !holding)return;
-                                trace("TWO_HOLD_EXPIRED");
-                                endInputReport();
-                                closeOutput();recovering=false;level=-1;cube=rawCube=baseline=null;
-                                notice="仍在重连实体，已暂停二阶广播。";
-                                notifyState();changed();
-                            },15000);
-                        }else if(ready || (holding && "ERROR".equals(p))){
+                        if(ready){
                             endInputReport();
                             if(recovering) notice="";
                             recovering=false;
@@ -390,11 +478,6 @@ public final class RelayService extends Service {
                     if(!live()||s==null)return;
                     if(battery>=0 && battery<=100)level=battery;
                     boolean first=!ready;
-                    boolean restored=holding;
-                    if(restored){
-                        holding=false;holdToken++;trace("TWO_RESUMED");
-                        baseline=null;resetMessage="";
-                    }
                     if(s.order!=order){fail("魔方阶数与当前模式不符。");return;}
                     if(first){prefs.edit().putString(Nearby.pairKey(brand,order),selected).apply();trace("STATE_READY");notice="";}
                     ready=true;phase="RUN";rawCube=s.copy();cube=s.relativeTo(baseline);count("SNAPSHOT");
@@ -403,8 +486,7 @@ public final class RelayService extends Service {
                         recovering=false;
                         history.clear();
                         lastTurn=SystemClock.elapsedRealtime();
-                        notice=restored?"二阶实体已重连，请核对两端图案。断开期间的动作不计步。":
-                                "已在原连接上更新图案。漏掉的动作未计入步数，请核对两端。";
+                        notice="已在原连接上更新图案。漏掉的动作未计入步数，请核对两端。";
                     }
                     if(verifier!=null)verifier.seed(cube,level);
                     if(!solo){
@@ -437,13 +519,11 @@ public final class RelayService extends Service {
                             code.equals("LINK_LOST") || code.equals("DEVICE_DISCONNECT") ||
                             code.equals("INPUT_DESYNC") || code.equals("STATE_MISMATCH") ||
                             code.equals("STATE_AHEAD") || code.equals("RETRY_LIMIT"))trace("IN_"+code);
-                    if(order==2 && code.startsWith("GAN251_") && counts.getOrDefault("IN_"+code,0)==1)trace("IN_"+code);
-                    if("RESYNC_WAIT".equals(code))notice="等待二阶实体回复，停手后将继续读取图案。";
                     if("RESYNC_START".equals(code)){
                         recovering=true;
                         if(gate.pending)cancelReset("实体状态正在核对，已取消复原请求。");
                         if(output!=null)output.pauseForState();
-                        notice="正在原连接上重新读取"+(order==2?"二阶":"三阶")+"图案，请短暂停手。";
+                        notice="正在原连接上重新读取三阶图案，请短暂停手。";
                         notifyState();
                     }
                     if("SENSOR_REQUEST_SENT".equals(code)){
@@ -473,7 +553,7 @@ public final class RelayService extends Service {
         if(!running || !phase.equals("SCAN") || !selected.isEmpty())return;
         Nearby.Row row=devices.find(token);
         if(row==null || !row.connectable || row.model.matches(brand,order))return;
-        String target=row.model.target(brand,app);
+        String target=row.model.order==2?("gan".equals(row.model.brand)?"moyu":"gan"):row.model.target(brand,app);
         if(!InputProfile.route(row.model.order,row.model.brand,target) ||
                 (!solo && row.model.brand.equals(target)))return;
         brand=row.model.brand;order=row.model.order;app=target;
@@ -485,11 +565,17 @@ public final class RelayService extends Service {
         detail="组合已切换，请核对名称和尾号，再点连接。";
         notifyState();changedNow();
     }
-    void connect(String token){
+    void connect(String token,String approved){
         if(!running || input==null || !phase.equals("SCAN") || !selected.isEmpty())return;
         Nearby.Row row=devices.find(token);
         if(row==null || !row.connectable || !row.model.matches(brand,order))return;
         selected=row.address;phase="CONNECT";detail="正在连接所选魔方…";
+        if(order==2){
+            Physical.Pick pick=input.takeTwo(selected,brand);
+            if(pick==null){fail("魔方信息已变化，请重新搜索。");return;}
+            input=null;
+            startTwo(pick,approved);return;
+        }
         try{input.connect(selected,brand,order,!solo&&"moyu".equals(app));}catch(RuntimeException ex){fail("实体连接中断，请停止后重试。");}
         changedNow();
     }
@@ -503,7 +589,7 @@ public final class RelayService extends Service {
 
     private void proposeName(){
         try{
-            alias=port(nullListener()).suggestedName(app,profile);
+            alias=order==2?twoName():port(nullListener()).suggestedName(app,profile);
             BluetoothManager m=getSystemService(BluetoothManager.class);
             nameOkay=alias.equals(m.getAdapter().getName());
         }catch(RuntimeException ignored){nameOkay=false;}
@@ -515,18 +601,18 @@ public final class RelayService extends Service {
         };
     }
     String previewName(){
-        if(alias.isEmpty())alias=port(nullListener()).suggestedName(app,profile);
+        if(alias.isEmpty())alias=order==2?twoName():port(nullListener()).suggestedName(app,profile);
         return alias;
     }
     private void openOutput(){
-        if(solo||!ready||!running||recovering||output!=null)return;
+        if(order!=3||solo||!ready||!running||recovering||output!=null)return;
         final int token=++revision;
         namedAdv=false;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
             output=livePort(new OutputPort.Listener(){
                 private boolean closeStuck;
-                private boolean live(){return token==revision&&running&&(ready||holding);}
+                private boolean live(){return token==revision&&running&&ready;}
                 @Override public boolean fastMode(){return fast;}
                 @Override public void onTraffic(int pendingTurns,int batch,long wait,long ack){
                     if(!live())return;
@@ -566,16 +652,7 @@ public final class RelayService extends Service {
                     }
                     if(wcuTarget()){
                         wcu.event(e,SystemClock.elapsedRealtime(),turns,linkMoves);
-                        if("MY22_MERGED".equals(e))return;
-                        if("MY22_BASE_READY".equals(e))trace("OUT_MY22_BASE_READY");
-                        if("MY22_POSE_TX".equals(e) || "MY22_IDLE_TX".equals(e)){
-                            long now=SystemClock.elapsedRealtime();
-                            if(wcu.pocketLive+wcu.pocketIdle==1)trace("OUT_"+e);
-                            if(now-pocketPaint>=900){pocketPaint=now;changed();}
-                            return;
-                        }
-                        if(e.startsWith("MY22_MTU_") || e.startsWith("MY22_AC_") ||
-                                e.startsWith("MY22_FEED_") || "PREVIOUS_TX_TIMEOUT".equals(e))trace("OUT_"+e);
+                        if("PREVIOUS_TX_TIMEOUT".equals(e))trace("OUT_"+e);
                         if("MY32_REQUEST".equals(e))myCommands++;
                         if("CLOSE_TIMEOUT".equals(e))closeStuck=true;
                         if(e.startsWith("PEER_STATUS_") || e.startsWith("TX_CALLBACK_") ||
@@ -592,16 +669,12 @@ public final class RelayService extends Service {
                         namedAdv="ADV_OK".equals(e);
                         trace("OUT_"+e);
                     }
-                    if(e.startsWith("MY22_AD_"))trace("OUT_"+e);
-                    if("MY22_REQUEST".equals(e) && ++myCommands==1)trace("OUT_MY22_FIRST_REQUEST");
                     if("SUBSCRIBE".equals(e)){myCommands=0;if(wcuTarget())trace("OUT_SUBSCRIBE");}
                     if("SUBSCRIBE".equals(e))linkMoves=ganCommands=ganInvalid=0;
                     if("MOVE_TX".equals(e) && ++linkMoves==1)trace("OUT_FIRST_MOVE_TX");
                     if("GAN_REQUEST".equals(e) && ++ganCommands==1)trace("OUT_FIRST_GAN_REQUEST");
                     if("RX_INVALID".equals(e) && ++ganInvalid==1)trace("OUT_FIRST_RX_INVALID");
                     if("TX_ERROR".equals(e) || "QUEUE_FULL".equals(e) || "PEER_DOWN".equals(e))trace("OUT_"+e);
-                    if(order==2 && ("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e)||"SERVER_ERROR".equals(e))
-                            && "SUBSCRIBED".equals(stage))saveDrop("平板端 · "+e);
                     if(("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))&&gate.pending&&!gate.phone)
                         cancelReset("平板已断开，未发送同步。");
                     changed();
@@ -614,15 +687,11 @@ public final class RelayService extends Service {
                     }
                     requestReset(false);
                 }
-                @Override public boolean allowPocketStatus(){
-                    return live() && !fast && my22Target() && pocketKeep && !recovering && !writing && !gate.pending;
-                }
                 @Override public void onQuery(){
                     if(!live()||writing||gate.pending)return;
                     requestState(false);
                 }
             });
-            if(my22Target())output.my22Compatibility(pocketKeep);
             alias=output.suggestedName(app,profile);
             nameOkay=alias.equals(getSystemService(BluetoothManager.class).getAdapter().getName());
             output.start(app,profile,cube.copy(),level);
@@ -630,11 +699,11 @@ public final class RelayService extends Service {
         changed();
     }
     void retryOutput(){
-        if(!running||solo||!ready||recovering||gate.pending||writing||stage.equals("SUBSCRIBED"))return;
+        if(order!=3||!running||solo||!ready||recovering||gate.pending||writing||stage.equals("SUBSCRIBED"))return;
         reopen();
     }
     boolean canRestartWcu(String ticket){
-        return running && wcuTarget() && ready && !recovering && !writing && !gate.pending &&
+        return order==3 && running && wcuTarget() && ready && !recovering && !writing && !gate.pending &&
                 "SUBSCRIBED".equals(stage) && !ticket.isEmpty() && ticket.equals(wcu.ticket(generation,revision));
     }
     void restartWcu(String ticket){
@@ -650,13 +719,12 @@ public final class RelayService extends Service {
     private void requestState(boolean manual){
         long n=SystemClock.elapsedRealtime();
         if(!ready||recovering||input==null||writing||gate.pending||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
-        lastQuery=n;input.query(!manual && my22());count("STATE_REQUEST");changed();
+        lastQuery=n;input.query(false);count("STATE_REQUEST");changed();
     }
-    private boolean sessionOnly(){return order==2 && "moyu".equals(brand);}
     private boolean canConfirm(){return running && ready && cube!=null && rawCube!=null && input!=null && input.stable();}
 
     void requestReset(boolean manual){
-        if(gate.pending||writing)return;
+        if(order!=3||gate.pending||writing)return;
         long clock=SystemClock.elapsedRealtime();
         if(!gate.open(manual,clock,lastTurn,canConfirm(),"SUBSCRIBED".equals(stage))){
             cancelReset("请等待实体同步，停手两秒后再点复原同步。");return;
@@ -671,7 +739,7 @@ public final class RelayService extends Service {
     }
     void sync(boolean yes,String ticket){
         ResetGate.Action action=gate.answer(yes,ticket,SystemClock.elapsedRealtime(),canConfirm(),
-                "SUBSCRIBED".equals(stage),sessionOnly());
+                "SUBSCRIBED".equals(stage),false);
         if(action==ResetGate.Action.IGNORE)return;
         if(action==ResetGate.Action.CANCEL){cancelReset("已取消，未执行同步。");return;}
         if(action==ResetGate.Action.LOCAL){
@@ -696,7 +764,6 @@ public final class RelayService extends Service {
         if(output!=null)output.cancelReset();changedNow();
     }
     private void closeOutput(){
-        holding=false;holdToken++;
         motion.forwarding=false;revision++;OutputPort old=output;output=null;
         if(old!=null){
             try{old.stop();}catch(RuntimeException ignored){}
@@ -713,6 +780,12 @@ public final class RelayService extends Service {
         ui.removeCallbacks(stalePose);
         generation++;gate.invalidate();rawCube=baseline=null;
         running=ready=writing=recovering=false;
+        if(g2m!=null){
+            G2mSession old=g2m;g2m=null;
+            old.stop();
+            pendingStops++;
+            if(!radio.post(()->ui.post(()->pendingStops--)))pendingStops--;
+        }
         closeOutput();Physical previous=input;input=null;
         if(previous!=null)try{previous.stop();}catch(RuntimeException ignored){}
         if(leaseActive || tempName.pending())restoreName();
@@ -734,7 +807,7 @@ public final class RelayService extends Service {
         trace("END_ERROR");end();phase="ERROR";detail=msg;
         stopSelf();changedNow();
     }
-    void refresh(){if(running)requestState(true);changed();}
+    void refresh(){if(order==3 && running)requestState(true);changed();}
     private String sourceOfReport, targetOfReport, profileOfReport;
     static String capability(Context context){
         try{
@@ -759,14 +832,21 @@ public final class RelayService extends Service {
     }
     private void endInputReport(){
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
-        if(order==2 && "SUBSCRIBED".equals(stage))saveDrop("实体未恢复，已停止转译");
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.12 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.13 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
         s.append("收取步数 ").append(turns).append("  通知次数 ").append(tx).append("  曾订阅 ").append(seenPhone?"是":"否").append('\n');
+        if(reportOrder==2){
+            s.append("G2M Bridge V1.1 · 原作者 hjleva · 集成和反向适配 z的三次方\n")
+             .append("转动回执 ").append(linkMoves).append("  姿态接收 ").append(poses)
+             .append("  姿态回执 ").append(poseTx).append("  峰值步速 ").append(meter.peakTps).append("\n");
+            for(String line:phases)s.append(line).append('\n');
+            for(Map.Entry<String,Integer> e:counts.entrySet())s.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
+            return s.toString();
+        }
         s.append(meter.report(fast,targetOfReport.startsWith("local"),SystemClock.elapsedRealtime()));
         if(!motion.protocol.isEmpty())s.append("实体协议 ").append(motion.protocol)
           .append("，标识来源 ").append(motion.advertised?"广播":"协议回退").append("，").append(motion.description())
@@ -783,18 +863,8 @@ public final class RelayService extends Service {
               .append(" 次，回调较慢 ").append(counts.getOrDefault("OUT_TX_SLOW",0))
               .append(" 次，补发图案 ").append(counts.getOrDefault("OUT_TX_CORRECTION",0)).append(" 次\n");
         }
-        if(reportOrder==2 || "moyu".equals(targetOfReport)) s.append("原连接重读成功 ").append(counts.getOrDefault("IN_RESYNC_OK",0))
+        if("moyu".equals(targetOfReport)) s.append("原连接重读成功 ").append(counts.getOrDefault("IN_RESYNC_OK",0))
               .append(" 次  实体链路中断 ").append(counts.getOrDefault("IN_LINK_LOST",0)).append(" 次\n");
-        if(reportOrder==2 && "moyu".equals(targetOfReport)){
-            s.append("二阶连接保活 ").append(pocketKeep?"开启":"关闭").append('\n')
-             .append(wcu.recent(SystemClock.elapsedRealtime()));
-            s.append("MY22 最后广播模式 ").append(oldMarker?"旧版对照 30":"二阶实验 20")
-             .append("  带建议名 ").append(namedAdv?"是":"否").append('\n')
-             .append("WCU 访问 ").append(counts.getOrDefault("OUT_PEER_UP",0))
-             .append("  订阅 ").append(counts.getOrDefault("OUT_SUBSCRIBE",0))
-             .append("  有效指令 ").append(counts.getOrDefault("OUT_MY22_REQUEST",0))
-             .append("  未识别指令 ").append(counts.getOrDefault("OUT_RX_INVALID",0)).append('\n');
-        }
         if(verifier!=null)s.append("本机核对 ").append(verifier.checked()).append(" 步  异常 ").append(verifier.failed()?"是":"否").append('\n');
         for(String line:phases)s.append(line).append('\n');
         for(Map.Entry<String,Integer> e:counts.entrySet())s.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
@@ -803,7 +873,8 @@ public final class RelayService extends Service {
     JSONObject view(){
         JSONObject data=new JSONObject();
         try{
-            data.put("fast",running?fast:speedChoice)
+            data.put("g2mGyro",g2mGyro).put("g2mLog",order==2 && brand.equals(sourceOfReport)?String.join("\n",g2mLog):"");
+            data.put("fast",order==3 && (running?fast:speedChoice))
               .put("tps",meter.tps(SystemClock.elapsedRealtime())).put("peakTps",meter.peakTps)
               .put("queued",meter.queued).put("peakQueue",meter.peakQueue)
               .put("submitted",meter.submitted).put("packed",meter.packed())
@@ -812,11 +883,8 @@ public final class RelayService extends Service {
             data.put("brand",brand).put("app",app).put("profile",profile).put("running",running).put("solo",solo)
               .put("phase",phase).put("stage",stage).put("detail",detail).put("outDetail",outDetail)
               .put("alias",alias).put("nameOkay",nameOkay).put("ready",ready).put("battery",level)
-              .put("oldMarker",oldMarker).put("namedAdv",namedAdv).put("myCommands",myCommands)
-              .put("pocketKeep",pocketKeep).put("pocketSeen",wcu.pocketSeen)
-              .put("hasDrop",prefs.contains(LAST_DROP)).put("pocketReady",wcu.pocketReady)
-              .put("pocketMerged",wcu.pocketMerged).put("pocketLive",wcu.pocketLive).put("pocketIdle",wcu.pocketIdle)
-              .put("pocketOff",wcu.pocketOff).put("pocketPaused",wcu.pocketPaused)
+              .put("namedAdv",namedAdv).put("myCommands",myCommands)
+              .put("hasDrop",prefs.contains(LAST_DROP))
               .put("wcuTicket",wcuTarget()?wcu.ticket(generation,revision):"")
               .put("wcuBusy",wcuTarget() && wcu.busy).put("wcuDown",wcuTarget() && wcu.interrupted())
               .put("nameStatus",nameStatus).put("restorable",!leaseActive&&tempName.pending())
@@ -824,16 +892,16 @@ public final class RelayService extends Service {
               .put("checked",verifier==null?-1:verifier.checked()).put("fault",verifier!=null&&verifier.failed())
               .put("turns",turns).put("tx",tx).put("moves",new JSONArray(history)).put("reset",resetMessage)
               .put("recovering",recovering).put("linkMoves",linkMoves).put("ganCommands",ganCommands).put("ganInvalid",ganInvalid)
-              .put("order",order).put("fromPhone",gate.phone).put("localReset",sessionOnly())
+              .put("order",order).put("fromPhone",gate.phone).put("localReset",false)
               .put("ticket",gate.id).put("approval",gate.pending).put("writing",writing).put("note",notice).put("faces",cube==null?"":cube.facelets())
               .put("solved",cube!=null&&cube.solved()).put("lastTest",sourceOfReport!=null);
             JSONArray list=new JSONArray();
             data.put("session",String.valueOf(generation));
             data.put("protocol",motion.protocol).put("hardware",motion.model)
-              .put("poseDescription",motion.description()).put("poseCount",motion.samples)
+              .put("poseDescription",motion.description()).put("poseCount",order==2?poses:motion.samples)
               .put("poseOnline",motion.fresh(SystemClock.elapsedRealtime())).put("poseAngle",motion.angle())
               .put("sensorOn",motion.requested).put("sensorNote",motion.status).put("forwardPose",motion.forwarding)
-              .put("poseSent",motion.sent).put("posePaused",motion.paused);
+              .put("poseSent",order==2?poseTx:motion.sent).put("posePaused",motion.paused);
             if(phase.equals("SCAN")){
                 for(Nearby.Row row:devices.rows.values()){
                     Nearby d=row.model;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package cn.cubebridge.mobile;
 
+import com.example.cubebridge.BridgeProtocol;
+import com.example.cubebridge.G2mReverse;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -48,9 +50,15 @@ public final class Replay {
             String[] id = header.split(" ");
             if (id.length != 5) throw new AssertionError("fixture header");
             String label = id[0];
-            InputCodec codec = new InputCodec(id[1], Integer.parseInt(id[2]), Wire.mac(id[4]),
+            // Compare the beta.13 MY22 adapter against an independent decoder.
+            BridgeProtocol g2m=BridgeProtocol.INSTANCE;
+            G2mReverse adapter=new G2mReverse();
+            adapter.start(true);
+            int generated=0, moves=0;
+            TwoInput fixture="2".equals(id[3])?new TwoInput(false,Wire.mac(id[4]),false):null;
+            InputCodec codec = fixture!=null?null:new InputCodec(id[1], Integer.parseInt(id[2]), Wire.mac(id[4]),
                     false, Integer.parseInt(id[3]));
-            codec.begin();
+            if(fixture!=null)fixture.begin();else codec.begin();
             List<Attitude> samples = new ArrayList<>();
             int received = 0, rejected = 0, startup = 0;
             boolean connected = false;
@@ -60,7 +68,20 @@ public final class Replay {
                 if ("connected".equals(row)) { connected = true; continue; }
                 ++received;
                 try {
-                    InputCodec.Batch b = codec.feed(frame(row));
+                    InputCodec.Batch b = fixture!=null ? fixture.feed(frame(row)) : codec.feed(frame(row));
+                    if(fixture!=null) {
+                        byte[] clear=g2m.moyuDecrypt(frame(row),Wire.mac(id[4]));
+                        List<byte[]> outputs=adapter.fromWcu(clear);
+                        moves+=b.moves.size();
+                        for(byte[] sent:outputs) if((sent[0]&255)==0xec) {
+                            BridgeProtocol.GanQuaternion quat=g2m.parseGanGen4(sent).getQuaternion();
+                            Attitude sample=Attitude.moyu(g2m.makeWcuGyroscope(quat));
+                            if(b.pose==null || sample==null || Math.abs(sample.x-b.pose.x)>6e-5 ||
+                               Math.abs(sample.y-b.pose.y)>6e-5 || Math.abs(sample.z-b.pose.z)>6e-5 ||
+                               Math.abs(sample.w-b.pose.w)>6e-5) throw new AssertionError("G2M gyro conversion");
+                            if(connected)generated++;
+                        }
+                    }
                     if (b.pose != null) {
                         if (connected) samples.add(b.pose);
                         else ++startup;
@@ -76,6 +97,12 @@ public final class Replay {
             while (!"end".equals(row = in.readLine())) {
                 if (expected < samples.size()) worst = Math.max(worst, error(row, samples.get(expected)));
                 ++expected;
+            }
+            if(fixture!=null){
+                System.out.println("G2M reverse: ready="+adapter.getReady()+" converted="+generated+"/"+expected+
+                    " moves="+adapter.getTurns()+"/"+moves);
+                if(!adapter.getReady() || generated!=expected || adapter.getTurns()!=moves)
+                    throw new AssertionError("MY22 replay mismatch");
             }
             boolean ok = rejected == 0 && expected == samples.size() && worst <= 1e-7;
             System.out.printf(Locale.ROOT,"%s %s packets=%d rejected=%d startup=%d poses=%d/%d peak=%.3g%n",

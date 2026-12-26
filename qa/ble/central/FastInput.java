@@ -25,7 +25,7 @@ final class FastInput extends FakeGatt {
         g.gan2=gan&&!two;
         if(qy)g.service.wr=g.service.nt;
         id=InputProfile.fallback(brand,ad.r.name,address);
-        peripheral=two?new TwoWire(brand,id,new Cube(2),70):new OutputCodec(brand,id,new Cube(),70);
+        peripheral=new OutputCodec(brand,id,new Cube(),70);
         reader=new InputCodec(brand,two?4:2,id,false,size);
         g.cb.onConnectionStateChange(g,0,2);
         if(!g.discovered)g.cb.onMtuChanged(g,247,0);
@@ -63,50 +63,6 @@ final class FastInput extends FakeGatt {
         ck(states==2 && moves==2600 && reconnects==0 && !g.closed &&
                 expected.facelets().equals(displayed.facelets()),"lost final turn as absolute state "+brand+size);
         if(gan && size==2)ck(events.contains("GAN251_LAST_QUERY"),"history tried before picture");
-        input.stop();
-    }
-
-    private void overtaken(int sdk,String brand){
-        setup(sdk,brand,2);
-        Cube expected=new Cube(2);
-        for(int i=0;i<22;i++){
-            expected.move(i%3,0);
-            byte[] motion=peripheral.move(i%3,0,i*50L).get(0);
-            if(i==21)g.notify(motion);
-        }
-        ck(g.active!=null && events.contains("RESYNC_START"),"long hole triggers read");
-        byte[] picture=peripheral.snapshot();
-        // Keep turning while the picture is in flight, then deliver the
-        // picture *before* the ATT completion, a common callback order.
-        for(int i=0;i<17;i++){
-            expected.move(i%3,2);
-            g.notify(peripheral.move(i%3,2,1100+i*50L).get(0));
-            Handler.tick(50);
-        }
-        ck(moves==0 && states==1,"unverified moves remain buffered");
-        g.notify(picture);
-        g.done();
-        ck(moves==17 && states==2 && reconnects==0 && !g.closed &&
-                expected.facelets().equals(displayed.facelets()),"stale read caught up from complete suffix");
-        ck(Collections.frequency(events,"RESYNC_OK")==1,"one recovery");
-        g.notify(picture);
-        ck(moves==17 && states==2,"do not replay delayed state twice");
-        input.stop();
-    }
-
-    private void lostLastHistory(int sdk){
-        setup(sdk,"gan",2);
-        g.notify(peripheral.move(1,0,50).get(0));
-        peripheral.move(0,2,100);
-        Handler.tick(1500);
-        answer();
-        Handler.tick(450);
-        ck(g.active!=null && events.contains("GAN251_LAST_QUERY"),"missing final move queried");
-        g.done();
-        g.notify(Wire.gan251(id).encrypt(Pocket.ganRecord(0xd1,3,0x03)));
-        ck(events.contains("GAN251_LAST_OK") && moves==2 && states==1 &&
-                !events.contains("RESYNC_START"),"final U' restored from matching history and ED");
-        ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"correct final picture");
         input.stop();
     }
 
@@ -170,17 +126,10 @@ final class FastInput extends FakeGatt {
     static void test(int sdk){
         for(String brand:Arrays.asList("gan","moyu","qiyi")){
             new FastInput().burst(sdk,brand,3);
-            if(!brand.equals("qiyi")){
-                new FastInput().burst(sdk,brand,2);
-                new FastInput().overtaken(sdk,brand);
-            }
         }
-        new FastInput().lostLastHistory(sdk);
-        new FastInput().declined(sdk,2);
         new FastInput().declined(sdk,3);
-        new FastInput().lateAck(sdk,2);
         new FastInput().lateAck(sdk,3);
         new FastInput().gen4(sdk);
-        System.out.println("API "+sdk+" six input profiles x 2600 moves at 20 TPS, lost finals, overtaken reads and rejected polls OK");
+        System.out.println("API "+sdk+" 3x3 input profiles x 2600 moves at 20 TPS, lost finals, rejected polls OK");
     }
 }

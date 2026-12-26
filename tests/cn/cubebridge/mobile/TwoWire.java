@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** One 24-sticker timeline per virtual 2x2. No edges or 3x3 history. */
+/** Test-only reference writer for historical 2x2 wire fixtures. */
 final class TwoWire implements Frames {
     final boolean gan;
     private final Wire.Codec codec;

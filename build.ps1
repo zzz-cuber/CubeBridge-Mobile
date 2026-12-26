@@ -56,7 +56,7 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.12.apk'
+$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.13.apk'
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")
@@ -67,19 +67,21 @@ try {
   Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt','licenses/G2M-Bridge.txt','licenses/Kotlin-Apache-2.0.txt' -Destination $assets
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('link','-o',"$work\base.apk",'-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work\gen",'-A',$assets,"$work\res.zip")
   $sources=@(Get-ChildItem -Path 'src',"$work\gen" -Recurse -Filter *.java -File | ForEach-Object {$_.FullName})
-  Invoke-BridgeTool "$JdkBin\javac.exe" (@('-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-g:none','-d',"$work\classes",'-classpath',$AndroidJar)+$sources)
-  # A separate native Activity. Do not route G2M through the CubeBridge engines.
+  # Build the G2M worker independently. Java owns the UI, scanner and foreground service.
   $g2m=Join-Path $work 'g2m.jar'
-  Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',($kc -join ';'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-no-jdk','-jvm-target','17','-classpath',"$AndroidJar;$std;$annotations;$work\classes",'-d',$g2m,'g2m/MainActivity.kt','g2m/BridgeProtocol.kt')
+  Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',($kc -join ';'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-no-jdk','-jvm-target','17','-classpath',"$AndroidJar;$std;$annotations",'-d',$g2m,'g2m/G2mSession.kt','g2m/G2mForward.kt','g2m/BridgeProtocol.kt','g2m/G2mReverse.kt','g2m/G2mRadio.kt')
+  Invoke-BridgeTool "$JdkBin\javac.exe" (@('-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-g:none','-d',"$work\classes",'-classpath',"$AndroidJar;$g2m;$std")+$sources)
   if($Test) {
+    Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',($kc -join ';'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-no-jdk','-jvm-target','17','-classpath',"$AndroidJar;$std;$annotations;$g2m",'-d',"$work\reverse-tests.jar",'qa/g2m/ReverseTests.kt')
+    Invoke-BridgeTool "$JdkBin\java.exe" @('-ea','-cp',"$work\reverse-tests.jar;$g2m;$std",'com.example.cubebridge.ReverseTests')
+    $tests=@(Get-ChildItem -Path 'tests' -Filter *.java -File -Recurse)
+    Invoke-BridgeTool "$JdkBin\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-d',"$work\cases",'-classpath',"$work\classes;$g2m;$std;$AndroidJar")+$tests.FullName)
     $qaPath="$work\cases;$work\classes;$g2m;$std;$AndroidJar"
     Invoke-BridgeTool "$JdkBin\javac.exe" @('--release','8','-Xlint:-options','-encoding','UTF-8','-d',"$work\cases",'-classpath',$qaPath,'qa/g2m/G2mTests.java')
     Invoke-BridgeTool "$JdkBin\java.exe" @('-ea','-cp',$qaPath,'cn.cubebridge.mobile.G2mTests')
-    $tests=@(Get-ChildItem -Path 'tests' -Filter *.java -File -Recurse)
-    Invoke-BridgeTool "$JdkBin\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-d',"$work\cases",'-classpath',"$work\classes;$AndroidJar")+$tests.FullName)
     foreach($t in $tests) {
       if($t.Name -like '*Tests.java'){
-        Invoke-BridgeTool "$JdkBin\java.exe" @('-ea','-cp',"$work\cases;$work\classes;$AndroidJar",("cn.cubebridge.mobile."+$t.BaseName))
+        Invoke-BridgeTool "$JdkBin\java.exe" @('-ea','-cp',"$work\cases;$work\classes;$g2m;$std;$AndroidJar",("cn.cubebridge.mobile."+$t.BaseName))
       }
     }
   }

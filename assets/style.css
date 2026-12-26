@@ -23,14 +23,18 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #net{display:grid;gap:4px;grid-template-columns:repeat(4,1fr);width:58%;max-width:222px}.face{display:grid;grid-template-columns:repeat(3,1fr);gap:1.5px;background:#1a304d;border:2px solid #1a304d;border-radius:4px}.face i{border-radius:1.8px;padding-top:100%}
 .stats{color:#596b84;font-size:13px;width:36%}.stats strong{font-weight:710;font-size:26px;color:#1d3456}.stats .link{margin:9px 0 0}#moves{min-height:37px;border-radius:9px;background:#f2f5fa;text-align:center;font-size:14px;letter-spacing:1px;padding:8px;color:#254166;margin-top:12px;overflow-wrap:anywhere}
 .diagnostics .row+.row{margin-top:8px}#health{margin-top:0}.diagnostics details{border-top:1px solid var(--line);font-size:13px;color:#38557b;margin-top:11px;padding-top:12px}.diagnostics p{margin-top:9px}summary{font-weight:520;cursor:pointer}footer{text-align:center;color:#768698;font-size:11.5px;margin:19px 0 0}
-#order{margin-top:16px}#order h2{margin:0}#order .toggle button{font-size:14px;font-weight:620;padding:8px 15px;min-height:39px}#order3{min-width:78px}#order2 span{font-size:11px;font-weight:580;color:#8a470f;background:#fff0d7;border-radius:5px;padding:2px 4px;margin-left:3px}
+#order{margin-top:16px}#order h2{margin:0}#order .toggle button{font-size:14px;font-weight:620;padding:8px 15px;min-height:39px}#order3,#order2{min-width:78px}
 .two .brands{grid-template-columns:repeat(2,minmax(0,1fr))}.two .face{grid-template-columns:repeat(2,1fr)}
+.two #order{margin-top:13px}
+.two h2{margin-top:10px}
+.brands .model{font-weight:500;color:var(--gray);font-size:12px;letter-spacing:0}
+.two .brands button{padding:9px 2px}
+.two .brands svg{margin-bottom:3px}
+.two .brands .name{display:flex;flex-direction:column;align-items:center}
 #syncRow{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);gap:10px}#syncHint{font-size:12px;color:var(--gray)}#sync{flex:none;padding:9px 14px;min-height:42px;font-weight:650;border-radius:10px}#approve .buttons button{padding:10px 5px;font-size:14px}#approve .primary{flex:2}#approve p{color:#784418}
 @media(max-width:375px){main{padding:0 12px 18px}.hero{padding:16px}header{height:69px}.ver{display:none}#drawing{width:79px}.long #drawing{display:none}.steps b{margin:0 6px}.steps{font-size:11px}.brands .pick:after{right:6px;top:6px}.brands{gap:6px}}
 @media(max-width:335px){#drawing{display:none}.hero{padding:13px}#how{font-size:12px}.brands svg{height:29px}.apps button{font-size:14px}.chip{padding:5px 7px}.apps .by{margin-left:7px}.steps span:before{width:5px;height:5px;margin-right:4px}.buttons button{font-size:14px}.stats{width:38%}}
 @media(min-width:500px){.hero{padding:21px 23px 19px}#drawing{width:118px;right:16px}.long #drawing{width:99px}h1{font-size:28px}.steps{margin-top:19px}#how{font-size:14px}.brands button{flex-direction:row;padding:15px 5px}.brands svg{margin:0 9px 0 0}.apps button{padding:13px}.apps svg{margin-right:15px}}
-#myInfo{margin-top:10px;padding-top:8px;border-top:1px solid #dfe7f2}
-#myInfo .link{margin:4px 0 0;min-height:32px}
 #tempName{width:100%;margin-top:10px;padding:10px;border-radius:10px;font-weight:650;font-size:14px}
 #nameStatus{line-height:1.65}
 
@@ -47,22 +51,12 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #angleFill{background:#139674;height:100%;width:0;transition:width .16s linear}
 #aliasCard #tempName{width:100%;padding:11px;border-radius:10px;margin-top:9px;font-weight:650;font-size:14px}
 
-#keepPanel{background:#eef5ff;color:#1d385e;border-radius:10px;padding:12px 13px 4px;margin-top:10px}
-#keepPanel b{font-size:14px}
-#keepPanel .row{gap:6px;flex-wrap:wrap}
-#keepCounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;background:white;border-radius:9px;padding:9px 0;margin:10px 0 7px;font-size:12px;color:#415e84}
-#keepCounts div+div{border-left:1px solid #e0e9f4}
-#keepCounts span{display:block;font-size:17px;color:#1d385e;font-variant-numeric:tabular-nums;line-height:1.4;font-weight:670;overflow-wrap:anywhere}
-#keepPanel .link{margin-left:0}
 #savedDrop{margin-top:12px;border-radius:11px;background:#f2f6fb;padding:12px 12px 2px}
 #dropTitle{font-size:14px}
 #savedDrop p{margin-top:3px}
 .dropActions{display:grid;grid-template-columns:1.3fr 1fr 1fr;margin-top:5px;border-top:1px solid #dbe6f3}
 .dropActions .link{margin:0;min-height:42px;white-space:normal}
 #clearDrop{color:#a23830}
-#keepState{font-size:13px;color:#22569a;text-align:right}
-#keepState.active{color:#006d4d}
-#keepPanel p{font-size:13px;line-height:1.65;color:#3b5373;font-variant-numeric:tabular-nums}
 #speedChoice{padding:10px 14px}
 #speedChoice .toggle button{font-size:14px;font-weight:620;min-width:66px;min-height:40px}
 #speedHint{margin-top:6px}
@@ -79,14 +73,35 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #perfDetail{font-size:12px;color:#456284;margin-top:5px}
 #perfDetail summary{padding:4px 0}
 #perfDetail p{font-size:12px}
-#twoRoutes{padding:13px 14px 11px;margin-top:10px}
-#twoTitle{margin:0 0 1px;font-size:14px;color:#38557b}
-.quickRoute{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 0}
-.quickRoute+.quickRoute{border-top:1px solid #e5eaf2}
-.quickRoute h3{font-size:15px;letter-spacing:0}
-.quickRoute p,.quickRoute small,#experiment{display:block;color:#536983;font-size:12px;margin:2px 0 0;line-height:1.45}
-.quickRoute small b{font-weight:600}
-.quickRoute .unverified{color:#91500c}
-.quickRoute button{width:88px;min-height:44px;padding:6px 4px;border-radius:11px;background:#edf3ff;color:#204fbe;font-size:14px;font-weight:650}
-#experiment{padding-top:9px;border-top:1px solid #e5eaf2;margin:0}
-@media(max-width:355px){#twoRoutes{padding-left:11px;padding-right:11px}.quickRoute{gap:5px}.quickRoute button{width:78px;font-size:13px}}
+#twoTarget{justify-content:flex-start;gap:8px;margin-top:10px;font-size:13px;color:#516786;padding:0 3px}
+#twoTarget b{color:#21426b;font-size:14px}
+#unverified{font-weight:600;color:#8a470f;background:#fff0d7;border-radius:6px;padding:2px 6px;margin-left:auto}
+#twoPanel{padding:10px 14px}
+#gyroRow{gap:10px}
+#gyroHint,#gyroStats{font-size:12px;line-height:1.45;margin-top:3px}
+#gyroStats{color:#365475;font-variant-numeric:tabular-nums}
+#gyroSwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
+#gyroSwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
+#gyroSwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
+#gyroSwitch[aria-checked=true]{color:var(--blue)}
+#gyroSwitch[aria-checked=true] .track{background:var(--blue)}
+#gyroSwitch[aria-checked=true] .track:before{transform:translateX(18px)}
+#twoCredits{margin:11px 0 0;text-align:center;color:#526786;font-size:12px}
+#twoCredits b{font-weight:650;color:#38557b}
+#twoLogs{padding:11px 14px;color:#38557b;font-size:13px}
+#twoLogs summary{padding:3px 0;min-height:30px;font-weight:600}
+#logText{margin:8px 0 0;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fc;color:#314b6d;padding:10px;border-radius:10px;max-height:230px;overflow:auto}
+#clearG2m{min-height:38px}
+.two #state .live.no-net{margin-top:3px}
+.two .no-net .stats{width:100%;display:flex;align-items:center;justify-content:space-between}
+.two #search,.two #state,.two #out{padding:12px 14px}
+.two #rescan,.two #back{min-height:44px}
+.two #launch{margin-top:12px}
+.two #aliasCard h3{font-variant-numeric:tabular-nums}
+@media(min-width:500px){.two .brands button{padding:14px 4px}.two .brands svg{margin:0 11px 0 0;height:39px}}
+@media(max-width:355px){#twoPanel{padding:11px 12px}#gyroRow{gap:6px}#gyroSwitch{gap:5px}#gyroSwitch .track{width:42px}#gyroSwitch[aria-checked=true] .track:before{transform:translateX(15px)}}
+#solveFirst{font-weight:600;color:#8a470f;background:#fff4e2;padding:8px 10px;border-radius:9px;margin-top:9px}
+.two #out #aliasCard{margin-top:6px;border:0;border-radius:0;padding:4px 0 0;border-top:1px solid var(--line)}
+.two #aliasCard .link{min-height:36px}
+.two #nameHint{margin-top:0}
+.two #hint{line-height:1.45}

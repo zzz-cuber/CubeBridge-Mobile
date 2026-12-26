@@ -4,7 +4,7 @@ package cn.cubebridge.mobile;
 
 import java.nio.charset.StandardCharsets;
 
-/** MY22 and GAN 251 UI. Neither model has a 3x3 edge permutation. */
+/** Test-only MY22 and GAN 251 UI protocol vectors. */
 final class Pocket {
     static final String GAN_NAME = "GAN251Ui", MY_NAME = "WCU_MY22";
     private static final String COLORS = "FBUDLR";

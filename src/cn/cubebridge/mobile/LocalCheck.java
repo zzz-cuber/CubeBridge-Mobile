@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package cn.cubebridge.mobile;
 
-// An independent decoder for the selected target profile. No radio objects or
+// An independent three-layer decoder for the selected target profile. No radio objects or
 // callbacks, so this path cannot broadcast, issue a reset or reach the real App.
 final class LocalCheck {
     private final String target;
@@ -18,7 +18,7 @@ final class LocalCheck {
         if(fault)return;
         try{
             sender=Frames.create(target,FIXTURE,source,level);
-            receiver=new InputCodec(target,source.order==2?4:2,FIXTURE,false,source.order);
+            receiver=new InputCodec(target,2,FIXTURE,false);
             mirror=null;
             for(byte[] data:sender.initial(0)){
                 InputCodec.Batch batch=receiver.feed(data);

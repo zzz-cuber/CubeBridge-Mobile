@@ -42,8 +42,9 @@ public final class PocketTests {
         return bytes;
     }
 
-    private static InputCodec input(String brand) {
-        return new InputCodec(brand,4,MAC,false,2);
+    private static TwoInput input(String brand) {
+        if(!"gan".equals(brand) && !"moyu".equals(brand))throw new IllegalArgumentException("2x2 fixture");
+        return new TwoInput("gan".equals(brand),MAC,false);
     }
 
     private static void selection() {
@@ -65,8 +66,13 @@ public final class PocketTests {
         rejects(() -> new TwoWire("qiyi",MAC,new Cube(2),90), "QiYi 2x2 output");
         for(String brand:new String[]{"gan","moyu","qiyi"})
             rejects(() -> new OutputCodec(brand,MAC,new Cube(2),90),"3x3 output cannot accept 2x2 "+brand);
-        for(String brand:new String[]{"gan","moyu"})
-            check(Frames.create(brand,MAC,new Cube(2),90) instanceof TwoWire, "2x2 output factory "+brand);
+        for(String brand:new String[]{"gan","moyu"}){
+            rejects(() -> new InputCodec(brand,4,MAC,false,2), "2x2 in three-layer reader "+brand);
+            rejects(() -> Frames.create(brand,MAC,new Cube(2),90), "2x2 in three-layer output "+brand);
+            LocalCheck local=new LocalCheck(brand);
+            local.seed(new Cube(2),90);
+            check(local.failed() && local.checked()==0,"2x2 bypasses three-layer check "+brand);
+        }
     }
 
     private static void corners() {
@@ -139,7 +145,7 @@ public final class PocketTests {
         check(Arrays.equals(Pocket.myState(new Cube(2),254),hex(MY_HOME)), "MY22 solved bytes");
         check(Arrays.equals(Pocket.myState(Cube.fromPocket(R),255),hex(MY_R)), "MY22 R bytes");
         byte[] home = MY.encrypt(hex(MY_HOME)), six = MY.encrypt(hex(MY_SIX));
-        InputCodec in = input("moyu");
+        TwoInput in = input("moyu");
         check(in.feed(six).moves.isEmpty() && !in.ready(), "MY22 needs baseline");
         Cube actual=in.feed(home).state;
         check(actual.solved() && in.anchor()==254 && in.reset()==null && !in.verifying(),
@@ -174,7 +180,7 @@ public final class PocketTests {
         expected[13]=11;
         check(in.feed(MY.encrypt(expected)).mismatch && !in.ready(), "gap beyond six turns");
 
-        InputCodec conflicting=input("moyu");
+        TwoInput conflicting=input("moyu");
         conflicting.feed(home);
         conflicting.stateRequest();
         byte[] wrong=hex(MY_HOME);
@@ -193,7 +199,7 @@ public final class PocketTests {
     private static final String GAN_R = "ed0e0100850f740a10091a2b3c4d00000000e240";
     private static final String RESET = "d20d05397700000123456789ab00000000000000";
     private static void gan251() {
-        InputCodec in = input("gan");
+        TwoInput in = input("gan");
         List<byte[]> begin=in.begin();
         check(begin.size()==3 && in.reset()==null, "no reset on connect");
         check(Arrays.equals(GAN.decrypt(begin.get(0)),hex("df03000000000000000000000000000000000000")),
@@ -227,7 +233,7 @@ public final class PocketTests {
         check(gap.mismatch && gap.moves.isEmpty() && !in.ready() && in.historyRequest()==null &&
                 in.reset()==null, "251 loss requires fresh baseline");
 
-        InputCodec joined=input("gan");
+        TwoInput joined=input("gan");
         joined.feed(GAN.encrypt(hex(GAN_HOME)));
         byte[] pair=hex("01070a0000000100020107140000000200480d36");
         InputCodec.Batch both=joined.feed(GAN.encrypt(pair));
@@ -236,7 +242,7 @@ public final class PocketTests {
                 "Gen4 multi-record U F prime");
         pair[9]^=1;
         rejects(() -> joined.feed(GAN.encrypt(pair)), "invalid Gen4 CRC");
-        InputCodec alt=input("gan");
+        TwoInput alt=input("gan");
         alt.feed(GAN.encrypt(hex(GAN_HOME)));
         // 0x81 disambiguates the low-direction layout. The next two masks overlap
         // with ordinary F and R on a different connection.
@@ -252,11 +258,11 @@ public final class PocketTests {
             InputCodec.Move step=alt.feed(GAN.encrypt(hex(alternative[i]))).moves.get(0);
             check(step.face==axes[i] && step.turn==directions[i], "alternate packing "+i);
         }
-        InputCodec fresh=input("gan");
+        TwoInput fresh=input("gan");
         fresh.feed(GAN.encrypt(hex(GAN_R)));
         InputCodec.Move standard=fresh.feed(GAN.encrypt(hex(alternative[1]))).moves.get(0);
         check(standard.face==2 && standard.turn==0, "new session resets the packing choice");
-        InputCodec half=input("gan");
+        TwoInput half=input("gan");
         half.feed(GAN.encrypt(hex(GAN_HOME)));
         InputCodec.Batch twice=half.feed(GAN.encrypt(hex("01070a0000000100a00000000000000000009448")));
         check(twice.moves.size()==2 && half.anchor()==1, "one half turn advances one serial");
@@ -267,7 +273,7 @@ public final class PocketTests {
         for (String brand : new String[]{"gan","moyu"}) {
             boolean gan="gan".equals(brand);
             int mask=gan ? 65535 : 255;
-            InputCodec in=input(brand);
+            TwoInput in=input(brand);
             Cube real=new Cube(2);
             byte[] before=gan ? GAN.encrypt(Pocket.ganState(real,mask-1)) :
                     MY.encrypt(Pocket.myState(real,mask-1));
@@ -278,7 +284,7 @@ public final class PocketTests {
             jump[13]=5;
             InputCodec.Batch gap=in.feed(gan ? GAN.encrypt(Pocket.ganMove(1,0,5,20)) : MY.encrypt(jump));
             check(gap.mismatch && gap.moves.isEmpty(),"gap across counter wrap "+brand);
-            in.reanchorPocket();
+            in.reanchor();
             in.stateRequest();
             check(in.feed(before).state==null && !in.ready(),"stale state during recovery "+brand);
             byte[] atFive=gan ? GAN.encrypt(Pocket.ganState(real,5)) : MY.encrypt(Pocket.myState(real,5));
@@ -301,7 +307,7 @@ public final class PocketTests {
     }
 
     private static void resets() {
-        InputCodec gan=input("gan");
+        TwoInput gan=input("gan");
         byte[] current=GAN.encrypt(hex(GAN_R)), solved=GAN.encrypt(hex(GAN_HOME));
         gan.feed(current);
         byte[] request=gan.reset();
@@ -314,7 +320,7 @@ public final class PocketTests {
         InputCodec.Batch verified=gan.feed(solved);
         check(verified.resetConfirmed && verified.state.solved() && !gan.verifying(), "verified 251 reset");
         check(!gan.feed(solved).resetConfirmed, "single confirmation");
-        InputCodec failed=input("gan");
+        TwoInput failed=input("gan");
         failed.feed(current);
         failed.reset();
         rejects(() -> failed.feed(GAN.encrypt(hex("d20100000000000000000000000000000000754b"))),
@@ -353,7 +359,7 @@ public final class PocketTests {
         return MY.encrypt(raw);
     }
 
-    private static Cube connect(TwoWire sender, InputCodec receiver) {
+    private static Cube connect(TwoWire sender, TwoInput receiver) {
         List<byte[]> requests=receiver.begin(), replies=sender.initial(0);
         check(requests.size()==3 && replies.size()==3,"info, state and power");
         int[] requestsExpected=sender.gan?new int[]{0xdf,0xdd,0xdd}:new int[]{0xa1,0xa3,0xa4};
@@ -382,12 +388,10 @@ public final class PocketTests {
     private static int bridge(String from, String to) {
         Cube actual=Cube.fromPocket(R);
         TwoWire cube=new TwoWire(from,MAC,actual,84);
-        InputCodec source=input(from);
+        TwoInput source=input(from);
         TwoWire phone=new TwoWire(to,MAC,connect(cube,source),84);
-        InputCodec app=input(to);
+        TwoInput app=input(to);
         Cube shown=connect(phone,app);
-        LocalCheck local=new LocalCheck(to);
-        local.seed(actual,84);
         int emitted=0;
         Random random=new Random(222);
         for (int i=0;i<360;i++) {
@@ -396,11 +400,9 @@ public final class PocketTests {
                 app=input(to);
                 shown=connect(phone,app);
                 check(actual.facelets().equals(shown.facelets()), "state on reconnect");
-                local.seed(actual,84);
             }
             int face=random.nextInt(3), turn=random.nextInt(3);
             actual.move(face,turn);
-            local.verify(face,turn,41L*i,actual);
             for (byte[] wire : cube.move(face,turn,41L*i)) {
                 InputCodec.Batch received=source.feed(wire);
                 check(!received.mismatch && received.moves.size()==1, "physical notification");
@@ -418,7 +420,7 @@ public final class PocketTests {
             check(actual.facelets().equals(shown.facelets()) && current.state!=null &&
                     actual.facelets().equals(current.state.facelets()) && actual.solved()==current.state.solved(),
                     "state mismatch "+from+" to "+to+" at "+i);
-            check(!local.failed() && local.checked()==emitted, "local check "+i);
+            check(app.anchor()==(emitted & (phone.gan?65535:255)), "fixture serial "+i);
         }
         app.stateRequest();
         check(app.feed(phone.snapshot()).state.facelets().equals(actual.facelets()), "final readback");
@@ -433,7 +435,7 @@ public final class PocketTests {
         recovery();
         resets();
         int turns=bridge("gan","moyu")+bridge("moyu","gan");
-        System.out.println("PocketTests PASS: "+checks+" checks, "+turns+" translated quarter turns, "+
+        System.out.println("PocketTests PASS: "+checks+" checks, "+turns+" reference fixture quarter turns, "+
                 "both directions, 24 orientations, local calibration, counter wrap, loss, reset and reconnect");
     }
 }

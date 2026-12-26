@@ -3,15 +3,34 @@
 # 2077416d6c828ec926dee424cf1bbfe4c0f25a47. No network access or capture extraction.
 param(
   [Parameter(Mandatory=$true)][string]$Zip,
-  [string]$JdkBin="$env:JAVA_HOME\bin"
+  [string]$JdkBin="$env:JAVA_HOME\bin",
+  [string]$AndroidJar="$env:ANDROID_HOME\platforms\android-35\android.jar",
+  [string]$KotlinCache="$env:LOCALAPPDATA\CubeBridgeBuild\kotlin-2.0.21"
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $source=Join-Path $PSScriptRoot '../../src/cn/cubebridge/mobile'
 $work=Join-Path ([IO.Path]::GetTempPath()) ('cb-gyro-'+[guid]::NewGuid().ToString('N'))
-$files=@('Wire','Cube','Pocket','Attitude','InputProfile','InputCodec','TwoInput') |
+$root=(Resolve-Path "$PSScriptRoot\..\..").Path
+$null=New-Item -ItemType Directory -Path $work
+$std="$KotlinCache\kotlin-stdlib-2.0.21.jar"
+$annotations="$KotlinCache\annotations-13.0.jar"
+$jars=foreach($row in Get-Content "$root\g2m\dependencies.txt"){
+    if($row -notmatch '^([a-f0-9]{64})  ([a-zA-Z0-9_./-]+\.jar)$'){throw "Invalid Kotlin dependency"}
+    $file=Join-Path $KotlinCache ([IO.Path]::GetFileName($Matches[2]))
+    if((Get-FileHash $file -Algorithm SHA256).Hash -ne $Matches[1]){throw "Kotlin dependency digest mismatch"}
+    $file
+}
+$engineFiles=@('BridgeProtocol','G2mReverse') |
+  ForEach-Object { "$root\g2m\$_.kt" }
+& "$JdkBin\java.exe" -cp ($jars -join ';') org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -no-jdk -jvm-target 17 -classpath "$AndroidJar;$std;$annotations" -d "$work\engine.jar" $engineFiles
+if($LASTEXITCODE -ne 0){throw 'G2M Kotlin compile failed'}
+$cp="$work\engine.jar;$std"
+$files=@('Wire','Cube','Attitude','InputProfile','InputCodec') |
   ForEach-Object { Join-Path $source "$_.java" }
-& "$JdkBin/javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -d $work $files (Join-Path $PSScriptRoot 'Replay.java')
+$fixturePath=Join-Path $PSScriptRoot '../../tests/cn/cubebridge/mobile'
+$files+=@((Join-Path $fixturePath 'Pocket.java'),(Join-Path $fixturePath 'TwoInput.java'))
+& "$JdkBin/javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -classpath $cp -d $work $files (Join-Path $PSScriptRoot 'Replay.java')
 if ($LASTEXITCODE) { throw 'Replay compilation failed' }
 
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Zip).Path)
@@ -71,7 +90,7 @@ try {
     }
     $lines.Add('end')
   }
-  $lines | & "$JdkBin/java.exe" -ea -cp $work cn.cubebridge.mobile.Replay
+  $lines | & "$JdkBin/java.exe" -ea -cp "$work;$cp" cn.cubebridge.mobile.Replay
   if ($LASTEXITCODE) { throw 'Gyro replay failed' }
 } finally {
   $archive.Dispose()

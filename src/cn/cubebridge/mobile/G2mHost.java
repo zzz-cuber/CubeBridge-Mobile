@@ -1,56 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package cn.cubebridge.mobile;
 
-import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
-import android.widget.Toast;
+import java.util.Locale;
 
-/** Host-only lifecycle boundary. G2M does not share the CubeBridge input/output pipeline. */
-public final class G2mHost {
-    private static final G2mGate gate=new G2mGate();
+/** G2M Bridge V1.1 by hjleva. Keep its virtual WCU ID on upgrade. */
+final class G2mHost {
     private static final String ORIGINAL="originalBluetoothName";
-    private static final Handler main=new Handler(Looper.getMainLooper());
-    private static final Runnable cancel=gate::cancel;
     private G2mHost(){}
 
-    static boolean busy(){return gate.unavailable(SystemClock.elapsedRealtime());}
-
-    static void launch(Activity host){
-        if(!gate.request(SystemClock.elapsedRealtime()))return;
-        try{
-            main.postDelayed(cancel,10000);
-            host.startActivity(new Intent().setClassName(host,"com.example.cubebridge.MainActivity"));
-        }catch(RuntimeException ex){
-            main.removeCallbacks(cancel);gate.cancel();
-            throw ex;
+    static byte[] identity(Context context, boolean ganInput){
+        SharedPreferences prefs=context.getSharedPreferences("bridge",Context.MODE_PRIVATE);
+        String key=ganInput?"mac":"gan251";
+        String old=prefs.getString(key,"");
+        if(old!=null && old.matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"))return Wire.mac(old);
+        byte[] mac=new byte[6];
+        new java.security.SecureRandom().nextBytes(mac);
+        mac[0]=ganInput?(byte)((mac[0]&0xfc)|2):(byte)(mac[0]|0xc0);
+        StringBuilder hex=new StringBuilder();
+        for(byte b:mac){
+            if(hex.length()>0)hex.append(':');
+            hex.append(String.format(Locale.ROOT,"%02X",b&255));
         }
+        prefs.edit().putString(key,hex.toString()).apply();
+        return mac;
     }
-    public static boolean attach(Activity owner){
-        if(!gate.attach(owner))return false;
-        main.removeCallbacks(cancel);
-        if(!"ON".equals(RelayService.capability(owner))){
-            Toast.makeText(owner,"请确认蓝牙和附近设备权限后重新进入。",Toast.LENGTH_LONG).show();
-            gate.detach(owner,SystemClock.elapsedRealtime());
-            return false;
-        }
-        return true;
-    }
-    public static boolean owns(Activity owner){return gate.owns(owner);}
-    public static void detach(Activity owner){
-        if(!gate.owns(owner))return;
-        gate.detach(owner,SystemClock.elapsedRealtime());
-        final Context app=owner.getApplicationContext();
-        main.postDelayed(()->{
-            if(!busy() && !restoreName(app))
-                Toast.makeText(app,"G2M 尚未确认蓝牙名已恢复。请检查蓝牙名称和附近设备权限。",Toast.LENGTH_LONG).show();
-        },1200);
+    static String alias(byte[] id,boolean ganInput){
+        return (ganInput?"WCU_MY22_":"GAN251Ui_")+String.format(Locale.ROOT,"%02X%02X",id[4]&255,id[5]&255);
     }
     // Upstream stores the adapter name and its own six-byte virtual ID in this private file.
     // Keep the backup if the platform is still applying the asynchronous rename. Do not

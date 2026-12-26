@@ -24,7 +24,12 @@ public class MotionTests {
         byte[] id={1,2,3,4,5,6};
         InputCodec gen4=new InputCodec("gan",4,id,false,3,false);
         Wire.Codec gw=Wire.gan(id,false);
-        byte[] n=Pocket.ganRecord(0xfc,0,71,65,78,105,52);
+        byte[] n=new byte[20];
+        byte[] header={(byte)0xfc,6,0,71,65,78,105,52};
+        System.arraycopy(header,0,n,0,header.length);
+        int crc=Wire.ccitt(n,0,18);
+        n[18]=(byte)crc;
+        n[19]=(byte)(crc>>>8);
         verify("GANi4".equals(gen4.feed(gw.encrypt(n)).hardware));
         byte[] name=new byte[20];name[0]=0x50;
         name[5]=71;name[6]=65;name[7]=78;

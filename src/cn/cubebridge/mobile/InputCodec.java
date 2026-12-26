@@ -7,11 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * Three-layer wire decoder and shared typed events. Legacy callers and test
- * readers with order==2 delegate to the strict TwoInput reader. Actual BLE
- * traffic on a two-layer connection goes directly to TwoCentral/TwoInput.
- */
+/** Three-layer wire decoder and shared typed events. */
 final class InputCodec {
     static final class DeviceDisconnect extends IllegalStateException {}
     static final class Move {
@@ -47,7 +43,6 @@ final class InputCodec {
     private static final long U32 = 0xffffffffL;
 
     private final boolean moyu, qiyi, stream;
-    private final TwoInput two;
     private final int gen;
     private final byte[] mac;
     private final Wire.Codec wire;
@@ -69,40 +64,33 @@ final class InputCodec {
     }
 
     InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order,boolean live) {
-        boolean pocket = order == 2;
-        stream=live && !pocket;
-        require(InputProfile.route(order,brand,brand) && (!pocket || !"gan".equals(brand) || generation==4));
+        stream=live;
+        require(order==3 && InputProfile.route(order,brand,brand));
         require(displayMac != null && displayMac.length == 6);
         mac = displayMac.clone();
         moyu = "moyu".equals(brand);
         qiyi = "qiyi".equals(brand);
         require(moyu || qiyi || ("gan".equals(brand) && generation >= 2 && generation <= 4));
         gen = (moyu || qiyi) ? 0 : generation;
-        two = pocket ? new TwoInput(!moyu,mac,false) : null;
-        wire = qiyi || pocket ? null : moyu ? Wire.moyu(mac) : Wire.gan(mac, ai);
+        wire = qiyi ? null : moyu ? Wire.moyu(mac) : Wire.gan(mac, ai);
     }
 
     private static void require(boolean valid) {
         if (!valid) throw new IllegalArgumentException("invalid frame");
     }
 
-    boolean ready() { return two!=null ? two.ready() : !discarded && shadow != null; }
-    boolean verifying() { return two!=null ? two.verifying() : resetPending; }
-    int battery() { return two!=null ? two.battery() : battery; }
-    int anchor() { return two!=null ? two.anchor() : serial; }
-    boolean missing() { return two!=null ? two.missing() : pending != 0; }
+    boolean ready() { return !discarded && shadow != null; }
+    boolean verifying() { return resetPending; }
+    int battery() { return battery; }
+    int anchor() { return serial; }
+    boolean missing() { return pending != 0; }
 
     // Reject snapshots predating the newest known turn, even across wrap.
     private int floor = -1;
     private void observe(int seq) {
         if (floor<0 || ((seq-floor)&255) < 128) floor=seq;
     }
-    void reanchorPocket() {
-        require(two!=null);
-        two.reanchor();
-    }
     void reanchor() {
-        if(two!=null){two.reanchor();return;}
         require(stream && !qiyi && !resetPending);
         if (serial>=0) observe((serial+pending)&255);
         if (ahead!=null) observe(aheadSeq);
@@ -125,7 +113,6 @@ final class InputCodec {
     }
 
     List<byte[]> begin() {
-        if(two!=null)return two.begin();
         List<byte[]> out = new ArrayList<>();
         if (qiyi) {
             byte[] hello = {0,0x6b,1,0,0,0x22,6,0,2,8,0,0,0,0,0,0,0};
@@ -140,7 +127,6 @@ final class InputCodec {
     }
 
     byte[] stateRequest() {
-        if(two!=null)return two.stateRequest();
         stateWanted = true;
         if (resetPending) readAfterReset = true;
         if (qiyi) return Wire.qySeal(new byte[]{5,5,5,5,5});
@@ -148,14 +134,12 @@ final class InputCodec {
     }
 
     byte[] batteryRequest() {
-        if(two!=null)return two.batteryRequest();
         if (qiyi) return stateRequest();
         return moyu ? myCommand(0xa4) : ganCommand(BATTERY);
     }
 
     /** Only the caller's explicit, confirmed reset may request a physical write. */
     byte[] reset() {
-        if(two!=null)return two.reset();
         if (!ready() || resetPending || missing()) return null;
         resetPending = true;
         readAfterReset = stateWanted = false;
@@ -178,13 +162,12 @@ final class InputCodec {
     }
 
     byte[] historyRequest() {
-        if(two!=null)return two.historyRequest();
         return pending == 0 || resetPending ? null : ganCommand(HISTORY);
     }
 
     // MoYu's AC command only changes the stream, not the cube's facelets.
     byte[] requestGyro(boolean enable) {
-        if(!moyu || two!=null || !ready() || resetPending) return null;
+        if(!moyu || !ready() || resetPending) return null;
         byte[] request=new byte[20];
         request[0]=(byte)0xac;
         request[2]=(byte)(enable?1:0);
@@ -221,7 +204,6 @@ final class InputCodec {
     }
 
     Batch feed(byte[] packet) {
-        if(two!=null)return two.feed(packet);
         require(!discarded && packet != null && packet.length >= 16 && packet.length <= 96);
         Batch out = new Batch();
         if (qiyi) {
@@ -351,7 +333,7 @@ final class InputCodec {
         }
         return state;
     }
-    boolean waitingForTurn() { return two!=null ? two.waitingForTurn() : ahead != null; }
+    boolean waitingForTurn() { return ahead != null; }
     private void checkAhead(Batch b) {
         if (ahead!=null && serial==aheadSeq) {
             if (!shadow.facelets().equals(ahead.facelets())) b.mismatch=true;

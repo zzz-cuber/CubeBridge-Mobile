@@ -5,7 +5,7 @@ package cn.cubebridge.mobile;
 import java.util.Arrays;
 import java.util.List;
 
-/** Per-connection 2x2 input. No 3x3 edges, history table or counter truncation. */
+/** Test-only reference reader for historical 2x2 wire fixtures. */
 final class TwoInput {
     private final boolean gan, live;
     private final int mask;

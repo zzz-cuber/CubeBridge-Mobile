@@ -59,7 +59,7 @@ final class InputProfile {
     static String classify(String name, int order) {
         if (name==null) return "";
         String model=name.trim().toUpperCase(Locale.ROOT);
-        if (model.startsWith("GAN251UI") || model.startsWith("GANIC251"))
+        if (model.startsWith("GAN251") || model.startsWith("GANIC251"))
             return order==2 ? "gan" : "";
         if (order == 2) return model.matches("WCU_MY22(?:_.*)?") ? "moyu" : "";
         if (order != 3) return "";

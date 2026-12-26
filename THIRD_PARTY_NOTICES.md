@@ -2,15 +2,13 @@
 
 **CubeBridge Mobile Android 版移植与开发：z的三次方**（GitHub 账号 zzz-cuber）
 
-本次更新将 G2M 入口限定在二阶页面，为威魄 V5 AI 转魔方星球增加独立搜索按钮，并显示二阶 GAN 端的通知和有效指令统计。该方向使用 CubeBridge 的二阶转译功能。三阶页面维持常规转译。
+本版将经授权的 **G2M Bridge V1.1** 用于二阶转译。原作者 **hjleva**，来自 [hjleva/G2M-Bridge](https://github.com/hjleva/G2M-Bridge/tree/d0496d137f6bde7da33d2f322a49b163c7f985f7)。CubeBridge Mobile 界面整合及魔域二阶转 GAN 的反向适配由 **z的三次方** 完成。
 
-本版包含经授权集成的独立模块 **G2M Bridge V1.1**。原作者 **hjleva**，来自 [hjleva/G2M-Bridge](https://github.com/hjleva/G2M-Bridge/tree/d0496d137f6bde7da33d2f322a49b163c7f985f7)。CubeBridge Mobile 集成者为 z的三次方。
-
-g2m/BridgeProtocol.kt 保留原文件。g2m/MainActivity.kt 的集成改动包括标题、版本、原作者标注、页面互斥、退出清理和系统蓝牙名称恢复。独立模块继续使用上游的型号识别、转动、姿态、状态应答和通知发送流程。原作者说明见 g2m/README.upstream.md，集成说明见 licenses/G2M-Bridge.txt。
+g2m/BridgeProtocol.kt 保留上游原文件。G2mForward.kt 从原程序提取 GAN 251 UI 转 WCU 的处理流程，接入主界面选择列表、独立蓝牙线程、姿态开关、图案读取及转动历史处理。G2mSession.kt 负责会话和方向选择。G2mReverse.kt、G2mRadio.kt 在 G2M 基础上实现反向协议和双端蓝牙收发。原作者说明见 g2m/README.upstream.md，集成说明见 licenses/G2M-Bridge.txt。
 
 原作者授权本次集成。请遵循原作者的非商业学习研究用途说明。对其他项目的授权范围请直接与原作者确认。CubeBridge 主程序的许可声明不代表原作者为 G2M 另行作出通用许可。
 
-本版为 0.2.0-beta.12 测试版（构建 15）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
+本版为 0.2.0-beta.13 测试版（构建 16）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
 
 欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 
@@ -24,7 +22,7 @@ CubeBridge 主程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权
 
 ## 二阶互操作资料与修改说明
 
-本次 Android 版新增独立的二阶角块状态、MY22 与 GAN 251 UI 输入及虚拟输出、两条单机回放路径、复原确认和会话校准。下列资料用于实现互操作与测试。
+旧版二阶编解码器只作为独立的测试样本，不随 APK 分发。下列资料用于实现互操作与测试。
 
 - [smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth/tree/2077416d6c828ec926dee424cf1bbfe4c0f25a47) 的 MY22 状态、历史及公开回放，GAN 251 UI 配置和校验向量。保留 [MIT 声明](licenses/smartcube-web-bluetooth.txt)。
 - [gan2x2ui](https://github.com/thomaslekieffre/gan2x2ui/blob/4024e8d2367ec36f4830293c5d8f861b72dc42cb/docs/PROTOCOL.en.md) 的 GAN 251 UI 设备说明、指令和三轴限制。保留 [MIT 声明](licenses/gan2x2ui.txt)。
