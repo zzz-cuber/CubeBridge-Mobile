@@ -8,7 +8,7 @@ g2m/BridgeProtocol.kt 保留上游原文件。G2mForward.kt 从原程序提取 G
 
 原作者授权本次集成。请遵循原作者的非商业学习研究用途说明。对其他项目的授权范围请直接与原作者确认。CubeBridge 主程序的许可声明不代表原作者为 G2M 另行作出通用许可。
 
-本版为 0.2.0-beta.13 测试版（构建 16）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
+本版为 0.2.0-beta.14 测试版（构建 17）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
 
 欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 
@@ -24,7 +24,7 @@ CubeBridge 主程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权
 
 旧版二阶编解码器只作为独立的测试样本，不随 APK 分发。下列资料用于实现互操作与测试。
 
-- [smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth/tree/2077416d6c828ec926dee424cf1bbfe4c0f25a47) 的 MY22 状态、历史及公开回放，GAN 251 UI 配置和校验向量。保留 [MIT 声明](licenses/smartcube-web-bluetooth.txt)。
+- [smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth/tree/2077416d6c828ec926dee424cf1bbfe4c0f25a47) 的 MY22 状态、历史及公开回放，GAN 251 UI 配置和校验向量。本版另参考该项目的奇艺 SC 与 GAN i4 公开数据，新增三阶 Gen4 兼容方案及测试。保留 [MIT 声明](licenses/smartcube-web-bluetooth.txt)。
 - [gan2x2ui](https://github.com/thomaslekieffre/gan2x2ui/blob/4024e8d2367ec36f4830293c5d8f861b72dc42cb/docs/PROTOCOL.en.md) 的 GAN 251 UI 设备说明、指令和三轴限制。保留 [MIT 声明](licenses/gan2x2ui.txt)。
 - [csTimer](https://github.com/cs0x7f/cstimer/pull/551) 的设备识别与动作处理讨论，以及 [gan-sdk-ts 的 Gen4 文档](https://github.com/vo0ov/gan-sdk-ts/blob/41ead2a5c5e2f07b2e1d9f907716be4435fbaff4/docs/cube-protocols.md#L227-L275) 用于核对报文结构。打包时不包含这些项目的应用、设备录制或运行库。
 

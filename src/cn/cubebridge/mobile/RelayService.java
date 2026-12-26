@@ -24,7 +24,36 @@ public final class RelayService extends Service {
     private HandlerThread radioThread;
     private Handler radio;
     private TurnMeter meter=new TurnMeter();
-    private boolean speedChoice,fast;
+    private boolean speedChoice,fast,qiyiFour;
+    private boolean ganStateSent,ganStateAsked;
+    private int ganBadLength,ganSyncs;
+    private long lastGanSync;
+    private boolean scTarget(){
+        return order==3 && "qiyi".equals(brand) && "gan".equals(app);
+    }
+    private boolean scFour(){return scTarget() && qiyiFour;}
+    private String outputProfile(){return scFour()?"G4":profile;}
+    void scMode(boolean enabled){
+        if(running || !scTarget() || qiyiFour==enabled)return;
+        qiyiFour=enabled;
+        prefs.edit().putBoolean("scFour",enabled).apply();
+        alias="";
+        changedNow();
+    }
+    // Read-only correction of the virtual state. No physical write or
+    // calibration. Don't push a stale snapshot into an active sequence.
+    boolean syncGan(String session){
+        long now=SystemClock.elapsedRealtime();
+        if(!scTarget() || !motionAllowed(session) || solo || output==null ||
+                !"SUBSCRIBED".equals(stage) || cube==null || !ganStateSent ||
+                meter.queued!=0 || now-lastTurn<350 || now-lastGanSync<1500)return false;
+        lastGanSync=now;
+        ++ganSyncs;
+        trace("OUT_GAN_MANUAL_STATE");
+        output.state(cube.copy(),level);
+        changedNow();
+        return true;
+    }
     private Handler radioHandler(){
         if(radio==null){
             radioThread=new HandlerThread("CubeBridge-GATT");
@@ -122,6 +151,7 @@ public final class RelayService extends Service {
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
         speedChoice=prefs.getBoolean("speed",false);
+        qiyiFour=prefs.getBoolean("scFour",false);
         prepareTemporaryName();
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
         // One-time landing for clean installs and upgrades. A live service is
@@ -282,12 +312,15 @@ public final class RelayService extends Service {
     private void deviceReset(){
         meter=new TurnMeter();wcu=new WcuLink();myCommands=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
+        ganStateAsked=ganStateSent=false;
+        ganBadLength=ganSyncs=0;lastGanSync=0;
         turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();writing=recovering=false;rawCube=baseline=null;
     }
     private void prepareMode(boolean local) {
-        solo=local;fast=order==3 && !local && speedChoice;
-        verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app):null;
-        reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":local||!app.equals("moyu")?"":profile;
+        solo=local;fast=order==3 && !local && speedChoice && !scFour();
+        verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,scFour()):null;
+        reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":app.equals("gan")&&!brand.equals(app)?
+                (scFour()?"GAN Gen4 (i4)":"GAN Gen2 (iCarry)"):local||!app.equals("moyu")?"":profile;
     }
     private int pendingStops;
     private G2mSession g2m;
@@ -589,7 +622,7 @@ public final class RelayService extends Service {
 
     private void proposeName(){
         try{
-            alias=order==2?twoName():port(nullListener()).suggestedName(app,profile);
+            alias=order==2?twoName():port(nullListener()).suggestedName(app,outputProfile());
             BluetoothManager m=getSystemService(BluetoothManager.class);
             nameOkay=alias.equals(m.getAdapter().getName());
         }catch(RuntimeException ignored){nameOkay=false;}
@@ -601,7 +634,7 @@ public final class RelayService extends Service {
         };
     }
     String previewName(){
-        if(alias.isEmpty())alias=order==2?twoName():port(nullListener()).suggestedName(app,profile);
+        if(alias.isEmpty())alias=order==2?twoName():port(nullListener()).suggestedName(app,outputProfile());
         return alias;
     }
     private void openOutput(){
@@ -670,7 +703,16 @@ public final class RelayService extends Service {
                         trace("OUT_"+e);
                     }
                     if("SUBSCRIBE".equals(e)){myCommands=0;if(wcuTarget())trace("OUT_SUBSCRIBE");}
-                    if("SUBSCRIBE".equals(e))linkMoves=ganCommands=ganInvalid=0;
+                    if("SUBSCRIBE".equals(e)){
+                        linkMoves=ganCommands=ganInvalid=0;
+                        ganStateSent=ganStateAsked=false;
+                        ganSyncs=0;
+                        if("gan".equals(app))trace("OUT_GAN_SUBSCRIBE");
+                    }
+                    if("GAN_STATE_TX".equals(e)){ganStateSent=true;trace("OUT_GAN_STATE_TX");}
+                    if("GAN_STATE_QUERY".equals(e) && !ganStateAsked){ganStateAsked=true;trace("OUT_GAN_STATE_QUERY");}
+                    if("GAN_BAD_LENGTH".equals(e) && ++ganBadLength==1)trace("OUT_GAN_BAD_LENGTH");
+                    if("GAN_BASELINE".equals(e))trace("OUT_GAN_BASELINE");
                     if("MOVE_TX".equals(e) && ++linkMoves==1)trace("OUT_FIRST_MOVE_TX");
                     if("GAN_REQUEST".equals(e) && ++ganCommands==1)trace("OUT_FIRST_GAN_REQUEST");
                     if("RX_INVALID".equals(e) && ++ganInvalid==1)trace("OUT_FIRST_RX_INVALID");
@@ -692,9 +734,9 @@ public final class RelayService extends Service {
                     requestState(false);
                 }
             });
-            alias=output.suggestedName(app,profile);
+            alias=output.suggestedName(app,outputProfile());
             nameOkay=alias.equals(getSystemService(BluetoothManager.class).getAdapter().getName());
-            output.start(app,profile,cube.copy(),level);
+            output.start(app,outputProfile(),cube.copy(),level);
         }catch(RuntimeException e){closeOutput();stage="ERROR";outDetail="广播未能启动，请核对权限与手机支持情况。";}
         changed();
     }
@@ -834,7 +876,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.13 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.14 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -858,6 +900,14 @@ public final class RelayService extends Service {
             if("gan".equals(targetOfReport))s.append("GAN 有效指令 ").append(ganCommands)
                     .append("  未识别指令 ").append(ganInvalid).append('\n');
         }
+        if("gan".equals(targetOfReport)){
+            s.append("GAN 订阅 ").append(counts.getOrDefault("OUT_SUBSCRIBE",0))
+             .append(" 次  长度异常 ").append(ganBadLength).append(" 次");
+            if(seenPhone)s.append("  最近订阅收到图案查询 ").append(ganStateAsked?"是":"否")
+             .append("  初始图案回执 ").append(ganStateSent?"有":"无")
+             .append("  手动补发请求 ").append(ganSyncs).append(" 次");
+            s.append('\n');
+        }
         if("moyu".equals(targetOfReport)){
             s.append(wcu.summary()).append("系统未受理通知 ").append(counts.getOrDefault("OUT_TX_REJECT",0))
               .append(" 次，回调较慢 ").append(counts.getOrDefault("OUT_TX_SLOW",0))
@@ -874,7 +924,9 @@ public final class RelayService extends Service {
         JSONObject data=new JSONObject();
         try{
             data.put("g2mGyro",g2mGyro).put("g2mLog",order==2 && brand.equals(sourceOfReport)?String.join("\n",g2mLog):"");
-            data.put("fast",order==3 && (running?fast:speedChoice))
+            data.put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
+              .put("ganBadLength",ganBadLength)
+              .put("fast",order==3 && !scFour() && (running?fast:speedChoice))
               .put("tps",meter.tps(SystemClock.elapsedRealtime())).put("peakTps",meter.peakTps)
               .put("queued",meter.queued).put("peakQueue",meter.peakQueue)
               .put("submitted",meter.submitted).put("packed",meter.packed())

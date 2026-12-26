@@ -51,7 +51,9 @@ public final class OutputTests {
                 model.move(face,step);
                 n++;
                 moves[n]=face*2+step/2;
-                times[n]=n==1 || j!=0 ? 0 : 307;
+                // A strictly positive interval keeps a same-time second quarter
+                // turn valid on Gen2. Preserve measured intervals otherwise.
+                times[n]=n==1 || j!=0 ? 1 : 307;
                 byte[] f=wire.decrypt(frames.get(j));
                 check(Wire.get(f,0,4)==2 && Wire.get(f,4,8)==(n&255),"GAN frame and wrap");
                 for (int k=0;k<Math.min(n,7);k++) {

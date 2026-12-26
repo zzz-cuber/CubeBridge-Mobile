@@ -41,10 +41,10 @@ public final class TemporaryNameTests {
         Phone p=new Phone();
         TemporaryName t=new TemporaryName(p);
         assert !t.pending() && !t.applied() && t.restore();
-        for (String bad:new String[]{null,"","WCU_MY33_AB09","QY-QYSC-S-123","GAN251Ui_FFFFx","WCU_MY22_123",
+        for (String bad:new String[]{null,"","GANi4_A","GANi4_A71X","WCU_MY33_AB09","QY-QYSC-S-123","GAN251Ui_FFFFx","WCU_MY22_123",
                 "WCU_MY22_G123","WCU_MY22_12345","WCU_MY22_1234\n"," WCU_MY22_1234"})
             assert !t.begin(bad);
-        for(String n:new String[]{"QY-QYSC-S-123F","WCU_MY32_AB09","GAN251Ui_AB09","GAN356iCarry"}){
+        for(String n:new String[]{"QY-QYSC-S-123F","WCU_MY32_AB09","GAN251Ui_AB09","GAN356iCarry","GANi4_12AF"}){
             Phone phone=new Phone();
             TemporaryName lease=new TemporaryName(phone);
             assert lease.begin(n) && lease.applied() && n.equals(phone.name);

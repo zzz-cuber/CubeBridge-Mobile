@@ -2,7 +2,7 @@
 
 [![APK 和 ZIP 累计下载次数](https://raw.githubusercontent.com/zzz-cuber/CubeBridge-Mobile/download-badge/downloads.svg)](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
 
-**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.13
+**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.14
 
 **手里是 GAN 智能魔方，想用奇艺的 Smart Player Pro 练习，怎么搜都搜不到？**
 
@@ -12,15 +12,25 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 **不用买开发板，也不用电脑或热点。** 只在负责中转的安卓手机上安装 CubeBridge Mobile。另一台可以是手机、平板，或其他能运行原厂 App 并通过蓝牙连接智能魔方的设备。
 
-**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.13)
+**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.14)
 
-> **beta.13 · 构建 16**　首次打开默认三阶。用二阶的魔友，点「二阶」选择品牌，再点「蓝牙搜索魔方」。两个方向都在主界面操作，无需另装 G2M。请先在练习页测试跟转与转体。
+> **beta.14 · 构建 17 · 测试版**　重点复测三阶奇艺 SC 连接魔方星球后不跟转的问题。已通过录制数据回放和电脑模拟，仍需真机验证。请先在练习页测试。
 
-[快速上手](docs/quickstart.txt) · [二阶操作与复测](docs/g2m.txt) · [反馈模板](docs/feedback.txt) · [验证记录](验证记录.md) · [核对安装包](#来源与版本核对)
+[快速上手](docs/quickstart.txt) · [奇艺 SC 专项复测](docs/sc-gan.txt) · [二阶操作与复测](docs/g2m.txt) · [反馈模板](docs/feedback.txt) · [验证记录](验证记录.md) · [核对安装包](#来源与版本核对)
+
+## beta.14 · 奇艺 SC 转魔方星球
+
+**能连接，练习页却不跟转？** 选「三阶 → 奇艺 → 魔方星球」，先用「默认」和「标准」。另一台设备连接 `GAN356iCarry`。进入练习页慢拧 R、U，分别核对手机步数和魔方星球画面。
+
+- 手机已收到步数，魔方星球没动时，先看是否已订阅。等「补发当前图案」可用后，停手两秒，点 **补发当前图案**。只重发中转手机记录的当前图案，不改实体，也不补记计时。
+- 仍不动，先复制连接摘要，停止转译，切换 **兼容** 并重新搜索。刷新魔方星球的设备列表，选择本次显示的 `GANi4_XXXX`。兼容方案使用 Gen4，逐步发送，暂不合发。它只影响这个方向。搜不到时再按提示尝试临时改名。
+- 手机也不计步，请先做单机验转、核对实物尾号。手机收到蓝牙发送回执后，仍要在目标 App 里核对画面。两种方案均需真机复测。[逐步排查和反馈](docs/sc-gan.txt)
+
+<img src="docs/sc-choice.png" width="235" alt="选择兼容方案的模拟界面"> <img src="docs/sc-live.png" width="235" alt="奇艺 SC 转魔方星球补发图案的模拟界面">
 
 ## 新版怎么用
 
-新装或从旧版升级后首次打开为**三阶连接页**。之后保留上次选择。已在运行的连接不会因切回应用而改变阶数。双设备转译需要支持低功耗蓝牙扫描和广播的安卓中转手机。只有一部手机时，点 **单机验转** 可以查看本地步数和图案。
+全新安装首次打开为**三阶连接页**。从用过的 beta.13 覆盖安装会保留上次选择，如果停在二阶，请先切回三阶。已在运行的连接不会因切回应用而改变阶数。双设备转译需要支持低功耗蓝牙扫描和广播的安卓中转手机。只有一部手机时，点 **单机验转** 可以查看本地步数和图案。
 
 <img src="docs/home.png" width="240" alt="三阶默认首页"> <img src="docs/g2m-entry.png" width="240" alt="二阶品牌和陀螺仪选择"> <img src="docs/g2m-scan.png" width="240" alt="二阶蓝牙列表">
 
@@ -52,7 +62,7 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 3. **在另一台设备上连接。** 等中转手机显示「广播已开启」，记下虚拟魔方的名字。在另一台设备的 Smart Player Pro 里搜索这个名字并连接。
 4. **拧一下，看画面跟不跟。** 手机显示「已订阅」后，在练习页试试 R、R′、U、U′。每一步都应跟转，最后回到开始时的图案。
 
-三阶可以选择**标准**或**极速**。前者逐步发出动作，后者在有积压时使用历史字段合并。练习时请核对目标端是否正确记录每一步。若图案偏离，先把实物六面复原、停手两秒，再按「复原同步」的确认提示操作。三阶标准模式可在有实际姿态数据时手动试发，目标 App 是否显示取决于型号和版本。
+三阶除奇艺转 GAN 兼容方案外，可以选择**标准**或**极速**。前者逐步发出动作，后者在有积压时使用历史字段合并。练习时请核对目标端是否正确记录每一步。若图案偏离，先把实物六面复原、停手两秒，再按「复原同步」的确认提示操作。三阶标准模式可在有实际姿态数据时手动试发，目标 App 是否显示取决于型号和版本。
 
 ### 三阶组合与测试状态
 
@@ -98,9 +108,9 @@ CubeBridge 主程序基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（
 
 安装后打开「关于作者、签名与开源许可」核对版本。原发布证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。
 
-- 本次发布的 APK SHA-256 为 `e549a788133ef862a689b7da30267366d8a5006edb5ed8a3c9e9e59a30b79cc8`。
-- [下载离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-apk-check.html)，用浏览器打开并选择 APK。文件只在本机读取。也可以对照 [全部附件的 SHA-256](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/SHA256SUMS.txt) 核验下载文件。
-- 单独下载 [安装说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13-quickstart.txt) · [二阶 G2M 指南](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13-g2m-guide.txt) · [连接复测](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13-retest.txt) · [陀螺仪速查表](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.13/CubeBridge-Mobile-0.2.0-beta.13-gyro-guide.html)。
+- 本次发布的 APK SHA-256 为 `e25985ab61c509ad1708cb0380cd02ef696623161a6c7bb03f42f7d3aa3ec232`。
+- [下载离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-apk-check.html)，用浏览器打开并选择 APK。文件只在本机读取。也可以对照 [全部附件的 SHA-256](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/SHA256SUMS.txt) 核验下载文件。
+- 单独下载 [安装说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-quickstart.txt) · [奇艺 SC 复测说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-sc-gan.txt) · [二阶 G2M 指南](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-g2m-guide.txt) · [连接复测](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-retest.txt) · [陀螺仪速查表](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.14/CubeBridge-Mobile-0.2.0-beta.14-gyro-guide.html)。
 
 ## 二阶代码与测试
 

@@ -62,6 +62,12 @@ for(let id of Object.keys(defs)){
 for(let n of [2,3])$('order'+n).onclick=()=>pick(current.brand,current.app,current.profile,n);
 $('a').onclick=()=>pick(current.brand,current.app,'A');
 $('b').onclick=()=>pick(current.brand,current.app,'B');
+for(const [id,value] of [['scDefault','gen2'],['scCompat','gen4']]){
+ $(id).onclick=()=>{
+  if(!current||current.order!==3||current.running||current.brand!=='qiyi'||current.app!=='gan'||$(id).disabled)return;
+  send('scMode',value);
+ };
+}
 for(const [id,value] of [['speedNormal','normal'],['speedFast','fast']]){
 $(id).onclick=()=>{
 if(!current||current.order===2||current.running||current.brand===current.app||$(id).disabled)return;
@@ -90,6 +96,8 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
  }else if(['viewDrop','copyDrop','clearDrop'].includes(cmd)){
   if(current&&current.hasDrop&&!b.disabled)send(cmd);
+ }else if(cmd==='syncGan'){
+   if(current&&current.order===3&&current.brand==='qiyi'&&current.app==='gan'&&current.stage==='SUBSCRIBED'&&!b.disabled&&!b.hidden)send(cmd,String(current.session));
  }else if(cmd==='restartWcu'){
    if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
    send(cmd,current.wcuTicket);
@@ -211,7 +219,14 @@ function syncPanel(v){
 }
 $('ble').onclick=()=>send(!current||current.cap==='PERMISSION'||current.permissionHint?'permissions':'settings');
 function speedControls(v,fast,two){
-const selectable=!two&&!v.running&&v.brand!==v.app;
+const sc=!two&&v.brand==='qiyi'&&v.app==='gan';
+const selectable=!two&&!v.running&&v.brand!==v.app&&!(sc&&v.scFour);
+const scOpen=sc&&!v.running;
+show('scMode',scOpen);
+$('scDefault').disabled=$('scCompat').disabled=!scOpen;
+$('scDefault').setAttribute('aria-pressed',String(!v.scFour));
+$('scCompat').setAttribute('aria-pressed',String(!!v.scFour));
+txt('scHint',v.scFour?'兼容方案模拟 GANi4，逐步发送。请在魔方星球刷新设备列表，核对下方名称和尾号。':'先用默认方案连接 GAN356iCarry。若能连上却不跟转，请停止后切换到兼容方案。');
 show('speedChoice',selectable);
 $('speedFast').disabled=$('speedNormal').disabled=!selectable;
 $('speedNormal').setAttribute('aria-pressed',String(!fast));
@@ -281,7 +296,7 @@ twoPanel(v,first,third,alone);
 const fast=!two&&!!v.fast&&!alone&&!direct;
 meter(v,!two&&r&&first&&!alone&&!direct,third);
 // Keep route controls and the hero unchanged while only counters or the net change.
-const route=[c,a,v.order,v.profile,r,alone,first,second,third,fast].join('|');
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,fast,!!v.scFour].join('|');
 if(route!==lastRoute){
 lastRoute=route;
 speedControls(v,fast,two);
@@ -371,6 +386,21 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
    txt('stage',stages[v.stage]||v.stage);
    txt('outInfo',v.outDetail||'');
  }
+ const sc=!two&&c==='qiyi'&&a==='gan'&&r&&first&&!alone;
+ const scCanSend=sc&&third&&v.ganStateSent&&!v.recovering&&!v.approval&&!v.writing;
+ show('scStatus',sc&&['CONNECTED','SUBSCRIBED'].includes(v.stage));
+ show('syncGan',!!scCanSend);
+ $('syncGan').disabled=!scCanSend||!!v.queued;
+ if(sc){
+    const name=v.scFour?'兼容 · GANi4':'默认 · GAN356iCarry';
+    const sw=v.scFour?'默认':'兼容';
+    const tip=!third?'已建立蓝牙连接，尚未订阅转动。请在魔方星球刷新并重新连接。':
+      !v.ganStateSent?'正在发送初始图案，请稍候。':
+      !v.ganCommands&&(v.ganInvalid||v.ganBadLength)?'指令未识别。请先保存连接摘要，再停止并切换到'+sw+'方案。':
+      !(v.linkMoves>0)?'初始图案已有系统回执。请进入练习页慢拧 R、U、U′、R′。':
+      '若画面不动，停手两秒后补发当前图案。仍无反应请保存摘要，停止后试'+sw+'方案。';
+    txt('scStatus',name+' · '+tip);
+ }
  const wcu=!two&&a==='moyu'&&!direct&&!alone;
  show('restartWcu',wcu&&r&&first&&third&&!!v.wcuTicket&&!v.recovering&&!v.writing&&!v.approval);
  if(two){
@@ -390,8 +420,12 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
     txt('how','WCU 尚未恢复订阅，请稍候。');
  }else if(third&&a==='gan'&&!alone&&!direct){
     const commands=v.ganCommands||0;
+    if(sc){
+      txt('stage',v.ganStateSent?'魔方星球已订阅':'已订阅 · 发送初始图案中');
+      txt('how',!v.ganStateSent?'请稍候，正在同步初始图案。':'在魔方星球的练习页核对每一步。');
+    }
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
-      (!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
+      (sc?('图案查询'+(v.ganStateAsked?'已收到。':'尚未收到。')):!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
  }
  const mayChange=!two&&!alone&&!direct&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
  show('retry',!two&&!third&&!v.recovering&&!v.writing&&!v.approval&&!v.naming&&v.stage!=='STARTING');

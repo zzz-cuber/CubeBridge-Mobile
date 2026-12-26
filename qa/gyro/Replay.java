@@ -42,9 +42,67 @@ public final class Replay {
         return max;
     }
 
+    /** The reference emits FACELETS after each MOVE and also for standalone
+     * probes. Compare every probe with the state at the same move count. */
+    private static final class ScCheck {
+        private final LocalCheck gen2 = new LocalCheck("gan", false);
+        private final LocalCheck gen4 = new LocalCheck("gan", true);
+        private final List<String> moves = new ArrayList<>(), positions = new ArrayList<>();
+        private Cube cube;
+        private int matched, snapshots;
+        private boolean needSnapshot;
+
+        void receive(InputCodec.Batch batch, boolean connected, int battery) {
+            if (batch.state != null) {
+                if (!positions.isEmpty() && !batch.state.facelets().equals(cube.facelets()))
+                    throw new AssertionError("QiYi SC unexpected baseline change");
+                cube = batch.state.copy();
+            }
+            if (connected && cube != null && positions.isEmpty()) {
+                positions.add(cube.facelets());
+                gen2.seed(cube, battery);
+                gen4.seed(cube, battery);
+            }
+            for (InputCodec.Move move : batch.moves) {
+                if (cube == null) throw new AssertionError("QiYi SC move before baseline");
+                cube.move(move.face, move.turn);
+                if (!connected) continue;
+                moves.add("MOVE " + move.face + " " + move.turn / 2);
+                positions.add(cube.facelets());
+                gen2.verify(move.face, move.turn, move.timeMs, cube);
+                gen4.verify(move.face, move.turn, move.timeMs, cube);
+                if (gen2.failed() || gen4.failed() ||
+                        gen2.checked() != moves.size() || gen4.checked() != moves.size())
+                    throw new AssertionError("QiYi SC step " + moves.size() +
+                            " GAN checked Gen2=" + gen2.checked() + " Gen4=" + gen4.checked());
+            }
+        }
+
+        void compare(String row) {
+            if (row.startsWith("MOVE ")) {
+                if (needSnapshot || matched >= moves.size() || !moves.get(matched).equals(row))
+                    throw new AssertionError("QiYi SC reference MOVE " + (matched + 1));
+                ++matched;
+                needSnapshot = true;
+            } else {
+                if (matched >= positions.size() || !row.equals("FACELETS " + positions.get(matched)))
+                    throw new AssertionError("QiYi SC reference FACELETS after move " + matched);
+                ++snapshots;
+                needSnapshot = false;
+            }
+        }
+
+        void finish() {
+            if (matched == 0 || needSnapshot || matched != moves.size())
+                throw new AssertionError("QiYi SC unmatched moves or missing reference state");
+            System.out.println("QiYi SC PASS: MOVE=" + matched + " FACELETS=" + snapshots +
+                    " GAN Gen2=" + gen2.checked() + " Gen4=" + gen4.checked());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
-        int sessions = 0, controls = 0, notifications = 0, events = 0, failures = 0, before = 0;
+        int sessions = 0, controls = 0, notifications = 0, events = 0, failures = 0, before = 0, scSessions = 0;
         double peak = 0;
         for (String header; (header = in.readLine()) != null; ) {
             String[] id = header.split(" ");
@@ -56,8 +114,9 @@ public final class Replay {
             adapter.start(true);
             int generated=0, moves=0;
             TwoInput fixture="2".equals(id[3])?new TwoInput(false,Wire.mac(id[4]),false):null;
+            ScCheck sc = label.startsWith("QYSC-S-") ? new ScCheck() : null;
             InputCodec codec = fixture!=null?null:new InputCodec(id[1], Integer.parseInt(id[2]), Wire.mac(id[4]),
-                    false, Integer.parseInt(id[3]));
+                    false, Integer.parseInt(id[3]), sc != null);
             if(fixture!=null)fixture.begin();else codec.begin();
             List<Attitude> samples = new ArrayList<>();
             int received = 0, rejected = 0, startup = 0;
@@ -87,6 +146,7 @@ public final class Replay {
                         else ++startup;
                     }
                     if (b.unsupportedSlice || b.mismatch) throw new IllegalStateException("state mismatch");
+                    if (sc != null) sc.receive(b, connected, codec.battery());
                 } catch (RuntimeException e) {
                     if (rejected++ == 0) System.err.println(label+" first rejected notification "
                             +received+" ("+e.getClass().getSimpleName()+")");
@@ -95,8 +155,16 @@ public final class Replay {
             int expected = 0;
             double worst = 0;
             while (!"end".equals(row = in.readLine())) {
+                if (sc != null && (row.startsWith("MOVE ") || row.startsWith("FACELETS "))) {
+                    sc.compare(row);
+                    continue;
+                }
                 if (expected < samples.size()) worst = Math.max(worst, error(row, samples.get(expected)));
                 ++expected;
+            }
+            if (sc != null) {
+                sc.finish();
+                ++scSessions;
             }
             if(fixture!=null){
                 System.out.println("G2M reverse: ready="+adapter.getReady()+" converted="+generated+"/"+expected+
@@ -115,7 +183,8 @@ public final class Replay {
             events += expected;
             peak = Math.max(peak, worst);
         }
-        if (sessions == 0 || events == 0 || failures > 0) throw new AssertionError("failed sessions: "+failures);
+        if (sessions == 0 || (events == 0 && scSessions == 0) || failures > 0)
+            throw new AssertionError("failed sessions: "+failures);
         System.out.printf(Locale.ROOT,"Replay PASS: %d sessions, %d zero-pose controls, %d notifications, "
                 +"%d normalized poses, %d unlabelled startup poses, max absolute component error %.3g%n",
                 sessions, controls, notifications, events, before, peak);

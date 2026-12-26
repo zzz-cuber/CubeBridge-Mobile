@@ -11,14 +11,16 @@ final class LocalCheck {
     private Cube mirror;
     private int verified;
     private boolean fault;
-    LocalCheck(String target){this.target=target;}
+    private final boolean gan4;
+    LocalCheck(String target){this(target,false);}
+    LocalCheck(String target,boolean modern){this.target=target;gan4=modern&&"gan".equals(target);}
     boolean failed(){return fault;}
     int checked(){return verified;}
     void seed(Cube source,int level){
         if(fault)return;
         try{
-            sender=Frames.create(target,FIXTURE,source,level);
-            receiver=new InputCodec(target,2,FIXTURE,false);
+            sender=gan4?new GanFour(FIXTURE,source,level):Frames.create(target,FIXTURE,source,level);
+            receiver=new InputCodec(target,gan4?4:2,FIXTURE,false);
             mirror=null;
             for(byte[] data:sender.initial(0)){
                 InputCodec.Batch batch=receiver.feed(data);

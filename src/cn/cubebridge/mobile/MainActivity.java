@@ -300,6 +300,14 @@ public final class MainActivity extends Activity {
             case "g2mOn":service.gyroTwo(argument,true);break;
             case "g2mOff":service.gyroTwo(argument,false);break;
             case "clearG2m":service.clearG2m(argument);break;
+            case "scMode":
+                if ("gen2".equals(argument)||"gen4".equals(argument)){
+                    service.scMode("gen4".equals(argument));nextCheck=0;render();
+                }
+                break;
+            case "syncGan":
+                toast(service.syncGan(argument)?"已请求补发当前图案，请在魔方星球核对。":"请确认已订阅，停手两秒后再试。");
+                break;
             case "speed":
                 if("fast".equals(argument)||"normal".equals(argument))service.speed("fast".equals(argument));
                 break;

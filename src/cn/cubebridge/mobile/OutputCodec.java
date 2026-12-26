@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-final class OutputCodec implements Frames {
+final class OutputCodec extends LiveFrames {
     static final String GAN_NAME = "GAN356iCarry";
     static final String MOYU_NAME = "WCU_MY32";
     private static final byte[] GAN_SOLVED = {
@@ -245,6 +245,10 @@ final class OutputCodec implements Frames {
                 push(code, delta);
                 moved = true;
             } else {
+                // A zero interval after an earlier move is rejected by strict
+                // Gen2 receivers. This also covers a split 180 and an input
+                // clock that was re-anchored or rounded to the same millisecond.
+                if (gan && delta==0) delta=1;
                 push(gan ? face*2 + (step == 2 ? 1 : 0) : Wire.moyuCode(face, step), delta);
                 result.add(gan ? ganMove() : moyuMoves(0, 5));
             }

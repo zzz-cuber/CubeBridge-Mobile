@@ -18,6 +18,8 @@ final class SelfCheck {
                 InputCodec read=new InputCodec(a,2,FIRST,false,order);
                 Frames out=Frames.create(b,SECOND,ref,81);
                 InputCodec client=new InputCodec(b,2,SECOND,false,order);
+                LocalCheck extra="qiyi".equals(a)&&"gan".equals(b)?new LocalCheck(b,true):null;
+                if(extra!=null)extra.seed(ref,81);
                 for(byte[] frame:src.initial(1000))read.feed(frame);
                 for(byte[] frame:out.initial(1000))client.feed(frame);
                 if(!read.ready()||!client.ready())throw new IllegalStateException();
@@ -28,6 +30,10 @@ final class SelfCheck {
                     ref.move(face,turn);
                     for(byte[] raw:src.move(face,turn,ms)){
                         for(InputCodec.Move m:read.feed(raw).moves){
+                            if(extra!=null){
+                                extra.verify(m.face,m.turn,m.timeMs,ref);
+                                if(extra.failed() || extra.checked()!=k+1)return "未通过  奇艺转魔方星球兼容方案";
+                            }
                             for(byte[] rep:out.move(m.face,m.turn,ms)){
                                 for(InputCodec.Move result:client.feed(rep).moves){
                                     if(result.face!=face||result.turn!=turn)throw new IllegalStateException();
@@ -48,6 +54,6 @@ final class SelfCheck {
             com.example.cubebridge.G2mPocket.INSTANCE.verify();
             pairs+=2;
         }catch(RuntimeException invalid){return "未通过  二阶 G2M 双向转译";}
-        return pairs+" 条路径通过，三阶 72 步，二阶 12 步。";
+        return pairs+" 条路径通过，三阶 72 步，二阶 12 步。奇艺转 GAN 兼容方案另验 12 步。";
     }
 }

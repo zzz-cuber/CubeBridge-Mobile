@@ -46,7 +46,7 @@ public final class GattSimulation implements OutputPort.Listener {
  AdvertiseData data=radio.data.company>=0?radio.data:radio.rsp;
  id=InputProfile.advertised(brand,data.company,data.payload);
  chk(id!=null&&id.length==6,"manufacturer id advertised");
- InputProfile[] choices=InputProfile.profiles(brand);InputProfile p=choices[choices.length-1];
+ InputProfile[] choices=InputProfile.profiles(brand);InputProfile p=choices["G4".equals(variant)?0:choices.length-1];
  input=s.svc.get(p.service).chars.get(p.write);output=s.svc.get(p.service).chars.get(p.notify);
  descriptor=output.desc.get(InputProfile.CCCD);
  chk(input!=null&&output!=null&&descriptor!=null,"service layout");
@@ -75,9 +75,76 @@ public final class GattSimulation implements OutputPort.Listener {
    setup("gan","B",false);link();
    InputCodec app=new InputCodec("gan",2,id,false);
    write(app.stateRequest());subscribe();
-   elapse(139);chk(s.packets.isEmpty(),"defer initial and inbound before subscription");
+   chk(s.pending && s.packets.size()==1,"reply as soon as a waiting reader subscribes");
+   chk(app.feed(s.packets.get(0)).state.solved(),"initial query answered first");
    elapse(400);chk(queries>0&&s.packets.size()>=3,"early query handled");
    checkPace();stop();
+ }
+ // QYSC through an Android peripheral to a cold GAN client, including
+ // the first 140ms, dropped initial state, serial wrap and a new subscription.
+ void scGan(boolean modern,boolean ask){
+   String profile=modern?"G4":"B";
+   setup("gan",profile,true);
+   String name=modern?String.format(Locale.US,"GANi4_%02X%02X",id[4]&255,id[5]&255):"GAN356iCarry";
+   chk(name.equals(v.suggestedName("gan",profile)),"advertised virtual model");
+   link();subscribe();
+   InputCodec app=new InputCodec("gan",modern?4:2,id,false);
+   InputCodec late=new InputCodec("gan",modern?4:2,id,false);
+   Wire.Codec reader=Wire.gan(id,false);
+   byte[] qid=Wire.mac("CC:A3:00:00:12:34");
+   InputCodec sc=new InputCodec("qiyi",0,qid,false);
+   OutputCodec physical=new OutputCodec("qiyi",qid,new Cube(),79);
+   sc.feed(physical.initial(0).get(0));
+   if(ask){
+      Handler.run(8);
+      write(app.stateRequest());
+      chk(s.pending && !app.ready() && num("GAN_STATE_TX")==0,"query needs real callback");
+      byte[] clear=reader.decrypt(s.packets.get(0));
+      chk(modern?(clear[0]&255)==0xed:(clear[0]>>4)==4,"state query answered before hardware");
+   }
+   Cube seen=new Cube(),actual=new Cube(),caught=null;
+   int next=0,moves=0,lateMoves=0;
+   for(int i=0;i<600;i++){
+      int f=(i*5)%6,t=(i/6)%2*2;
+      actual.move(f,t);
+      InputCodec.Batch source=sc.feed(physical.move(f,t,50L*i).get(0));
+      chk(source.moves.size()==1,"SC physical input");
+      for(InputCodec.Move m:source.moves)v.move(m.face,m.turn,m.timeMs);
+      run();elapse(i==599?200:50);
+      while(next<s.packets.size()){
+         byte[] data=s.packets.get(next);
+         InputCodec.Batch batch=app.feed(data);
+         if(batch.state!=null)chk(batch.state.facelets().equals(seen.facelets()),"correct start");
+         for(InputCodec.Move m:batch.moves){
+            chk(m.face==moves*5%6&&m.turn==moves/6%2*2,"move order");
+            seen.move(m.face,m.turn);moves++;
+         }
+         if(!ask && next>=3){
+            InputCodec.Batch retry=late.feed(data);
+            if(retry.state!=null)caught=retry.state.copy();
+            for(InputCodec.Move m:retry.moves){caught.move(m.face,m.turn);lateMoves++;}
+         }
+         next++;
+      }
+   }
+   chk(moves==600 && num("MOVE_TX")==600 && num("GAN_STATE_TX")==1 &&
+       seen.facelets().equals(actual.facelets()),"20 TPS QYSC -> GAN and 2 wraps");
+   chk(num("GAN_BASELINE")== (ask?0:1),"bounded passive state");
+   if(!ask)chk(caught!=null&&lateMoves>550 && caught.facelets().equals(actual.facelets()),
+        "recover from missed initial snapshot during continuous burst");
+   int before=next;
+   drop();link();subscribe();write(app.stateRequest());elapse(200);
+   chk(num("GAN_STATE_TX")==2 && num("MOVE_TX")==600 && next<s.packets.size(),"fresh baseline after reconnect");
+   InputCodec again=new InputCodec("gan",modern?4:2,id,false);
+   chk(again.feed(s.packets.get(before)).state.facelets().equals(actual.facelets()),"reconnect to correct state");
+   cb.onCharacteristicWriteRequest(tablet,8,input,false,true,0,new byte[19]);run();
+   chk(num("GAN_BAD_LENGTH")==1 && approvals==0,"bad length visible, no reset");
+   v.move(1,1,30000);elapse(120);
+   if(!modern)chk(Wire.get(reader.decrypt(s.packets.get(s.packets.size()-1)),47,16)>0,"non-zero split delta");
+   chk(num("MOVE_TX")==602,"two turns in a half-turn");
+   System.out.println("SC -> "+name.split("_")[0]+" startup="+(ask?"query":"missed")+" API "+
+       Build.VERSION.SDK_INT+" 20 TPS x 600 + reconnect passed");
+   stop();
  }
  void gan(){
    setup("gan","B",true);link();drop();chk(num("PEER_UP")==1&&num("PEER_DOWN")==1,"pre-CCCD timeout visible");link();
@@ -92,11 +159,16 @@ public final class GattSimulation implements OutputPort.Listener {
    Handler.run(50);
    actual.move(1,0);
    for(InputCodec.Move m:moyu.feed(source.move(1,0,50).get(0)).moves)v.move(m.face,m.turn,m.timeMs);
-   Handler.run(89);chk(s.packets.isEmpty(),"before 140ms "+s.packets.size());
-   Handler.run(1);chk(s.packets.size()==1 && s.pending,"start at 140ms");elapse(200);
-   chk(s.packets.size()==3,"initial count "+s.packets.size());
-   Cube seen=null;for(byte[] pkt:s.packets){InputCodec.Batch b=app.feed(pkt);if(b.state!=null)seen=b.state;chk(b.moves.isEmpty(),"no warmup moves repeated");}
-   chk(seen!=null&&seen.facelets().equals(actual.facelets())&&app.battery()==79,"warmup move represented in baseline");
+   chk(s.packets.size()==1 && s.pending,"turn wakes passive client");
+   elapse(200);
+   chk(s.packets.size()==4,"initial plus first move "+s.packets.size());
+   Cube seen=null;
+   for(byte[] pkt:s.packets){
+      InputCodec.Batch b=app.feed(pkt);
+      if(b.state!=null){seen=b.state;chk(seen.solved(),"baseline before first move");}
+      for(InputCodec.Move m:b.moves)seen.move(m.face,m.turn);
+   }
+   chk(num("MOVE_TX")==1&&seen!=null&&seen.facelets().equals(actual.facelets())&&app.battery()==79,"initial turn delivered exactly once");
    int next=s.packets.size();
    for(int pair=0;pair<6;pair++){
      for(int f=0;f<6;f++)for(int t:new int[]{0,2}){
@@ -119,8 +191,8 @@ public final class GattSimulation implements OutputPort.Listener {
      InputCodec.Batch b=app.feed(s.packets.get(next++));chk(!b.mismatch&&b.moves.isEmpty(),"no extra moves while idle");
      if(b.state!=null)matched=b.state.facelets().equals(actual.facelets());
    }
-   chk(matched,"latest snapshot after burst");checkPace();chk(num("MOVE_TX")==72 && num("GAN_SETTLE")==1,"distinct move counters");
-   System.out.println("MoYu -> GAN API "+Build.VERSION.SDK_INT+" OK 72 moves total="+s.packets.size()+" callbacks="+num("TX"));
+   chk(matched,"latest snapshot after burst");checkPace();chk(num("MOVE_TX")==73 && num("GAN_SETTLE")==1,"distinct move counters");
+   System.out.println("MoYu -> GAN API "+Build.VERSION.SDK_INT+" OK 73 moves total="+s.packets.size()+" callbacks="+num("TX"));
    v.move(1,1,12345);elapse(75);unsubscribe();int before=s.packets.size();elapse(2000);
    chk(before==s.packets.size(),"no delayed snapshot after unsubscribe");
    subscribe();elapse(450);checkPace();chk(!s.cancel,"subscription can restart");
@@ -671,6 +743,8 @@ public final class GattSimulation implements OutputPort.Listener {
  if(args.length==1&&"my32".equals(args[0]))continue;
  profiles();
  if(args.length==0){
+    for(boolean modern:new boolean[]{false,true})for(boolean ask:new boolean[]{false,true})
+       new GattSimulation(false).scGan(modern,ask);
     new GattSimulation().gan();
     new GattSimulation().cancelInitial();
     new GattSimulation().earlyQuery();

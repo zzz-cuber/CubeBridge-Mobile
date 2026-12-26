@@ -56,7 +56,7 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.13.apk'
+$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.14.apk'
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")

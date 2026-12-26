@@ -71,6 +71,7 @@ final class Virtual implements OutputPort {
             byte[] bytes = new byte[6];
             for (int i=0;i<6;i++) bytes[i]=(byte)(seed >>> (8*i));
             bytes[0] |= (byte)0xc0;
+            if ("G4".equals(profile)) bytes[5]^=0x40; // separate virtual id for i4
             return bytes;
         }
         byte hi=(byte)(seed>>>56), lo=(byte)(seed>>>48);
@@ -83,7 +84,11 @@ final class Virtual implements OutputPort {
     }
 
     public String suggestedName(String app, String profile) {
-        if ("gan".equals(app)) return OutputCodec.GAN_NAME;
+        if ("gan".equals(app)) {
+            if (!"G4".equals(profile)) return OutputCodec.GAN_NAME;
+            byte[] id=identity(app,profile);
+            return String.format(Locale.US,"GANi4_%02X%02X",id[4]&255,id[5]&255);
+        }
         byte[] id = identity(app,profile);
         return ("qiyi".equals(app) ? "QY-QYSC-S-" : "WCU_MY32_") +
                 String.format(Locale.US,"%02X%02X",id[4]&255,id[5]&255);
@@ -130,6 +135,8 @@ final class Virtual implements OutputPort {
         s.run(() -> {
             long received=now();
             s.sensorAfter=received+130;
+            // Seal the baseline before the first subscribed move changes it.
+            if(s.gan && s.warming) s.startGan();
             List<byte[]> frames=s.out.move(face,turn,timeMs);
             if (s.streaming()) {
                 s.quietAfter=received+350;
@@ -189,6 +196,7 @@ final class Virtual implements OutputPort {
             }
             s.deferState=false;
             if (s.qiyi) s.deferPower=false;
+            if(confirmed && s.gan4) s.emit(((GanFour)s.out).resetAck());
             s.emit(s.out.refreshed(now(),confirmed));
         });
     }
@@ -269,8 +277,11 @@ final class Virtual implements OutputPort {
     }
 
     private final class Session extends BluetoothGattServerCallback {
-        final boolean qiyi, gan, compact;
-        final OutputCodec out;
+        final boolean qiyi, gan, gan4, compact;
+        final LiveFrames out;
+        byte[] initialState;
+        boolean stateSent;
+        List<byte[]> bootstrap;
         final byte[] id;
         final String suggested;
         final InputProfile layout;
@@ -305,16 +316,17 @@ final class Virtual implements OutputPort {
 
         Session(String app,String profile,Cube initial,int battery) {
             gan="gan".equals(app);
+            gan4=gan && "G4".equals(profile);
             qiyi="qiyi".equals(app);
             compact=!(gan || qiyi || "A".equals(profile));
             // GAN Gen2 has 7 slots incl. live, MY32 has 5. Keep a spare.
             // QiYi has 11 older timestamps plus the current move. Limit to 6.
-            batchLimit=fast ? (gan || qiyi ? 6 : 4) : 1;
+            batchLimit=fast && !gan4 ? (gan || qiyi ? 6 : 4) : 1;
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
-            out=new OutputCodec(app,id,initial,battery);
+            out=gan4?new GanFour(id,initial,battery):new OutputCodec(app,id,initial,battery);
             InputProfile[] options=InputProfile.profiles(app);
-            layout=options[options.length-1]; // GAN2, QYSC or MY3
+            layout=options[gan4?0:options.length-1]; // GAN4, GAN2, QYSC or MY3
             configure();
         }
 
@@ -351,7 +363,7 @@ final class Virtual implements OutputPort {
                 characteristic(mainService,layout.write,W);
                 readValues.put(layout.notify,new byte[20]);
                 BluetoothGattService dis=service(shortId(0x180a));
-                addText(dis,0x2a24,OutputCodec.GAN_NAME);
+                addText(dis,0x2a24,gan4?"GANi4":OutputCodec.GAN_NAME);
                 addText(dis,0x2a26,"1.0");
                 addText(dis,0x2a27,"1.1");
                 addText(dis,0x2a29,"GANCUBE");
@@ -491,7 +503,8 @@ final class Virtual implements OutputPort {
         void resetLink(boolean disconnect) {
             ++epoch;
             subscribed=waitReset=resetReadback=false;
-            warming=paced=queried=retryWait=false;
+            warming=paced=queried=retryWait=stateSent=false;
+            initialState=null;bootstrap=null;
             callbackErrors=0;
             sensorPaused=false;
             if(disconnect)sensor=null;
@@ -658,6 +671,7 @@ final class Virtual implements OutputPort {
                 } else if (off!=0) status=GATT_INVALID_OFFSET;
                 else if (!out.validLength(bytes.length)) status=GATT_INVALID_ATTRIBUTE_LENGTH;
                 else if (staged!=null) status=GATT_REQUEST_NOT_SUPPORTED;
+                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH && d.equals(peer))listener.onEvent("GAN_BAD_LENGTH");
                 if (response) respond(d,req,status,prepare?off:0,prepare && status==GATT_SUCCESS?bytes:null);
                 if (!prepare && !stub && status==GATT_SUCCESS && !closing) receive(bytes);
             });
@@ -670,6 +684,7 @@ final class Virtual implements OutputPort {
                 staged=null;
                 int status=execute && (bytes==null || !out.validLength(bytes.length)) ?
                         GATT_INVALID_ATTRIBUTE_LENGTH : GATT_SUCCESS;
+                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH)listener.onEvent("GAN_BAD_LENGTH");
                 respond(d,req,status,0,null);
                 if (execute && status==GATT_SUCCESS && !closing) receive(bytes);
             });
@@ -682,21 +697,11 @@ final class Virtual implements OutputPort {
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
             if (gan) {
-                // Let the descriptor response settle. Turns during this short
-                // window are already in out's cube, never replay them twice.
+                // Wake on a query or a turn. The timer only serves passive clients.
                 warming=true;
-                laterEpoch(140,() -> {
-                    if (!subscribed || closing) return;
-                    warming=false;
-                    emit(out.initial(now()));
-                    drainEarly();
-                    laterEpoch(950,() -> {
-                        if (streaming() && !queried && burst==0 && !waitReset) {
-                            listener.onEvent("GAN_BASELINE");
-                            emit(out.snapshot());
-                        }
-                    });
-                });
+                if (!beforeSubscribe.isEmpty()) startGan();
+                laterEpoch(140,this::startGan);
+                laterEpoch(1090,() -> repeatGanState(3));
                 return;
             }
             if (hold) return;
@@ -704,6 +709,32 @@ final class Virtual implements OutputPort {
             if (!closing) laterEpoch(qiyi?800:750,() -> {
                 if (subscribed && !out.ready() && !closing && !hold) emit(out.initial(now()));
             });
+        }
+
+        // The first valid query must be answered before unsolicited startup
+        // traffic. Reuse identical replies instead of sending each one twice.
+        void startGan() {
+            if (!warming || !subscribed || closing) return;
+            warming=false;
+            bootstrap=new java.util.ArrayList<>(out.initial(now()));
+            initialState=bootstrap.get(1);
+            drainEarly();
+            List<byte[]> remaining=bootstrap;
+            bootstrap=null;
+            if(!closing && remaining!=null)emit(remaining);
+        }
+
+        void repeatGanState(int tries) {
+            if (!streaming() || queried || settled || waitReset) return;
+            if (!stateSent || pendingTurns>2 || queue.size()>3 || retryWait) {
+                if (tries>0) laterEpoch(200,() -> repeatGanState(tries-1));
+                return;
+            }
+            // A client that missed the initial snapshot cannot consume a
+            // continuous burst. Never replay turns. Queue one current state.
+            listener.onEvent("GAN_BASELINE");
+            ++group;
+            emit(out.snapshot());
         }
 
         void drainEarly() {
@@ -745,6 +776,7 @@ final class Virtual implements OutputPort {
             laterEpoch(500,() -> {
                 if (ticket!=burst || !streaming() || waitReset || !queue.isEmpty()) return;
                 if (fast && (settled || deferState)) return;
+                settled=true;
                 listener.onEvent("GAN_SETTLE");
                 emit(out.snapshot());
             });
@@ -758,7 +790,10 @@ final class Virtual implements OutputPort {
                 for (byte[] old : beforeSubscribe) if (Arrays.equals(old,frame)) return;
                 if (beforeSubscribe.size()>=16) { listener.onEvent("HOLD_FULL"); return; }
             }
-            if (subscribed && !warming && !hold) process(frame,false);
+            if (subscribed && warming && !hold) {
+                beforeSubscribe.add(frame);
+                startGan();
+            } else if (subscribed && !hold) process(frame,false);
             else if (beforeSubscribe.size()<16) beforeSubscribe.add(frame);
             else { listener.onEvent("QUEUE_FULL"); disconnect("订阅前指令过多，请重新连接"); }
         }
@@ -787,6 +822,12 @@ final class Virtual implements OutputPort {
             if(fast && reply.query){
                 if(reply.stateQuery || qiyi)deferState=false;
                 if(!reply.stateQuery)deferPower=false;
+            }
+            if(bootstrap!=null) {
+                for(byte[] data:reply.data){
+                    if(Arrays.equals(data,initialState))initialState=data;
+                    bootstrap.removeIf(candidate -> Arrays.equals(data,candidate));
+                }
             }
             emit(reply.data);
             if (closing) return;
@@ -933,6 +974,7 @@ final class Virtual implements OutputPort {
             final long callback=now();
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
+                boolean firstState=inFlight==initialState;
                 boolean orientation=inFlight==sensor;
                 if(orientation)sensor=null;
                 long submitted=sentTurnAt;
@@ -961,6 +1003,11 @@ final class Virtual implements OutputPort {
                     return;
                 }
                 callbackErrors=0;
+                if(firstState && !stateSent) {
+                    stateSent=true;
+                    initialState=null;
+                    listener.onEvent("GAN_STATE_TX");
+                }
                 listener.onEvent("TX");
                 if (turn) listener.onEvent("MOVE_TX");
                 pump();

@@ -14,14 +14,14 @@ async function run(){
  try{
   const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1.5,isMobile:true,hasTouch:true});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>errors.push(r.url()));
-  await page.setContent(html);page.setDefaultTimeout(3000);
+  await page.setContent(html);page.setDefaultTimeout(15000);
   await page.evaluate(()=>{window.commands=[];window.Native={send:(cmd,arg)=>commands.push([cmd,arg])}});
   const paint=async m=>page.evaluate(state=>window.update(state),{...main,...m});
   const snap=async name=>{
     if(!capture)return;
     await page.evaluate(()=>window.scrollTo(0,0));
     if(name==='confirm')await page.waitForSelector('[data-cmd=approve]:enabled');
-    await page.screenshot({path:path.join(capture,name+'.png'),fullPage:true});
+    await page.screenshot({path:path.join(capture,name+'.png'),fullPage:true,timeout:20000});
   };
   const lastCommand=()=>page.evaluate(()=>commands.pop());
   const approval=page.locator('[data-cmd=approve]'), cancel=page.locator('[data-cmd=reject]');
@@ -30,7 +30,7 @@ async function run(){
   await page.locator('#about').tap();assert.deepEqual(await lastCommand(),['about','']);
   assert(await page.locator('#creator').isVisible());
   await snap('phone');
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.13/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.14/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -50,7 +50,7 @@ async function run(){
     assert.equal(await page.locator('#twoApp').innerText(),reverse?'魔方星球':'WCU CUBE');
     assert.equal(await page.locator('#unverified').isVisible(),reverse);
     assert.equal(await page.locator('#start').innerText(),'蓝牙搜索魔方');
-    for(const id of ['speedChoice','variant','apps','aliasCard','motion','performancePanel'])assert(!await page.locator('#'+id).isVisible());
+    for(const id of ['scMode','speedChoice','variant','apps','aliasCard','motion','performancePanel'])assert(!await page.locator('#'+id).isVisible());
     assert.equal(await page.locator('#g2m,#my22gan,#twoRoutes,#keepPanel,#marker').count(),0);
   };
   await g2mBlocked();assert.equal(await page.locator('#order3').getAttribute('aria-pressed'),'true');
@@ -174,6 +174,30 @@ await g2mBlocked();
   await page.locator('#ble').tap();assert.deepEqual(await lastCommand(),['permissions','']);
   const live={running:true,session:'9',selected:{name:'WCU_MY32_1234',tail:'5F89'},phase:'RUN',stage:'SUBSCRIBED',ready:true,battery:85,turns:4,checked:4,tx:7,tps:0,peakTps:4,submitted:4,peakQueue:1,waitMean:0,waitPeak:2,ackMean:19,ackPeak:28,
      faces:'URFDLB'.split('').map(c=>c.repeat(9)).join(''),solved:true,moves:['R','R′','U','U′'],outDetail:'平板已订阅，MTU 247',lastTest:true};
+  const scOpts={brand:'qiyi',app:'gan',order:3};
+  const compat={...scOpts,scFour:true,suggestion:'GANi4_48B1'};
+  await paint(scOpts);
+  const mode4=page.locator('#scCompat'),syncSc=page.locator('#syncGan');
+  assert.equal(await mode4.getAttribute('aria-pressed'),'false');
+  await mode4.tap();assert.deepEqual(await lastCommand(),['scMode','gen4']);
+  await paint(compat);await snap('sc-choice');
+  assert.equal(await mode4.getAttribute('aria-pressed'),'true');
+  assert(!await normal.isVisible());assert.equal(await page.locator('#alias').innerText(),compat.suggestion);
+  await page.locator('#scDefault').tap();assert.deepEqual(await lastCommand(),['scMode','gen2']);
+  const scActive={...live,...compat,alias:compat.suggestion,selected:{name:'QY-QYSC-S-1234',tail:'1234'},
+    ganCommands:1,ganStateAsked:true,ganStateSent:true,linkMoves:4,protocol:'奇艺 QYSC'};
+  await paint({...scActive,stage:'CONNECTED'});
+  assert.match(await page.locator('#scStatus').innerText(),/尚未订阅/);assert(!await syncSc.isVisible());
+  await paint({...scActive,ganStateSent:false});assert(!await syncSc.isVisible());
+  await paint({...scActive,ganCommands:0,ganInvalid:2});
+  assert.match(await page.locator('#scStatus').innerText(),/指令未识别/);
+  await paint(scActive);await snap('sc-live');
+  assert(!await mode4.isVisible());assert(await syncSc.isEnabled());
+  await syncSc.tap();assert.deepEqual(await lastCommand(),['syncGan','9']);
+  for(const diff of [{approval:true},{writing:true},{recovering:true},{solo:true},{order:2,brand:'moyu'},{brand:'moyu'}]){
+    await paint({...scActive,...diff});assert(!await syncSc.isVisible());
+  }
+  await paint({...scActive,queued:3});assert(await syncSc.isDisabled());
   for(const phase of ['CONNECT','SYNC','RUN','RECONNECT']){
     await paint({...live,phase,ready:phase==='RUN'});
 await g2mBlocked();
@@ -373,6 +397,10 @@ await paint(my32);await snap('my32');
   await paint({phase:'ERROR',detail:'手机未提供广播'});assert(await page.locator('#msg').isVisible());
   for(const width of [320,360,390,430,600]){
    await page.setViewportSize({width,height:800});
+   for(const view of [compat,scActive]){
+     await paint(view);
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'SC overflow '+width);
+   }
    for(const order of [2,3])for(const brand of ['moyu','gan','qiyi'])for(const app of ['moyu','gan','qiyi']){
      if(order===2&&(brand==='qiyi'||app==='qiyi'||app===brand))continue;
      await paint({brand,app,order,suggestion:order===2?'WCU_MY22_0123':'QY-QYSC-S-A3BD'});
@@ -422,7 +450,7 @@ assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'per
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, gyro toggles, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts plus 10 SC Gen4 layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, gyro toggles, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Run with a local ZIP of poliva/smartcube-web-bluetooth, e.g. commit
 # 2077416d6c828ec926dee424cf1bbfe4c0f25a47. No network access or capture extraction.
+# -RequireQiyiSC fails if this archive has no QY-QYSC-S session with moves.
 param(
   [Parameter(Mandatory=$true)][string]$Zip,
   [string]$JdkBin="$env:JAVA_HOME\bin",
   [string]$AndroidJar="$env:ANDROID_HOME\platforms\android-35\android.jar",
-  [string]$KotlinCache="$env:LOCALAPPDATA\CubeBridgeBuild\kotlin-2.0.21"
+  [string]$KotlinCache="$env:LOCALAPPDATA\CubeBridgeBuild\kotlin-2.0.21",
+  [switch]$RequireQiyiSC
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -26,7 +28,7 @@ $engineFiles=@('BridgeProtocol','G2mReverse') |
 & "$JdkBin\java.exe" -cp ($jars -join ';') org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -no-jdk -jvm-target 17 -classpath "$AndroidJar;$std;$annotations" -d "$work\engine.jar" $engineFiles
 if($LASTEXITCODE -ne 0){throw 'G2M Kotlin compile failed'}
 $cp="$work\engine.jar;$std"
-$files=@('Wire','Cube','Attitude','InputProfile','InputCodec') |
+$files=@('Wire','Cube','Attitude','InputProfile','InputCodec','Frames','LiveFrames','OutputCodec','GanFour','LocalCheck') |
   ForEach-Object { Join-Path $source "$_.java" }
 $fixturePath=Join-Path $PSScriptRoot '../../tests/cn/cubebridge/mobile'
 $files+=@((Join-Path $fixturePath 'Pocket.java'),(Join-Path $fixturePath 'TwoInput.java'))
@@ -37,6 +39,7 @@ $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Zip).Pat
 try {
   $lines=[Collections.Generic.List[string]]::new()
   $sessions=0
+  $scSessions=0
   foreach($entry in $archive.Entries) {
     if($entry.FullName -notmatch '(^|/)captures/fixture_[^/]+\.json$') { continue }
     if($entry.Length -gt 16MB) { throw 'Unexpected fixture size' }
@@ -60,10 +63,11 @@ try {
       if($label -eq 'MY22') { $order=2 }
     } elseif($protocol -eq 'qiyi') {
       $brand='qiyi'
-      $label=if($name -like 'XMD-*') {'XMD'} else {'QYSC'}
+      $label=if($name -like 'XMD-*') {'XMD'} elseif($name -like 'QY-QYSC-S-*' -and $fixture.events.event.type -contains 'MOVE') {'QYSC-S'} else {'QYSC'}
     } else { continue }
     # Skip the unannotated MY22 dump. A zero-gyro control must have other reference events.
     if(!$fixture.events.Count) { continue }
+    if($label -eq 'QYSC-S') { $scSessions++ }
     $mac=$fixture.device.mac
     if($mac -notmatch '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') { throw 'Missing fixture device field' }
     $sessions++
@@ -83,6 +87,18 @@ try {
     if(!$connected) { throw 'Missing capture reference boundary' }
     $lines.Add('events')
     foreach($item in $fixture.events) {
+      if($label -eq 'QYSC-S' -and $item.event.type -eq 'MOVE') {
+        if($item.event.face -notmatch '^[0-5]$' -or $item.event.direction -notmatch '^[01]$') {
+          throw 'Unexpected QiYi SC move reference'
+        }
+        $lines.Add("MOVE $($item.event.face) $($item.event.direction)")
+        continue
+      }
+      if($label -eq 'QYSC-S' -and $item.event.type -eq 'FACELETS') {
+        if($item.event.facelets -cnotmatch '^[URFDLB]{54}$') { throw 'Unexpected QiYi SC facelet reference' }
+        $lines.Add("FACELETS $($item.event.facelets)")
+        continue
+      }
       if($item.event.type -ne 'GYRO') { continue }
       $q=$item.event.quaternion
       $lines.Add([String]::Format([Globalization.CultureInfo]::InvariantCulture,
@@ -90,6 +106,7 @@ try {
     }
     $lines.Add('end')
   }
+  if($RequireQiyiSC -and !$scSessions) { throw 'No QY-QYSC-S session with moves found' }
   $lines | & "$JdkBin/java.exe" -ea -cp "$work;$cp" cn.cubebridge.mobile.Replay
   if ($LASTEXITCODE) { throw 'Gyro replay failed' }
 } finally {

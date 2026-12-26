@@ -32,6 +32,15 @@
  <h2 id="appTitle"><em>02</em> 平板上的 App</h2>
  <div id="apps" class="apps" role="group" aria-label="目标应用"></div>
  <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
+<section id="scMode" class="box" hidden>
+ <div class="row"><h3>魔方星球连接</h3>
+  <div class="toggle" role="group" aria-label="奇艺转魔方星球的方案" aria-describedby="scHint">
+   <button id="scDefault" aria-pressed="true" disabled>默认</button>
+   <button id="scCompat" aria-pressed="false" disabled>兼容</button>
+  </div>
+ </div>
+ <p id="scHint"></p>
+</section>
 <section id="speedChoice" class="box" hidden>
 <div class="row"><h3>转译模式</h3>
 <div class="toggle" role="group" aria-label="转译模式" aria-describedby="speedHint">
@@ -77,6 +86,8 @@
  </section>
  <section class="box" id="out" hidden>
   <h3 id="stage"></h3><p id="outInfo"></p>
+  <p id="scStatus" hidden></p>
+  <button id="syncGan" class="light" data-cmd="syncGan" hidden>补发当前图案</button>
   <button id="retry" class="link" data-cmd="retry">重新开启广播</button>
   <button id="restartWcu" class="link" data-cmd="restartWcu" hidden>只重开 WCU 广播</button>
 </section>
@@ -159,7 +170,8 @@
  </div>
  <details><summary>如何测试和排查连接问题</summary>
  <div id="helpThree">
-  <p>双设备跨品牌转译时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧或对战，遇到排队时利用转动历史合发连续步，暂停向目标 App 发送姿态和空闲补帧。若目标 App 漏步，请停止转译并切回标准。</p>
+  <p>奇艺 SC 转魔方星球若能连接却不跟转，先看实体步数是否增加。已订阅且收到初始图案回执后，可停手两秒点「补发当前图案」，只向目标 App 发送当前图案，不改动实体。仍无反应请先复制摘要，停止后切换「兼容」，在魔方星球刷新并选 GANi4 和对应尾号。兼容方案逐步发送。</p>
+  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧或对战，遇到排队时利用转动历史合发连续步，暂停向目标 App 发送姿态和空闲补帧。若目标 App 漏步，请停止转译并切回标准。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
   <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
   <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。</p>
@@ -180,7 +192,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.13　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.14　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>
