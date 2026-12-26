@@ -1,0 +1,10 @@
+G2M Bridge V1.1
+原作者 hjleva
+原项目 https://github.com/hjleva/G2M-Bridge
+上游提交 d0496d137f6bde7da33d2f322a49b163c7f985f7
+
+经作者授权，z的三次方将此模块集成到 CubeBridge Mobile，供魔友开展非商业的技术学习与互操作测试。
+该模块的原始转译功能归原作者。集成涉及署名与版本显示、入口互斥和退出时的蓝牙名称恢复。
+作者对本项目的授权不代表向其他项目作出相同授权。如需单独复用 G2M，请联系原作者。
+原版声明和说明见源码包 g2m/README.upstream.md。
+Kotlin 标准库由 JetBrains 及贡献者提供，使用 Apache License 2.0。

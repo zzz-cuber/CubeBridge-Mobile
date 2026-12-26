@@ -11,7 +11,7 @@ public BluetoothGattService service=new BluetoothGattService();
 public boolean gan2;
 public BluetoothGattService getService(UUID id){
  if(gan2)return id.toString().startsWith("6e400001")?service:null;
- return (id.toString().endsWith("b0")||id.toString().startsWith("00000010"))?service:null;}
+ return (id.toString().endsWith("b0")||id.toString().startsWith("00000010")||id.toString().startsWith("0000fff0"))?service:null;}
 public void disconnect(){disconnected=true;}
 public void close(){closed=true;}
 public boolean requestMtu(int n){return true;}

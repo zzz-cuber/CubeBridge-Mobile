@@ -86,7 +86,7 @@ final class TwoCentral {
     }
     void query(boolean background){
         Attempt a=owner;
-        if(a!=null && a.idle() && clock()-a.lastRead>=450)
+        if(a!=null && a.idle() && clock()-a.lastRead>=450 && (!background || clock()-a.lastTurn>=850))
             a.safe(()->a.read(quietChecks && background));
     }
 
@@ -100,6 +100,7 @@ final class TwoCentral {
         private int stage=DIAL, type, active;
         private long deadline=clock()+14000, sentAt, since, lastPacket, lastRead, nextRead, lastTurn;
         private long nextProbe, nextPower, resetDeadline, leadDeadline, nextHistory;
+        private boolean lastRequested, endCheck;
         private int historyTries, historyAnchor=-1, reads;
         private boolean recovering, quiet, checkNeeded, slow;
         private final ArrayDeque<byte[]> startup=new ArrayDeque<>();
@@ -232,6 +233,7 @@ final class TwoCentral {
                 if(job==RESET){lost("WRITE_FAILED");return;}
             }else if(job==RESET)nextRead=clock()+200;
             if(!startup.isEmpty())send(startup.remove(),START);
+            else if(success && recovering && reads==0)read(false);
         }
         @Override public void onCharacteristicWrite(BluetoothGatt link,BluetoothGattCharacteristic c,int status){
             if(live(link) && c==tx && active!=0)safe(()->finished(status==BluetoothGatt.GATT_SUCCESS));
@@ -266,7 +268,7 @@ final class TwoCentral {
             }
             if(b.state!=null){
                 boolean internal=quiet && stage==LIVE && !recovering && !b.resetConfirmed;
-                checkNeeded=quiet=false;
+                checkNeeded=quiet=endCheck=false;
                 if(stage==SEED){
                     stage=LIVE;
                     since=lastTurn=now;
@@ -287,11 +289,12 @@ final class TwoCentral {
             for(InputCodec.Move m:b.moves){
                 if(owner!=this)return;
                 lastTurn=now;
+                endCheck=true;
                 sink.onMove(m.face,m.turn,m.timeMs);
             }
             if(b.pose!=null && !recovering && owner==this)sink.onPose(b.pose);
             if(!parser.waitingForTurn())leadDeadline=0;
-            else if(leadDeadline==0)leadDeadline=now+1200;
+            else if(leadDeadline==0){leadDeadline=now+200;lastRequested=false;}
             if(!parser.missing())historyAnchor=-1;
             else if(!recovering && active==0 && historyAnchor!=parser.anchor())history(now);
         }
@@ -304,8 +307,34 @@ final class TwoCentral {
             }
             if(historyTries>=2){repair("HISTORY_TIMEOUT");return;}
             historyTries++;
-            nextHistory=now+450;
+            nextHistory=now+(historyTries==1?180:260);
             send(parser.historyRequest(),HISTORY);
+        }
+        private void resolveLead(long now){
+            if(!lastRequested){
+                lastRequested=true;
+                byte[] request=parser.lastTurnRequest();
+                if(request!=null){
+                    sink.onEvent("GAN251_LAST_QUERY");
+                    leadDeadline=now+260;
+                    send(request,HISTORY);
+                    return;
+                }
+            }
+            // No verified turn was available. This is a requested, validated
+            // absolute state newer than the display, with no pending MOVE.
+            // Deliver that picture once, without assigning it a move count.
+            Cube state=parser.takeLeading();
+            leadDeadline=0;
+            if(state==null)return;
+            lastTurn=now;
+            nextProbe=now+15000;
+            checkNeeded=quiet=endCheck=false;
+            sink.onEvent("STATE_AHEAD");
+            sink.onEvent("RESYNC_START");
+            if(owner!=this)return;
+            sink.onEvent("RESYNC_OK");
+            sink.onState(state,parser.battery());
         }
         private void repair(String reason){
             if(stage!=LIVE || owner!=this)return;
@@ -328,7 +357,7 @@ final class TwoCentral {
                 reads++;
                 // No permission to tear down a healthy bearer when snapshots
                 // are missing. Keep a slow, read-only recovery path open.
-                nextRead=now+(reads<3?1200:5000);
+                nextRead=now+(reads==1?300:reads==2?600:reads==3?1600:5000);
                 if(reads==3)sink.onEvent("RESYNC_WAIT");
             }
             send(parser.stateRequest(),recovering?REPAIR:CHECK);
@@ -339,11 +368,18 @@ final class TwoCentral {
             if(resetDeadline!=0 && now>=resetDeadline){lost("VERIFY_TIMEOUT");return;}
             if(active!=0){
                 if(now-sentAt>=3500 && !slow){slow=true;sink.onEvent("WRITE_SLOW");}
+                if(leadDeadline!=0 && now>=leadDeadline+350 && !parser.missing()){
+                    // The ED/A3 picture has already arrived. Do not wait for
+                    // a lost write callback, or issue a second ATT operation.
+                    lastRequested=true;
+                    resolveLead(now);
+                    return;
+                }
                 // A live orientation stream can conceal an abandoned ATT write.
                 // Preserve an otherwise valid turn stream. Once a missing turn
                 // requires a read, do not leave both devices frozen indefinitely.
-                if(now-sentAt>=12000 && (now-lastPacket>=12000 || parser.missing() ||
-                        parser.waitingForTurn() || recovering))lost("WRITE_TIMEOUT");
+                if(now-sentAt>=12000 && (parser.missing() || parser.waitingForTurn() ||
+                        recovering || (active==START && now-lastPacket>=12000)))lost("WRITE_TIMEOUT");
                 return;
             }
             if(stage==SEED){if(now-lastRead>=2000)read(false);return;}
@@ -355,12 +391,19 @@ final class TwoCentral {
             }else if(parser.missing()){
                 if(historyAnchor!=parser.anchor() || now>=nextHistory)history(now);
             }else if(leadDeadline!=0){
-                if(now>=leadDeadline)repair("STATE_AHEAD");
+                if(now>=leadDeadline)resolveLead(now);
             }else if(checkNeeded && now-lastTurn>=1000 && now-lastRead>=5000){
                 sink.onEvent("TWO_CHECK");read(true);
             }else if(now>=nextPower && now-lastTurn>=1500){
                 nextPower=now+120000;
                 send(parser.batteryRequest(),POWER);
+            }else if(endCheck && now-lastTurn>=1200 && now-lastRead>=1200){
+                // One local read at the end of a burst, never per turn. A
+                // matching picture must not reset the destination's timeline.
+                endCheck=false;
+                nextProbe=now+15000;
+                sink.onEvent("TAIL_CHECK");
+                read(true);
             }else if(gan && now>=nextProbe && now-lastRead>=5000 &&
                      now-lastTurn>=5000 && (now-lastPacket>=5000 || now-lastRead>=15000)){
                 // Continuous pose traffic does not prove the last move arrived.
@@ -371,7 +414,8 @@ final class TwoCentral {
         }
         @Override public void run(){
             safe(this::tick);
-            if(owner==this)handler.postDelayed(this,200);
+            if(owner==this)handler.postDelayed(this,stage==LIVE &&
+                    (parser.missing() || leadDeadline!=0 || (recovering && reads<3)) ? 50 : 200);
         }
     }
 }

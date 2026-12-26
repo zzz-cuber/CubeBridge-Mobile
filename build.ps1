@@ -4,6 +4,7 @@ param(
   [string]$AndroidJar = "$env:ANDROID_HOME\platforms\android-35\android.jar",
   [string]$BuildTools = "$env:ANDROID_HOME\build-tools\35.0.0",
   [string]$KeyDir = "$env:USERPROFILE\.cubebridge-mobile",
+  [string]$KotlinCache = "$env:LOCALAPPDATA\CubeBridgeBuild\kotlin-2.0.21",
   [switch]$Test
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,27 @@ function Get-BridgePassword {
   $sec=Get-Content -LiteralPath $saved | ConvertTo-SecureString
   return [Net.NetworkCredential]::new('mobile',$sec).Password
 }
+# Pin the upstream project's Kotlin compiler and every JVM dependency.
+# Only kotlin-stdlib is included in the app. No installer or runtime downloads.
+function Get-BridgeKotlinDependencies {
+  $null=New-Item -ItemType Directory -Force -Path $KotlinCache
+  foreach($line in Get-Content -LiteralPath "$PSScriptRoot\g2m\dependencies.txt"){
+    if($line -notmatch '^([a-f0-9]{64})  ([a-zA-Z0-9_./-]+\.jar)$'){throw 'Invalid Kotlin dependency entry'}
+    $digest=$Matches[1];$rel=$Matches[2]
+    $file=Join-Path $KotlinCache ([IO.Path]::GetFileName($rel))
+    if(!(Test-Path -LiteralPath $file)){
+      $temp=$file+'.'+[Guid]::NewGuid().ToString('N')+'.part'
+      Invoke-WebRequest -UseBasicParsing -Uri "https://repo.maven.apache.org/maven2/$rel" -OutFile $temp
+      if((Get-FileHash -Algorithm SHA256 -LiteralPath $temp).Hash -ne $digest){throw "Unexpected download digest for $rel"}
+      Move-Item -LiteralPath $temp -Destination $file
+    }
+    if((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $digest){throw "Kotlin cache digest mismatch for $file"}
+    (Resolve-Path -LiteralPath $file).Path
+  }
+}
+$kc=@(Get-BridgeKotlinDependencies)
+$std=$kc | Where-Object {$_ -like '*kotlin-stdlib-2.0.21.jar'}
+$annotations=$kc | Where-Object {$_ -like '*annotations-13.0.jar'}
 foreach($p in "$JdkBin\javac.exe","$JdkBin\java.exe","$JdkBin\keytool.exe",$AndroidJar,"$BuildTools\aapt2.exe","$BuildTools\lib\d8.jar","$BuildTools\lib\apksigner.jar","$BuildTools\zipalign.exe"){
   if(!(Test-Path -LiteralPath $p)) {throw "Missing tool $p"}
 }
@@ -34,7 +56,7 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.9.apk'
+$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.12.apk'
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")
@@ -42,11 +64,17 @@ try {
   $assets=Join-Path $work 'assets'
   Copy-Item -LiteralPath 'assets' -Destination $assets -Recurse
   Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $assets 'GPL-3.0.txt')
-  Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt' -Destination $assets
+  Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt','licenses/G2M-Bridge.txt','licenses/Kotlin-Apache-2.0.txt' -Destination $assets
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('link','-o',"$work\base.apk",'-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work\gen",'-A',$assets,"$work\res.zip")
   $sources=@(Get-ChildItem -Path 'src',"$work\gen" -Recurse -Filter *.java -File | ForEach-Object {$_.FullName})
   Invoke-BridgeTool "$JdkBin\javac.exe" (@('-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-g:none','-d',"$work\classes",'-classpath',$AndroidJar)+$sources)
+  # A separate native Activity. Do not route G2M through the CubeBridge engines.
+  $g2m=Join-Path $work 'g2m.jar'
+  Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',($kc -join ';'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-no-jdk','-jvm-target','17','-classpath',"$AndroidJar;$std;$annotations;$work\classes",'-d',$g2m,'g2m/MainActivity.kt','g2m/BridgeProtocol.kt')
   if($Test) {
+    $qaPath="$work\cases;$work\classes;$g2m;$std;$AndroidJar"
+    Invoke-BridgeTool "$JdkBin\javac.exe" @('--release','8','-Xlint:-options','-encoding','UTF-8','-d',"$work\cases",'-classpath',$qaPath,'qa/g2m/G2mTests.java')
+    Invoke-BridgeTool "$JdkBin\java.exe" @('-ea','-cp',$qaPath,'cn.cubebridge.mobile.G2mTests')
     $tests=@(Get-ChildItem -Path 'tests' -Filter *.java -File -Recurse)
     Invoke-BridgeTool "$JdkBin\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-d',"$work\cases",'-classpath',"$work\classes;$AndroidJar")+$tests.FullName)
     foreach($t in $tests) {
@@ -57,7 +85,8 @@ try {
   }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::CreateFromDirectory("$work\classes","$work\code.jar")
-  Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',"$BuildTools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','26','--release','--lib',$AndroidJar,'--output',"$work\dex","$work\code.jar")
+  Invoke-BridgeTool "$JdkBin\java.exe" @('-cp',"$BuildTools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','26','--release','--lib',$AndroidJar,'--output',"$work\dex","$work\code.jar",$g2m,$std)
+  if(Test-Path -LiteralPath "$work\dex\classes2.dex"){throw 'Unexpected multidex output'}
   $zip=[IO.Compression.ZipFile]::Open("$work\base.apk",[IO.Compression.ZipArchiveMode]::Update)
   try { $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$work\dex\classes.dex",'classes.dex') } finally { $zip.Dispose() }
   Invoke-BridgeTool "$BuildTools\zipalign.exe" @('-f','4',"$work\base.apk","$work\aligned.apk")

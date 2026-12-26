@@ -8,8 +8,13 @@ interface OutputPort {
         void onReset();
         void onQuery();
         default boolean allowPocketStatus(){return true;}
+        default boolean fastMode(){return false;}
+        // Queue depth in turns, excluding an in-flight notification. batch > 0 only on
+        // a successful submission. An unavailable timing sample is reported as -1.
+        default void onTraffic(int pending,int batch,long waitMs,long callbackMs){}
     }
 
+    default void refreshPermission(){}
     String suggestedName(String app,String profile);
     void start(String app,String profile,Cube initial,int battery);
     void stop();

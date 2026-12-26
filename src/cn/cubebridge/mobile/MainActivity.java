@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
     private void render(){
         if(!here||!loaded||service==null||web==null)return;
         try{
-            JSONObject v=new JSONObject(service.view());
+            JSONObject v=service.view();
             if(SystemClock.elapsedRealtime()>=nextCheck) {
                 cachedCap=RelayService.capability(this);cachedAlias="";
                 if(cachedCap.equals("ON")||cachedCap.equals("SCAN_ONLY")){
@@ -142,8 +142,13 @@ public final class MainActivity extends Activity {
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private boolean permitted(String p){return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED;}
-    private void scan(boolean only,boolean mayAsk){
-        if(service==null||asking)return;
+    private void scan(boolean only,boolean mayAsk){scanOrOpen(only,mayAsk,false);}
+    private void scanOrOpen(boolean only,boolean mayAsk,boolean g2m){
+        if(service==null||asking||isFinishing()||isDestroyed())return;
+        if(G2mHost.busy()){toast("请先退出 G2M，等蓝牙释放后再试。");return;}
+        if(g2m && !service.idleForTwoShortcut()){
+            toast("请先停止 CubeBridge，等蓝牙释放和原名恢复后再进入。");return;
+        }
         local=only;
         ArrayList<String> required=new ArrayList<>();
         if(Build.VERSION.SDK_INT>=31){
@@ -157,9 +162,9 @@ public final class MainActivity extends Activity {
                 toast(Build.VERSION.SDK_INT>=31?"需要允许附近设备权限。":"旧版安卓搜索蓝牙需要定位权限。");
                 render();return;
             }
-            if(Build.VERSION.SDK_INT>=33&&!permitted(Manifest.permission.POST_NOTIFICATIONS))
+            if(!g2m && Build.VERSION.SDK_INT>=33&&!permitted(Manifest.permission.POST_NOTIFICATIONS))
                 required.add(Manifest.permission.POST_NOTIFICATIONS);
-            asking=true;requestPermissions(required.toArray(new String[0]),91);return;
+            asking=true;requestPermissions(required.toArray(new String[0]),g2m?92:91);return;
         }
         String cap=RelayService.capability(this);
         if(cap.equals("OFF")){toast("请先开启蓝牙，再点搜索。");settings(false);return;}
@@ -168,13 +173,18 @@ public final class MainActivity extends Activity {
             toast("旧版安卓请先打开定位开关，再搜索蓝牙。");return;
         }
         if(!only&&cap.equals("SCAN_ONLY")){toast("手机未提供广播能力，可先用单机验转。");render();return;}
-        service.scan(only);
+        if(!G2mHost.restoreName(this)){
+            toast("正在核对 G2M 的原蓝牙名，请保持蓝牙开启，稍后再试。");return;
+        }
+        if(g2m){
+            if(service.idleForTwoShortcut())G2mHost.launch(this);
+        }else service.scan(only);
     }
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){
         super.onRequestPermissionsResult(req,p,g);
-        if(req==91){
+        if(req==91 || req==92){
             if(!asking||service==null){asking=false;toast("授权已返回，请再次点击原来的测试方式。");return;}
-            asking=false;nextCheck=0;scan(local,false);
+            asking=false;nextCheck=0;scanOrOpen(local,false,req==92);
         }
     }
     private void settings(boolean app){
@@ -215,13 +225,23 @@ public final class MainActivity extends Activity {
             return out.toString();
         }catch(Exception ignored){return "未能读取证书，请以独立核验结果为准";}
     }
+    private void enterG2m(){
+        if(asking || !service.idleForTwoShortcut()){
+            toast("请先选择二阶，等待蓝牙释放和手机原名恢复。");return;
+        }
+        new AlertDialog.Builder(this).setTitle("G2M Bridge V1.1")
+            .setMessage("原作者 hjleva  ·  已获授权集成\n\n先复原 GAN 251 UI，在下一页点「启动桥接」。附近有多只魔方时，用「选择 GAN 魔方」。\n\n原版会尝试临时更改手机蓝牙名。请等识别为 WCU_MY22 后，再在另一台设备的 WCU CUBE 里连接。\n\n退出前请点「停止桥接」，再按系统返回。日志可能包含蓝牙地址，分享前请遮挡。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("进入 G2M",(d,w)->{if(here)scanOrOpen(false,true,true);}).show();
+    }
     private void about(){
         String signer=installedSigner();
         String status=RELEASE_CERT.equals(signer)?"与制作者「z的三次方」的发布证书一致":
             signer.matches("[0-9a-f]{64}")?"与原发布证书不同，可能是自行编译或第三方修改的版本":"无法核对签名";
         String value="Android 版移植与开发\nz的三次方（GitHub · zzz-cuber）\n"+
             "CubeBridge Mobile "+installedVersion()+"\n\n"+
-            "本应用基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（GPL-3.0-only）。\n\n"+
+            "G2M Bridge V1.1 原作者 hjleva\nhttps://github.com/hjleva/G2M-Bridge\n经作者授权集成为独立板块。\n\n"+
+            "CubeBridge 主程序基于 CubeBridge3 项目，遵循 GNU GPL v3（GPL-3.0-only）。第三方模块见来源与许可。\n\n"+
             "欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。\n\n"+
             "原始发布地址\n"+ORIGIN+"\n\n"+
             "本机签名核对\n"+status+"\n\n"+
@@ -234,8 +254,8 @@ public final class MainActivity extends Activity {
             .setNeutralButton("开源许可",(d,w)->licenses()).show();
     }
     private void licenses(){
-        final String[] files={"THIRD_PARTY_NOTICES.md","GPL-3.0.txt","gan2x2ui.txt","smartcube-web-bluetooth.txt"};
-        final String[] names={"来源、署名与修改说明","GNU GPL v3","gan2x2ui · MIT","smartcube-web-bluetooth · MIT"};
+        final String[] files={"THIRD_PARTY_NOTICES.md","GPL-3.0.txt","gan2x2ui.txt","smartcube-web-bluetooth.txt","G2M-Bridge.txt","Kotlin-Apache-2.0.txt"};
+        final String[] names={"来源、署名与修改说明","GNU GPL v3","gan2x2ui · MIT","smartcube-web-bluetooth · MIT","G2M Bridge V1.1 · hjleva","Kotlin · Apache 2.0"};
         new AlertDialog.Builder(this).setTitle("开源许可").setItems(names,(d,i)->{
             try{
                 new AlertDialog.Builder(this).setTitle(names[i]).setMessage(asset(files[i]))
@@ -282,6 +302,15 @@ public final class MainActivity extends Activity {
     private void command(String action,String argument){
         if(service==null||!here||isFinishing()||isDestroyed())return;
         switch(action){
+            case "g2m":enterG2m();break;
+            case "my22gan":
+                if(asking)break;
+                if(service.selectMy22Gan())scan(false,true);
+                else toast("请先选择二阶，并等待上次连接释放。");
+                break;
+            case "speed":
+                if("fast".equals(argument)||"normal".equals(argument))service.speed("fast".equals(argument));
+                break;
             case "select":
                 String[] s=argument.split("\\|",-1);if(s.length==4 && ("2".equals(s[3])||"3".equals(s[3])))
                     service.choose(s[0],s[1],s[2],Integer.parseInt(s[3]));

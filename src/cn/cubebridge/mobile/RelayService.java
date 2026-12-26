@@ -20,6 +20,29 @@ public final class RelayService extends Service {
     private int generation,revision;
     private Physical input;
     private OutputPort output;
+    private HandlerThread radioThread;
+    private Handler radio;
+    private TurnMeter meter=new TurnMeter();
+    private boolean speedChoice,fast;
+    private Handler radioHandler(){
+        if(radio==null){
+            radioThread=new HandlerThread("CubeBridge-GATT");
+            radioThread.start();
+            radio=new Handler(radioThread.getLooper());
+        }
+        return radio;
+    }
+    private OutputPort livePort(OutputPort.Listener listener){
+        Handler h=radioHandler();
+        return new RadioPort(h::post,ui::post,listener,
+                relay->order==2?new TwoPeripheral(this,relay,oldMarker,h):new Virtual(this,relay,3,h));
+    }
+    void speed(boolean on){
+        if(running || speedChoice==on)return;
+        speedChoice=on;
+        prefs.edit().putBoolean("speed",on).apply();
+        changedNow();
+    }
     private boolean holding;
     private int holdToken;
     private OutputPort port(OutputPort.Listener listener){
@@ -42,7 +65,7 @@ public final class RelayService extends Service {
         return order==2 && "gan".equals(brand) && wcuTarget();
     }
     void pocketKeep(String session,boolean enabled){
-        if(!my22Target() || !motionAllowed(session) || enabled==pocketKeep)return;
+        if(fast || !my22Target() || !motionAllowed(session) || enabled==pocketKeep)return;
         pocketKeep=enabled;
         if(enabled)wcu.pocketPaused=false;
         if(output!=null)output.my22Compatibility(enabled);
@@ -77,7 +100,7 @@ public final class RelayService extends Service {
     }
     long poseSubscription(){return motion.subscription;}
     boolean canRelayPose(String session){
-        return motionAllowed(session) && order==3 && !solo && !motion.paused && output!=null
+        return !fast && motionAllowed(session) && order==3 && !solo && !motion.paused && output!=null
                 && "SUBSCRIBED".equals(stage) && motion.fresh(SystemClock.elapsedRealtime());
     }
     void forwardPose(String session,boolean enable){
@@ -95,7 +118,16 @@ public final class RelayService extends Service {
     private final ArrayDeque<String> history=new ArrayDeque<>();
     private final ArrayDeque<String> phases=new ArrayDeque<>();
     private boolean pending;
-    private final Runnable update=()->{pending=false;if(observer!=null)observer.run();};
+    private final Runnable update=new Runnable(){
+        @Override public void run(){
+            pending=false;
+            if(observer==null)return;
+            observer.run();
+            if(running && ready && meter.tps(SystemClock.elapsedRealtime())>0 && !pending){
+                pending=true;ui.postDelayed(this,fast?160:105);
+            }
+        }
+    };
     private void saveChoice(){
         prefs.edit().putString("brand",brand).putString("app",app).putString("profile",profile).putInt("order",order).apply();
     }
@@ -103,6 +135,7 @@ public final class RelayService extends Service {
     @Override public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
+        speedChoice=prefs.getBoolean("speed",false);
         prepareTemporaryName();
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
         order=prefs.getInt("order",3);
@@ -116,7 +149,7 @@ public final class RelayService extends Service {
         if(!running)stopSelf(id);
         return START_NOT_STICKY;
     }
-    @Override public void onDestroy(){observer=null;end();super.onDestroy();}
+    @Override public void onDestroy(){observer=null;end();ui.removeCallbacks(update);if(radioThread!=null)radioThread.quitSafely();super.onDestroy();}
     void observe(Runnable callback){observer=callback;}
     void unobserve(Runnable callback){if(observer==callback)observer=null;}
     private void prepareTemporaryName(){
@@ -219,11 +252,15 @@ public final class RelayService extends Service {
         }
         changed();
     }
-    private void changed(){if(observer!=null && !pending) {pending=true;ui.postDelayed(update,90);}}
-    private void changedNow(){ui.removeCallbacks(update);pending=true;ui.post(update);}
+    private void changed(){
+        if(output!=null)output.refreshPermission();
+        if(observer!=null && !pending){pending=true;ui.postDelayed(update,fast && running && ready?160:90);}
+    }
+    private void changedNow(){if(output!=null)output.refreshPermission();ui.removeCallbacks(update);pending=true;ui.post(update);}
     private void count(String e){
-        if(e!=null && e.matches("[A-Z0-9_]{1,42}") && (counts.size()<90||counts.containsKey(e)))
-            counts.put(e,counts.getOrDefault(e,0)+1);
+        Integer count=counts.get(e);
+        if(count!=null){counts.put(e,count+1);return;}
+        if(e!=null && counts.size()<144 && e.matches("[A-Z0-9_]{1,42}"))counts.put(e,1);
     }
     private void trace(String s){
         if(phases.size()>=34)phases.removeFirst();
@@ -254,17 +291,28 @@ public final class RelayService extends Service {
         changedNow();
     }
     private void deviceReset(){
-        wcu=new WcuLink();myCommands=0;pocketKeep=true;pocketPaint=0;
+        meter=new TurnMeter();wcu=new WcuLink();myCommands=0;pocketKeep=true;pocketPaint=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
         turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();writing=recovering=false;rawCube=baseline=null;
     }
     private void prepareMode(boolean local) {
-        solo=local;
+        solo=local;fast=!local && speedChoice;
+        pocketKeep=!fast;
         verifier=local && !brand.equals(app)?new LocalCheck(app):null;
         reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=local||!app.equals("moyu")?"":profile;
     }
+    private int pendingStops;
+    boolean selectMy22Gan(){
+        if(!idleForTwoShortcut())return false;
+        choose("moyu","gan",profile,2);
+        return true;
+    }
+    boolean idleForTwoShortcut(){
+        return order==2 && !running && !writing && !recovering && !gate.pending &&
+            !leaseActive && !tempName.pending() && pendingStops==0 && !G2mHost.busy();
+    }
     void scan(boolean local){
-        if(running || (!local && brand.equals(app)))return;
+        if(running || G2mHost.busy() || (!local && brand.equals(app)))return;
         deviceReset();motion.entered("",false);counts.clear();phases.clear();seenPhone=oldMarker=namedAdv=false;
         if(!tempName.pending())nameStatus="";
         prepareMode(local);
@@ -295,7 +343,7 @@ public final class RelayService extends Service {
                         ui.postDelayed(stalePose,2800);
                         changed();
                     }
-                    if(ready && !gate.pending && !recovering && !writing && output!=null &&
+                    if(!fast && ready && !gate.pending && !recovering && !writing && output!=null &&
                             ((my22Target() && pocketKeep) || (motion.forwarding && clock-lastTurn>=130)))
                         output.pose(a);
                 }
@@ -370,6 +418,7 @@ public final class RelayService extends Service {
                     if(gate.pending)cancelReset("魔方已转动，请重新发起同步。");
                     else if(!writing)resetMessage="";
                     lastTurn=SystemClock.elapsedRealtime();turns+=turn==1?2:1;
+                    meter.received(lastTurn,turn==1?2:1);
                     rawCube.move(face,turn);cube.move(face,turn);
                     if(history.size()==9)history.removeFirst();
                     history.addLast("URFDLB".substring(face,face+1)+(turn==1?"2":turn==2?"′":""));
@@ -475,9 +524,20 @@ public final class RelayService extends Service {
         namedAdv=false;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
-            output=port(new OutputPort.Listener(){
+            output=livePort(new OutputPort.Listener(){
                 private boolean closeStuck;
                 private boolean live(){return token==revision&&running&&(ready||holding);}
+                @Override public boolean fastMode(){return fast;}
+                @Override public void onTraffic(int pendingTurns,int batch,long wait,long ack){
+                    if(!live())return;
+                    meter.output(pendingTurns,batch,wait,ack);
+                    if(batch>1)count("OUT_PACKED");
+                    if(wait>=200)count("OUT_WAIT_200MS");
+                    if(wait>=500 && counts.getOrDefault("OUT_WAIT_500MS",0)==0)trace("OUT_WAIT_500MS");
+                    if(wait>=500)count("OUT_WAIT_500MS");
+                    if(ack>=120)count("OUT_CALLBACK_120MS");
+                    if(pendingTurns==0 || batch>0)changed();
+                }
                 @Override public void onPhase(String p,String info){
                     if(!live())return;
                     if(!p.equals(stage))trace("OUT_"+p);
@@ -495,7 +555,7 @@ public final class RelayService extends Service {
                 @Override public void onEvent(String e){
                     if(!live())return;
                     count("OUT_"+e);
-                    if("SUBSCRIBE".equals(e))motion.unsubscribe();
+                    if("SUBSCRIBE".equals(e)){motion.unsubscribe();meter.subscribe();}
                     if("POSE_TX".equals(e)){
                         motion.sent++;
                         if(wcuTarget())wcu.event(e,SystemClock.elapsedRealtime(),turns,linkMoves);
@@ -555,7 +615,7 @@ public final class RelayService extends Service {
                     requestReset(false);
                 }
                 @Override public boolean allowPocketStatus(){
-                    return live() && my22Target() && pocketKeep && !recovering && !writing && !gate.pending;
+                    return live() && !fast && my22Target() && pocketKeep && !recovering && !writing && !gate.pending;
                 }
                 @Override public void onQuery(){
                     if(!live()||writing||gate.pending)return;
@@ -638,7 +698,15 @@ public final class RelayService extends Service {
     private void closeOutput(){
         holding=false;holdToken++;
         motion.forwarding=false;revision++;OutputPort old=output;output=null;
-        if(old!=null)try{old.stop();}catch(RuntimeException ignored){}
+        if(old!=null){
+            try{old.stop();}catch(RuntimeException ignored){}
+            // RadioPort.stop() is asynchronous. Do not hand the radio to G2M
+            // before the worker has actually released the previous output.
+            if(radio!=null){
+                pendingStops++;
+                if(!radio.post(()->ui.post(()->pendingStops--)))pendingStops--;
+            }
+        }
         stage="OFF";outDetail="";
     }
     private void end(){
@@ -694,11 +762,12 @@ public final class RelayService extends Service {
         if(order==2 && "SUBSCRIBED".equals(stage))saveDrop("实体未恢复，已停止转译");
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.9 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.12 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
         s.append("收取步数 ").append(turns).append("  通知次数 ").append(tx).append("  曾订阅 ").append(seenPhone?"是":"否").append('\n');
+        s.append(meter.report(fast,targetOfReport.startsWith("local"),SystemClock.elapsedRealtime()));
         if(!motion.protocol.isEmpty())s.append("实体协议 ").append(motion.protocol)
           .append("，标识来源 ").append(motion.advertised?"广播":"协议回退").append("，").append(motion.description())
           .append("，收到姿态 ").append(motion.samples).append(" 帧")
@@ -706,7 +775,7 @@ public final class RelayService extends Service {
         if(!targetOfReport.startsWith("local"))s.append("最近广播带建议名 ").append(namedAdv?"是":"否").append('\n');
         if(seenPhone){
             s.append("最近一次订阅，转动通知发送成功 ").append(linkMoves).append(" 次（手机系统回调）\n");
-            if(reportOrder==3 && "gan".equals(targetOfReport))s.append("GAN 有效指令 ").append(ganCommands)
+            if("gan".equals(targetOfReport))s.append("GAN 有效指令 ").append(ganCommands)
                     .append("  未识别指令 ").append(ganInvalid).append('\n');
         }
         if("moyu".equals(targetOfReport)){
@@ -731,9 +800,15 @@ public final class RelayService extends Service {
         for(Map.Entry<String,Integer> e:counts.entrySet())s.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
         return s.toString();
     }
-    String view(){
+    JSONObject view(){
         JSONObject data=new JSONObject();
         try{
+            data.put("fast",running?fast:speedChoice)
+              .put("tps",meter.tps(SystemClock.elapsedRealtime())).put("peakTps",meter.peakTps)
+              .put("queued",meter.queued).put("peakQueue",meter.peakQueue)
+              .put("submitted",meter.submitted).put("packed",meter.packed())
+              .put("waitMean",meter.waitMean()).put("waitPeak",meter.waitPeak)
+              .put("ackMean",meter.ackMean()).put("ackPeak",meter.ackPeak);
             data.put("brand",brand).put("app",app).put("profile",profile).put("running",running).put("solo",solo)
               .put("phase",phase).put("stage",stage).put("detail",detail).put("outDetail",outDetail)
               .put("alias",alias).put("nameOkay",nameOkay).put("ready",ready).put("battery",level)
@@ -772,6 +847,6 @@ public final class RelayService extends Service {
             if(chosen!=null)data.put("selected",new JSONObject().put("name",chosen.model.name).put("tail",devices.displayTail(chosen)));
             data.put("devices",list);
         }catch(JSONException ignored){}
-        return data.toString();
+        return data;
     }
 }

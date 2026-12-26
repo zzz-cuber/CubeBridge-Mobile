@@ -1,7 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const txt=(id,value)=>{let e=$(id);if(e.textContent!==String(value))e.textContent=value};
-const show=(id,open)=>{$(id).hidden=!open};
+const txt=(id,value)=>{
+const e=$(id),s=String(value),node=e.firstChild;
+if(node&&node.nodeType===3&&!node.nextSibling){if(node.nodeValue!==s)node.nodeValue=s}
+else if(e.textContent!==s)e.textContent=s;
+};
+const show=(id,open)=>{const e=$(id);if(e.hidden===!!open)e.hidden=!open};
 const send=(action,arg='')=>{if(window.Native)Native.send(action,arg)};
 const defs={
  moyu:['魔域','WCU CUBE','#E44853','#FFF2F3','#ff9b96','#ff6369','#cb364b'],
@@ -55,12 +59,20 @@ for(let id of Object.keys(defs)){
 for(let n of [2,3])$('order'+n).onclick=()=>pick(current.brand,current.app,current.profile,n);
 $('a').onclick=()=>pick(current.brand,current.app,'A');
 $('b').onclick=()=>pick(current.brand,current.app,'B');
+for(const [id,value] of [['speedNormal','normal'],['speedFast','fast']]){
+$(id).onclick=()=>{
+if(!current||current.running||current.brand===current.app||$(id).disabled)return;
+send('speed',value);
+};
+}
 const approveButton=document.querySelector('[data-cmd=approve]');
 const rejectButton=document.querySelector('[data-cmd=reject]');
 let sentTicket=null,promptTicket=null,armTimer=null;
 document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
  const cmd=b.dataset.cmd;
- if(cmd==='approve'||cmd==='reject'){
+if(cmd==='g2m'||cmd==='my22gan'){
+   if(current && current.order===2 && !current.running && !b.disabled)send(cmd);
+}else  if(cmd==='approve'||cmd==='reject'){
    if(!current||!current.approval||b.disabled)return;
    sentTicket=current.ticket;
    approveButton.disabled=rejectButton.disabled=true;
@@ -81,17 +93,27 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    b.disabled=true;send(cmd,String(current.session));
  }else send(cmd);
 });
+// Reuse all 24/54 cells while the order stays the same, even during bursts.
+const colors={U:'#fff',R:'#ef4557',F:'#1bc88b',D:'#ffdf40',L:'#ff9435',B:'#3d83ff'};
+let squares=[],lastFaces='';
 function drawNet(f,order){
- const key=order+'-'+f;
- if(lastNet===key)return;lastNet=key;$('net').textContent='';
- const cells=order*order;
- if(!f||f.length!==6*cells||!/^[URFDLB]+$/.test(f))return;
- const colors={U:'#fff',R:'#ef4557',F:'#1bc88b',D:'#ffdf40',L:'#ff9435',B:'#3d83ff'};
- [[2,1],[3,2],[2,2],[2,3],[1,2],[4,2]].forEach(([col,row],k)=>{
-  let face=document.createElement('div');face.className='face';face.style.gridColumn=col;face.style.gridRow=row;
-  for(let i=0;i<cells;i++){let sq=document.createElement('i');sq.style.background=colors[f[k*cells+i]];face.appendChild(sq)}
-  $('net').appendChild(face);
- });
+const key=order+'-'+f;
+if(lastNet===key)return;
+lastNet=key;
+const cells=order*order;
+if(!f||f.length!==6*cells||!/^[URFDLB]+$/.test(f)){
+$('net').textContent='';squares=[];lastFaces='';return;
+}
+if(squares.length!==f.length){
+$('net').textContent='';squares=[];lastFaces='';
+[[2,1],[3,2],[2,2],[2,3],[1,2],[4,2]].forEach(([col,row])=>{
+const face=document.createElement('div');face.className='face';face.style.gridColumn=col;face.style.gridRow=row;
+for(let i=0;i<cells;i++){const sq=document.createElement('i');squares.push(sq);face.appendChild(sq)}
+$('net').appendChild(face);
+});
+}
+for(let i=0;i<f.length;i++)if(lastFaces[i]!==f[i])squares[i].style.backgroundColor=colors[f[i]];
+lastFaces=f;
 }
 function choices(list,v){
  // Scan order stays stable while the signal refreshes. The native side also
@@ -169,25 +191,64 @@ function syncPanel(v){
  document.querySelector('[data-cmd=refresh]').disabled=prompt||v.writing||!!v.recovering;
  show('reset',!prompt&&!!v.reset);txt('reset',v.reset||'');
 }
+$('ble').onclick=()=>send(!current||current.cap==='PERMISSION'||current.permissionHint?'permissions':'settings');
+function speedControls(v,fast,two){
+const selectable=!v.running&&v.brand!==v.app;
+show('speedChoice',selectable);
+$('speedFast').disabled=$('speedNormal').disabled=!selectable;
+$('speedNormal').setAttribute('aria-pressed',String(!fast));
+$('speedFast').setAttribute('aria-pressed',String(fast));
+const singleStep=two&&v.brand==='moyu'&&v.app==='gan';
+const exception='魔域二阶转 GAN 仍逐步发送。极速只减轻手机负担，不合发。';
+const advice='若目标 App 漏步，请停止转译并切回标准。';
+txt('speedHint',singleStep?exception:fast?
+'排队时合发连续步，暂停向目标 App 发送姿态和空闲补帧。'+advice:
+'标准逐步发送。快速连拧或对战可试极速。手机会记住选择。');
+txt('speedStatus',fast?'极速':'标准');
+$('speedStatus').classList.toggle('fast',fast);
+show('speedAdvice',fast);
+txt('speedAdvice',singleStep?exception:advice);
+}
+function meter(v,active,subscribed){
+if(v.ready){
+txt('tps',v.tps||0);
+txt('peakTps',v.peakTps||0);
+}
+show('performancePanel',active);
+show('subMetrics',active&&subscribed);
+show('waitSubscription',active&&!subscribed);
+if(!active||!subscribed)return;
+txt('queued',(v.queued||0)+' 步');txt('peakQueue',(v.peakQueue||0)+' 步');
+for(const key of ['waitMean','waitPeak','ackMean','ackPeak']){
+txt(key,Number.isFinite(v[key])&&v[key]>=0?v[key]+' ms':'—');
+}
+txt('submitted',v.submitted||0);txt('packed',v.packed||0);
+}
+let lastRoute='';
 window.update=function(v){
  const two=v.order===2;
  v.order=two?2:3;
  current=v;
  let c=v.brand,a=v.app,r=v.running,alone=r&&v.solo,direct=c===a&&!alone;
+let first=v.ready, second=['ADVERTISING','CONNECTED','SUBSCRIBED'].includes(v.stage),third=v.stage==='SUBSCRIBED';
+const fast=!!v.fast&&!alone&&!direct;
+meter(v,r&&first&&!alone&&!direct,third);
+// Keep route controls and the hero unchanged while only counters or the net change.
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,fast].join('|');
+if(route!==lastRoute){
+lastRoute=route;
+speedControls(v,fast,two);
  document.querySelector('main').classList.toggle('two',two);
  for(let n of [2,3]){
    $('order'+n).setAttribute('aria-pressed',String(v.order===n));$('order'+n).disabled=r;
  }
- show('experiment',two);
- let first=v.ready, second=['ADVERTISING','CONNECTED','SUBSCRIBED'].includes(v.stage),third=v.stage==='SUBSCRIBED';
- let caps={ON:'蓝牙已开启',NONE:'无蓝牙',OFF:'蓝牙已关闭',PERMISSION:'检查权限',SCAN_ONLY:'仅可接收'};
- txt('bt',caps[v.cap]||'检测中');$('ble').dataset.on=v.cap;
- $('ble').onclick=()=>send(v.cap==='PERMISSION'||v.permissionHint?'permissions':'settings');
+ const shortcuts=two&&!r;
+ show('twoRoutes',shortcuts);
+ show('g2mEntry',shortcuts);
+ $('g2m').disabled=$('my22gan').disabled=!shortcuts;
  txt('mode',(two?'二阶实验':'三阶')+' · '+(alone?'单机验转':direct?'同品牌直连':(r?'手机转译中':'手机转译')+(a==='moyu'?' · '+v.profile:'')));
  txt('left',defs[c][0]);txt('right',alone?'本机验转':defs[a][1]);
  document.querySelector('.hero').classList.toggle('long',!alone&&a==='qiyi');hero(c,a,alone,v.order);
- txt('how',alone?(two?'按 U、R、F 三轴记录，试 R R′ U U′ F F′。':'本机核对转动，不向其他设备广播。'):direct?'请在平板的官方 App 里直接连接实物。':!r?'手机连接魔方，平板打开官方 App。':
-  third?'平板已订阅，转动实物检查是否同步。':second?'在平板的 App 里选择虚拟魔方。':first?'实体已同步，请查看下方广播状态。':'请唤醒实体魔方，并断开其他连接。');
  show('steps',!direct&&!alone);
  document.querySelectorAll('#steps span').forEach((el,i)=>el.className=[first,second,third][i]?'on':(r&&i===(second?2:first?1:0)?'busy':''));
  show('idle',!r);show('running',r);show('launch',!r);show('stop',r);show('variant',a==='moyu'&&!direct);
@@ -201,12 +262,18 @@ window.update=function(v){
  show('start',!direct);$('start').disabled=r||direct;txt('start','搜索附近魔方');
  txt('solo',direct?'单机验转实体魔方':'单机验转');
  txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
+}
+ let caps={ON:'蓝牙已开启',NONE:'无蓝牙',OFF:'蓝牙已关闭',PERMISSION:'检查权限',SCAN_ONLY:'仅可接收'};
+txt('bt',caps[v.cap]||'检测中');if($('ble').dataset.on!==v.cap)$('ble').dataset.on=v.cap;
+ txt('how',alone?(two?'按 U、R、F 三轴记录，试 R R′ U U′ F F′。':'本机核对转动，不向其他设备广播。'):direct?'请在平板的官方 App 里直接连接实物。':!r?'手机连接魔方，平板打开官方 App。':
+  third?'平板已订阅，转动实物检查是否同步。':second?'在平板的 App 里选择虚拟魔方。':first?'实体已同步，请查看下方广播状态。':'请唤醒实体魔方，并断开其他连接。');
  const phases={SCAN:'选择附近的魔方',CONNECT:'正在连接实体',SYNC:'读取实体状态',RUN:two?'二阶跟转已就绪':'已同步实体魔方',RECONNECT:'等待实体重连'};
  const stages={OFF:'等待实体同步',STARTING:'正在开启广播',ADVERTISING:'广播已开启',CONNECTED:'平板正在连接',SUBSCRIBED:'平板已订阅',ERROR:'广播未就绪'};
  txt('phase',v.recovering?(two?'正在重读二阶图案':'正在重读三阶图案'):phases[v.phase]||'手机蓝牙');txt('battery',v.battery>=0?'电量 '+v.battery+'%':'');
  txt('detail',first?'':v.detail||'请将魔方放在手机旁，转动几下唤醒。');show('detail',!first);
  const scanning=r&&v.phase==='SCAN',list=scanning?v.devices||[]:[];
- choices(list,v);show('scanBar',scanning);show('back',scanning);show('state',r&&first);
+ if(scanning||$('devices').childElementCount)choices(list,v);
+show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  txt('found','附近魔方 · '+list.length+' 只');
  const selected=r&&!scanning&&v.selected;
  show('chosen',!!selected);txt('chosen',selected?selected.name+' · 尾号 '+selected.tail:'');
@@ -233,7 +300,7 @@ window.update=function(v){
     txt('outInfo','WCU 连接已断开，手机广播已恢复。若仍找不到设备，退出 WCU 设备列表再进入，或点下方「重新开启广播」。');
  }else if(wcu&&v.wcuDown&&v.stage==='CONNECTED'){
     txt('how','WCU 尚未恢复订阅，请稍候。');
- }else if(third&&a==='gan'&&!two){
+ }else if(third&&a==='gan'&&!alone&&!direct){
     const commands=v.ganCommands||0;
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
       (!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
@@ -263,11 +330,11 @@ window.update=function(v){
  const availableMotion=liveMotion&&!v.recovering&&!v.writing&&!v.approval;
  show('identity',liveMotion);
  txt('identity',liveMotion?'实测协议 · '+v.protocol+(v.hardware?'　设备报告 · '+v.hardware:''):'');
- show('qiNotice',r&&first&&!alone&&a==='qiyi'&&c==='gan'&&!v.forwardPose);
+ show('qiNotice',r&&first&&!alone&&a==='qiyi'&&c==='gan'&&(fast||!v.forwardPose));
  show('motion',liveMotion);
  txt('poseLabel',activeMotion?'正在接收':v.poseCount?'最近未更新':v.poseDescription||'尚未检测到姿态');
  $('poseLabel').classList.toggle('detected',!!activeMotion);
- txt('poseInfo',v.poseCount?'本次连接收到 '+v.poseCount+' 帧姿态数据'+(v.forwardPose||v.poseSent?' · 已发 '+v.poseSent+' 帧':''):'请整体转动魔方。未收到数据不能确定硬件是否支持。');
+ txt('poseInfo',v.poseCount?'本次连接收到 '+v.poseCount+' 帧姿态数据'+(!fast&&(v.forwardPose||v.poseSent)?' · 已发 '+v.poseSent+' 帧':''):'请整体转动魔方。未收到数据不能确定硬件是否支持。');
  show('angleMeter',!!activeMotion);
  txt('angleText','相对朝向 '+(v.poseAngle||0)+'°');
  $('angleFill').style.width=(Math.max(0,Math.min(180,v.poseAngle||0))/1.8)+'%';
@@ -275,10 +342,10 @@ window.update=function(v){
  show('sensor',liveMotion&&c==='moyu'&&!two&&(!v.poseCount||v.sensorOn||!activeMotion));
  $('sensor').disabled=!availableMotion;
  txt('sensor',v.sensorOn?'请求关闭姿态':'请求魔域姿态');
- show('poseOn',activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused);
- show('poseOff',liveMotion&&v.forwardPose);
+ show('poseOn',!fast&&activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused);
+ show('poseOff',!fast&&liveMotion&&v.forwardPose);
  $('poseOn').disabled=$('poseOff').disabled=!availableMotion;
- const pocketRoute=my22&&liveMotion&&c==='gan', keep=v.pocketKeep!==false;
+ const pocketRoute=!fast&&my22&&liveMotion&&c==='gan', keep=v.pocketKeep!==false;
  show('keepPanel',pocketRoute);
  show('pocketOn',pocketRoute&&!keep);
  show('pocketOff',pocketRoute&&keep);
@@ -300,7 +367,7 @@ window.update=function(v){
      !v.pocketReady?'图案发送成功后再等 250 毫秒，随后转发姿态。':
      !liveSent?'请整体转动魔方。空闲补帧只用于保持连接。':
      '按手机蓝牙发送回调计数。请在 WCU 核对整方朝向。');
- txt('poseHint',pocketRoute?'面转动优先。忙时合并姿态，只保留最新一帧。仅小 MTU 连接会空闲补帧。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
+ txt('poseHint',fast?'极速模式下可在本机查看姿态，暂停向目标 App 发送姿态与空闲补帧。':pocketRoute?'面转动优先。忙时合并姿态，只保留最新一帧。仅小 MTU 连接会空闲补帧。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
    v.forwardPose?'试发中。发送成功不代表目标 App 能显示，请检查方向。':
    activeMotion?(two||alone?'仅在本机检测，角度不计入步数。':'默认只转译面转动。姿态试发需要目标 App 支持。'):
    v.sensorNote||(c==='moyu'&&!two?'停手两秒后可请求姿态数据。':''));

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package cn.cubebridge.mobile;
+
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * The Android peripheral owns a separate serial looper. A busy WebView must not
+ * delay the next notification after Android returns a callback. The session
+ * token is this instance. Closed instances cannot publish late UI updates.
+ */
+final class RadioPort implements OutputPort {
+    private final Consumer<Runnable> radio,ui;
+    private final OutputPort target;
+    private final Listener owner;
+    private volatile boolean closed,allowStatus;
+    private boolean failed;
+
+    RadioPort(Consumer<Runnable> radio,Consumer<Runnable> ui,Listener owner,
+              Function<Listener,OutputPort> make){
+        this.radio=radio;this.ui=ui;this.owner=owner;
+        boolean fast=owner.fastMode();
+        refreshPermission();
+        target=make.apply(new Listener(){
+            public void onPhase(String phase,String info){publish(()->owner.onPhase(phase,info));}
+            public void onEvent(String e){publish(()->owner.onEvent(e));}
+            public void onQuery(){publish(owner::onQuery);}
+            public void onReset(){publish(owner::onReset);}
+            public boolean fastMode(){return fast;}
+            public boolean allowPocketStatus(){return !closed && allowStatus;}
+            public void onTraffic(int pending,int batch,long wait,long callback){
+                publish(()->owner.onTraffic(pending,batch,wait,callback));
+            }
+        });
+    }
+    public void refreshPermission(){allowStatus=owner.allowPocketStatus();}
+    private void publish(Runnable task){
+        if(!closed)ui.accept(()->{if(!closed)task.run();});
+    }
+    private void release(){
+        try{target.stop();}catch(RuntimeException ignored){}
+    }
+    private void send(Runnable task){
+        if(closed)return;
+        radio.accept(()->{
+            if(closed || failed)return;
+            try{task.run();}
+            catch(RuntimeException ex){
+                failed=true;
+                release();
+                publish(()->{
+                    owner.onEvent("SERVER_ERROR");
+                    owner.onPhase("ERROR","蓝牙发送暂停，请重新开启广播。");
+                });
+            }
+        });
+    }
+    public String suggestedName(String app,String profile){return target.suggestedName(app,profile);}
+    public void start(String app,String profile,Cube initial,int battery){
+        Cube snapshot=initial.copy();
+        send(()->target.start(app,profile,snapshot,battery));
+    }
+    public void stop(){
+        if(closed)return;
+        closed=true;
+        radio.accept(this::release);
+    }
+    public void pose(Attitude value){send(()->target.pose(value));}
+    public void move(int face,int turn,long ms){send(()->target.move(face,turn,ms));}
+    public void state(Cube value,int battery){
+        Cube snapshot=value.copy();
+        send(()->target.state(snapshot,battery));
+    }
+    public void pauseForState(){send(target::pauseForState);}
+    public void cancelReset(){send(target::cancelReset);}
+    public void confirmReset(){send(target::confirmReset);}
+    public void battery(int level){send(()->target.battery(level));}
+    public void my22Compatibility(boolean value){send(()->target.my22Compatibility(value));}
+}

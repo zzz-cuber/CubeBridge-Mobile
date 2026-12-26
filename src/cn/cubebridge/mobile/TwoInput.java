@@ -19,6 +19,15 @@ final class TwoInput {
     private final int[] actions=new int[16];
     private final long[] times=new long[16];
     private int window, historyEnd=-1, historySize;
+    // A read can be overtaken by live turns. Only the validated contiguous
+    // suffix *after* reanchor is eligible for replay over that absolute state.
+    // Retain at most 1.6 seconds at 20 turns/s, below half a MY22 counter.
+    private static final int TAIL=32;
+    private final int[] tailAction=new int[TAIL];
+    private final long[] tailTime=new long[TAIL];
+    private int tailSize;
+    private boolean repairing;
+    private int fixedHigh=-1;
 
     TwoInput(boolean gan,byte[] id,boolean live){
         this.gan=gan;
@@ -64,6 +73,15 @@ final class TwoInput {
         historySize=historyEnd-(first&~1)+1;
         return request(0xd1,4,historyEnd,0,historySize,0);
     }
+    byte[] lastTurnRequest(){
+        // A lone missed final turn does not have a following MOVE. Query
+        // just its aligned pair after the live notification's grace period.
+        if(!gan || !live || missing() || resetting || leading==null ||
+                ((leadingSerial-serial)&mask)!=1)return null;
+        historyEnd=(leadingSerial&255)|1;
+        historySize=2;
+        return request(0xd1,4,historyEnd,0,historySize,0);
+    }
 
     private void observe(int seq){
         if(floor<0 || ((seq-floor)&mask)<=mask/2)floor=seq;
@@ -74,8 +92,24 @@ final class TwoInput {
         if(leading!=null)observe(leadingSerial);
         serial=-1; previous=-1; window=0; historyEnd=-1;
         cube=leading=null;
+        repairing=live;
+        tailSize=0;
         invalid=requested=false;
         Arrays.fill(actions,0);
+    }
+    private void remember(int seq,int action,long time){
+        int diff=floor<0?1:(seq-floor)&mask;
+        if(diff==0 || diff>mask/2){
+            // A contradictory duplicate cannot be used to rebuild a suffix.
+            if(((floor-seq)&mask)<tailSize && tailAction[seq%TAIL]!=action)tailSize=0;
+            return;
+        }
+        floor=seq;
+        if(!repairing || diff!=1 || action==0)tailSize=0;
+        if(!repairing || action==0)return;
+        tailAction[seq%TAIL]=action;
+        tailTime[seq%TAIL]=time;
+        tailSize=Math.min(TAIL,tailSize+1);
     }
     private void diagnostic(InputCodec.Batch b,String code,boolean suspect){
         if(b.diagnostic==null || (suspect&&!b.suspect) || b.mismatch)b.diagnostic=code;
@@ -98,7 +132,9 @@ final class TwoInput {
             unreliable(b,gan?"GAN251_STATE":"MY22_STATE");
             return;
         }
-        if(floor>=0 && ((seq-floor)&mask)>mask/2)return;
+        if(repairing && !requested)return;
+        int replay=floor>=0 && ((seq-floor)&mask)>mask/2 ? (floor-seq)&mask : 0;
+        if(replay>tailSize)return;
         if(resetting){
             if(!verify || !incoming.solved())return;
             resetting=verify=false;
@@ -126,6 +162,31 @@ final class TwoInput {
         serial=seq;
         cube=incoming.copy();
         b.state=incoming;
+        repairing=false;
+        tailSize=0;
+        for(int n=0;n<replay;n++){
+            int index=(serial+1)%TAIL;
+            if(gan)play(b,tailAction[index],tailTime[index]);
+            else{
+                elapsed+=tailTime[index];
+                append(b,tailAction[index]-1);
+                advance(b);
+            }
+        }
+        if(replay>0)diagnostic(b,gan?"GAN251_TAIL_OK":"MY22_TAIL_OK",false);
+    }
+    // A requested state arrived before its live move. Give that move a
+    // chance, then use the already validated picture without inventing steps.
+    Cube takeLeading(){
+        if(!ready() || resetting || missing() || leading==null)return null;
+        Cube state=leading;
+        leading=null;
+        cube=state.copy();
+        serial=leadingSerial;
+        historyEnd=-1;
+        requested=false;
+        previous=-1;
+        return state;
     }
     private void append(InputCodec.Batch b,int code){
         InputCodec.Move m=new InputCodec.Move(code,elapsed);
@@ -139,6 +200,7 @@ final class TwoInput {
             if(!cube.facelets().equals(leading.facelets()))
                 gap(b,serial,gan?"GAN251_CONFLICT":"MY22_CONFLICT");
             leading=null;
+            if(window==0)historyEnd=-1;
         }
     }
     InputCodec.Batch feed(byte[] packet){
@@ -200,7 +262,7 @@ final class TwoInput {
                     break;
                 case 0xd1: history(d,p,len,b);break;
                 case 0xed:
-                    if(len>=7)state(b,Pocket.readGan(d,p*8+16),u16(d,p));
+                    if(len>=7)state(b,Pocket.readGan(d,p*8+16),ganSerial(u16(d,p),-1,b));
                     else unreliable(b,"GAN251_STATE");
                     break;
                 case 0xec:{
@@ -226,42 +288,80 @@ final class TwoInput {
         }
     }
     private static int u16(byte[] d,int p){return (d[p]&255)|((d[p+1]&255)<<8);}
+    private int ganSerial(int raw,long stamp,InputCodec.Batch b){
+        // Normal Gen4 uses the entire counter. Infer a fixed high byte only
+        // on a forward MOVE across a low-byte boundary, never from a snapshot
+        // or a replay whose timestamp predates the last accepted turn.
+        int base=ready()?serial:floor;
+        if(base<0 || resetting)return raw;
+        int high=raw>>>8, low=(raw-base)&255;
+        if(high!=fixedHigh && high==(base>>>8) && raw<base &&
+                stamp>=0 && low>0 && low<=actions.length &&
+                (previous<0 || ((stamp-previous)&0xffffffffL)<0x80000000L)){
+            fixedHigh=high;
+            diagnostic(b,"GAN251_SERIAL8",false);
+        }
+        if(high!=fixedHigh)return raw;
+        if(stamp>=0 && previous>=0 && ((stamp-previous)&0xffffffffL)>=0x80000000L)return base;
+        return (base+(low<128?low:low-256))&mask;
+    }
     private void move(byte[] d,int p,InputCodec.Batch b){
-        int seq=u16(d,p+4);
-        if(!ready()){if(live || floor>=0)observe(seq);return;}
+        long stamp=u16(d,p)|((long)u16(d,p+2)<<16);
+        int seq=ganSerial(u16(d,p+4),stamp,b);
+        if(!ready() && !repairing){if(live || floor>=0)observe(seq);return;}
         if(resetting)throw new IllegalStateException("move during reset");
         int delta=(seq-serial)&mask;
-        if(delta==0 || delta>mask/2)return;
-        if(delta>actions.length || (!live && delta!=1)){gap(b,seq,"GAN251_GAP");return;}
+        if(!repairing){
+            if(delta==0 || delta>mask/2)return;
+            if(delta>actions.length || (!live && delta!=1)){gap(b,seq,"GAN251_GAP");return;}
+        }
         int bits=d[p+6]&255;
         int face=Pocket.ganFace(bits&63), dir=bits>>>6, alt=Pocket.ganFace(bits>>>2);
         boolean normal=face>=0 && face<3 && dir<3;
         boolean other=alt>=0 && alt<3 && (bits&3)<3;
         if(layout==0 && normal!=other)layout=normal?1:2;
         if(layout==2){face=alt;dir=bits&3;}
-        if(face<0 || face>2 || dir>2){gap(b,seq,"GAN251_MOVE");return;}
+        if(face<0 || face>2 || dir>2){
+            if(repairing)remember(seq,0,0);
+            else gap(b,seq,"GAN251_MOVE");
+            return;
+        }
         int action=1+face*3+dir;
+        if(repairing){remember(seq,action,stamp);return;}
         if(actions[delta-1]!=0 && actions[delta-1]!=action){
             gap(b,seq,"GAN251_CONFLICT");return;
         }
         actions[delta-1]=action;
-        times[delta-1]=u16(d,p)|((long)u16(d,p+2)<<16);
+        times[delta-1]=stamp;
         if(delta>1 && window==0)diagnostic(b,"GAN251_GAP",false);
         window=Math.max(window,delta);
         drain(b);
     }
     private void history(byte[] d,int p,int len,InputCodec.Batch b){
-        if(window==0 || historyEnd<0 || len<2 || (d[p]&255)!=historyEnd)return;
+        if(historyEnd<0 || len<2 || (d[p]&255)!=historyEnd)return;
+        if(window==0){
+            int index=(historyEnd-leadingSerial)&255;
+            historyEnd=-1;
+            if(leading==null || ((leadingSerial-serial)&mask)!=1 || index>1)return;
+            int raw=Wire.get(d,(p+1)*8+4*index,4);
+            int face=historyFace(raw);
+            if(face<0)return;
+            Cube candidate=cube.copy();
+            candidate.move(face,(raw&1)*2);
+            if(!Arrays.equals(candidate.ca,leading.ca))return;
+            play(b,1+3*face+(raw&1),-1);
+            diagnostic(b,"GAN251_LAST_OK",false);
+            return;
+        }
         int n=Math.min((len-1)*2,historySize);
         historyEnd=-1;
         for(int i=0;i<n;i++){
             int index=((d[p]-i-serial-1)&255);
             if(index>=window || actions[index]!=0)continue;
             int raw=Wire.get(d,(p+1)*8+4*i,4);
-            int axis=raw>>>1;
             // Only U/R/F can be represented by this 2x2. D/L/B, padding
             // and undefined codes never repair a gap.
-            int face=axis==1?0:axis==5?1:axis==3?2:-1;
+            int face=historyFace(raw);
             if(face<0){diagnostic(b,"GAN251_HISTORY_BAD",false);continue;}
             actions[index]=1+3*face+(raw&1);
             times[index]=-1;
@@ -270,23 +370,30 @@ final class TwoInput {
         drain(b);
         if(b.moves.size()>count)diagnostic(b,"GAN251_HISTORY_OK",false);
     }
+    private static int historyFace(int raw){
+        int axis=raw>>>1;
+        return axis==1?0:axis==5?1:axis==3?2:-1;
+    }
+    private void play(InputCodec.Batch b,int action,long time){
+        if(time>=0){
+            if(previous>=0){
+                long dt=(time-previous)&0xffffffffL;
+                if(dt<0x80000000L)elapsed+=dt;
+                else diagnostic(b,"GAN251_CLOCK",false);
+            }
+            previous=time;
+        }
+        int value=action-1;
+        int code=value/3*2;
+        append(b,code+(value%3==1?1:0));
+        if(value%3==2)append(b,code);
+        advance(b);
+    }
     private void drain(InputCodec.Batch b){
         int n=0;
         while(n<window && actions[n]!=0 && !b.mismatch){
-            int value=actions[n]-1;
-            long time=times[n++];
-            if(time>=0){
-                if(previous>=0){
-                    long dt=(time-previous)&0xffffffffL;
-                    if(dt<0x80000000L)elapsed+=dt;
-                    else diagnostic(b,"GAN251_CLOCK",false);
-                }
-                previous=time;
-            }
-            int code=value/3*2;
-            append(b,code+(value%3==1?1:0));
-            if(value%3==2)append(b,code);
-            advance(b);
+            play(b,actions[n],times[n]);
+            n++;
         }
         if(n==0)return;
         window-=n;
@@ -303,6 +410,15 @@ final class TwoInput {
             case 0xa3:state(b,Pocket.readMy(d),d[10]&255);break;
             case 0xa5:{
                 int seq=d[13]&255;
+                if(repairing){
+                    int delta=floor<0 ? 1 : (seq-floor)&255;
+                    if(delta>=128)return;
+                    for(int i=Math.min(6,delta)-1;i>=0;i--){
+                        int raw=Wire.get(d,112+i*3,3);
+                        remember((seq-i)&255,raw<6?1+Pocket.myDecode(raw):0,Wire.get(d,8+i*16,16));
+                    }
+                    return;
+                }
                 if(!ready()){if(live || floor>=0)observe(seq);return;}
                 int delta=(seq-serial)&255;
                 if(delta==0 || delta>=128)return;

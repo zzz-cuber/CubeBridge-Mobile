@@ -296,8 +296,8 @@ final class Physical {
         if(two!=null){two.query(background);return;}
         Session s = current;
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
-                && (!ganToWcu || (!s.codec.waitingForTurn() && s.active==null))
-                && now()-s.lastQuery >= 450 && s.queue.size()<3) {
+                && !s.codec.waitingForTurn() && s.active==null && s.queue.isEmpty()
+                && now()-s.lastQuery >= 450 && (!background || now()-s.lastMove>=850)) {
             s.guarded(()->s.requestState());
         }
     }
@@ -346,12 +346,12 @@ final class Physical {
         private int stage = CONNECTING;
         private long deadline = now()+14000;
         private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
-        private byte[] active, resetPacket;
+        private byte[] active, resetPacket, optional;
         private long writeDeadline, lastMove, lastQuery, nextPower, verifyDeadline, nextRead;
         private long nextHistory;
         private int historyAnchor=-1, attempts;
         private boolean verifying;
-        private boolean recovering;
+        private boolean recovering, endCheck, quietRead;
         private long runningSince, lastFrame=-1, resyncUntil;
         private int reads;
 
@@ -460,7 +460,7 @@ final class Physical {
                 if (address == null) address = InputProfile.fallback(brand,chosen.name,chosen.device.getAddress());
                 if (address == null) { error("无法识别魔方，请重新搜索"); return; }
                 codec = new InputCodec(brand,p.generation,address,
-                        chosen.name.regionMatches(true,0,"AiCube",0,6),order,ganToWcu);
+                        chosen.name.regionMatches(true,0,"AiCube",0,6),order,true);
                 listener.onIdentity("gan".equals(brand)?"GAN Gen"+p.generation:
                         "qiyi".equals(brand)?"奇艺 QYSC":"魔域 MY3",chosen.advertised!=null);
                 stage = SUBSCRIBE;
@@ -499,7 +499,23 @@ final class Physical {
         private byte[] gyroRequest;
         private void requestState() {
             lastQuery = now();
+            quietRead=false;
             enqueue(codec.stateRequest());
+            pump();
+        }
+        private void poll(boolean state){
+            if(state || "qiyi".equals(brand)){
+                lastQuery=now();
+                endCheck=false;
+                quietRead=true;
+                optional=codec.stateRequest();
+            }else optional=codec.batteryRequest();
+            enqueue(optional);
+            pump();
+        }
+        private void declined(){
+            optional=active=null;
+            listener.onEvent("POLL_DECLINED");
             pump();
         }
 
@@ -520,13 +536,18 @@ final class Physical {
                 ok = write.setValue(active) && gatt.writeCharacteristic(write);
             }
             if (!ok) {
-                if(active==gyroRequest) {active=gyroRequest=null;listener.onEvent("SENSOR_DECLINED");pump();}
+                if(active==optional)declined();
+                else if(active==gyroRequest) {active=gyroRequest=null;listener.onEvent("SENSOR_DECLINED");pump();}
                 else fail("WRITE_FAILED");
             }
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status) {
             if (!live(g) || c != write || active == null) return;
+            if(active==optional){
+                if(status!=BluetoothGatt.GATT_SUCCESS){guarded(this::declined);return;}
+                optional=null;
+            }
             if (active==gyroRequest) {
                 active=gyroRequest=null;
                 if(status!=BluetoothGatt.GATT_SUCCESS)listener.onEvent("SENSOR_DECLINED");
@@ -555,7 +576,7 @@ final class Physical {
         // A hole in the move stream is not proof that the radio disconnected.
         // Keep both subscriptions; only an absolute state can resume this stream.
         private void resync(String cause) {
-            if (!ganToWcu || !running() || resetPacket!=null || codec.verifying()) {
+            if ("qiyi".equals(brand) || !running() || resetPacket!=null || codec.verifying()) {
                 fail(cause);
                 return;
             }
@@ -577,7 +598,7 @@ final class Physical {
         }
 
         private void readBaseline() {
-            if (active!=null || reads>=3 || (reads!=0 && now()-lastQuery<1200)) return;
+            if (active!=null || reads>=3 || (reads!=0 && now()-lastQuery<(reads==1?400:1000))) return;
             reads++;
             requestState();
         }
@@ -586,15 +607,18 @@ final class Physical {
             try { batch = codec.feed(data); }
             catch (InputCodec.DeviceDisconnect ended) { fail("DEVICE_DISCONNECT"); return; }
             catch (RuntimeException invalid) { resync("INPUT_DESYNC"); return; }
+            if(batch.diagnostic!=null)listener.onEvent(batch.diagnostic);
+            if(batch.suspect)endCheck=true;
+            if(!batch.accepted)return;
             lastFrame=now();
             if (!codec.waitingForTurn()) aheadDeadline=0;
-            else if (aheadDeadline==0) aheadDeadline=now()+1200;
+            else if (aheadDeadline==0) aheadDeadline=now()+300;
             if (batch.unsupportedSlice) {
                 fail("INPUT_SLICE","检测到独立中层转动，已暂停转译，正在重连读取实体状态");
                 return;
             }
             if (batch.mismatch) {
-                if (ganToWcu) { resync("STATE_MISMATCH"); return; }
+                if (!"qiyi".equals(brand)) { resync("STATE_MISMATCH"); return; }
                 fail("STATE_MISMATCH","实体回读和本机状态不一致，已暂停转译，正在重连核对");
                 return;
             }
@@ -611,6 +635,8 @@ final class Physical {
                     listener.onEvent("RESET_OK");
                 }
                 if (batch.state != null && current == this) {
+                    boolean silent=quietRead && running() && !batch.resetConfirmed && !recovering;
+                    endCheck=quietRead=false;
                     if (stage == INITIAL) {
                         stage = RUN;
                         lastMove = now(); // observe a quiet interval even after reconnect
@@ -623,12 +649,14 @@ final class Physical {
                         lastMove=now();
                         listener.onEvent("RESYNC_OK");
                     }
-                    if (running()) listener.onState(batch.state,codec.battery());
+                    if (silent)listener.onEvent("QUIET_MATCH");
+                    else if (running()) listener.onState(batch.state,codec.battery());
                 }
                 if (running() && batch.battery >= 0) listener.onBattery(batch.battery);
                 for (InputCodec.Move move : batch.moves) {
                     if (!running()) return;
                     lastMove = now();
+                    endCheck=true;
                     listener.onMove(move.face,move.turn,move.timeMs);
                 }
                 if (!codec.missing()) historyAnchor = -1;
@@ -637,6 +665,7 @@ final class Physical {
         }
 
         private void recover() {
+            if(active!=null || !queue.isEmpty())return;
             if (historyAnchor != codec.anchor()) {
                 historyAnchor = codec.anchor();
                 attempts = 0;
@@ -646,7 +675,7 @@ final class Physical {
                 resync("HISTORY_TIMEOUT");
                 return;
             }
-            nextHistory = now()+350;
+            nextHistory = now()+180;
             enqueue(codec.historyRequest());
             pump();
         }
@@ -654,9 +683,21 @@ final class Physical {
         private void tick() {
             long time = now();
             if (aheadDeadline>0 && time>=aheadDeadline) {
-                resync("STATE_AHEAD");
+                aheadDeadline=0;
+                Cube state=codec.takeLeading();
+                if(state!=null){
+                    endCheck=quietRead=false;
+                    lastMove=time;
+                    listener.onEvent("STATE_AHEAD");
+                    listener.onEvent("RESYNC_START");
+                    if(!running())return;
+                    listener.onEvent("RESYNC_OK");
+                    listener.onState(state,codec.battery());
+                }
             } else if (active != null && time >= writeDeadline) {
-                fail("WRITE_TIMEOUT");
+                // A background probe with a lost callback must not tear down
+                // an otherwise healthy notification stream or overlap writes.
+                if(active!=optional || codec.missing() || recovering || !queue.isEmpty())fail("WRITE_TIMEOUT");
             } else if (recovering) {
                 if (time>=resyncUntil) fail("RESYNC_TIMEOUT");
                 else readBaseline();
@@ -676,11 +717,14 @@ final class Physical {
                 } else if (resetPacket == null && active == null) {
                     if (codec.missing()) {
                         if (time >= nextHistory) recover();
-                    } else if (time >= nextPower && (!ganToWcu ||
-                            (!codec.waitingForTurn() && time-lastMove>=1500 && queue.isEmpty()))) {
+                    } else if (time>=nextPower && !codec.waitingForTurn() &&
+                            time-lastMove>=1500 && queue.isEmpty()) {
                         nextPower = time+120000;
-                        enqueue(codec.batteryRequest());
-                        pump();
+                        poll(false);
+                    } else if(endCheck && !codec.waitingForTurn() && time-lastMove>=1600 &&
+                            time-lastQuery>=1600 && queue.isEmpty()){
+                        listener.onEvent("TAIL_CHECK");
+                        poll(true);
                     }
                 }
             }
@@ -688,7 +732,8 @@ final class Physical {
 
         @Override public void run() {
             guarded(this::tick);
-            if (current == this) handler.postDelayed(this,200);
+            if (current == this) handler.postDelayed(this,running() &&
+                    (codec.missing() || aheadDeadline!=0) ? 50 : 200);
         }
     }
 }

@@ -2,17 +2,23 @@
 
 **CubeBridge Mobile Android 版移植与开发：z的三次方**（GitHub 账号 zzz-cuber）
 
-本次修改（2026-12-26）为 GAN 251 UI 与 MY22 独立重写二阶实体连接、状态核对、双向虚拟设备和通知队列，新增二阶断开摘要及回归测试。互操作行为对照了魔友提供的 G2M Bridge V1.1 及其说明。功能在本项目中独立实现，未引入该软件的代码或资源。原发布版本由 zzz-cuber 账号在项目 Releases 页面提供。
+本次更新将 G2M 入口限定在二阶页面，为威魄 V5 AI 转魔方星球增加独立搜索按钮，并显示二阶 GAN 端的通知和有效指令统计。该方向使用 CubeBridge 的二阶转译功能。三阶页面维持常规转译。
 
-本版为 0.2.0-beta.9 测试版（构建 12）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
+本版包含经授权集成的独立模块 **G2M Bridge V1.1**。原作者 **hjleva**，来自 [hjleva/G2M-Bridge](https://github.com/hjleva/G2M-Bridge/tree/d0496d137f6bde7da33d2f322a49b163c7f985f7)。CubeBridge Mobile 集成者为 z的三次方。
+
+g2m/BridgeProtocol.kt 保留原文件。g2m/MainActivity.kt 的集成改动包括标题、版本、原作者标注、页面互斥、退出清理和系统蓝牙名称恢复。独立模块继续使用上游的型号识别、转动、姿态、状态应答和通知发送流程。原作者说明见 g2m/README.upstream.md，集成说明见 licenses/G2M-Bridge.txt。
+
+原作者授权本次集成。请遵循原作者的非商业学习研究用途说明。对其他项目的授权范围请直接与原作者确认。CubeBridge 主程序的许可声明不代表原作者为 G2M 另行作出通用许可。
+
+本版为 0.2.0-beta.12 测试版（构建 15）。原始发布地址为 https://github.com/zzz-cuber/CubeBridge-Mobile 。
 
 欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 
-本程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权声明为 Copyright (C) 2026 The cubebridge authors。此分发版是面向 Android 的修改版本，修改包括将协议与状态逻辑移植到 Java，增加手机蓝牙服务、单机核对、本地控制台和模拟测试。许可正文见 LICENSE。
+CubeBridge 主程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权声明为 Copyright (C) 2026 The cubebridge authors。此分发版是面向 Android 的修改版本，修改包括将协议与状态逻辑移植到 Java，增加手机蓝牙服务、单机核对、本地控制台和模拟测试。许可正文见 LICENSE。
 
 原项目协议资料参考包括 [csTimer](https://github.com/cs0x7f/cstimer)、[gan-web-bluetooth](https://github.com/afedotov/gan-web-bluetooth)、[smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth)。本 APK 不含这些项目的独立应用或厂商 App。产品名和品牌名仅用于说明兼容目标。
 
-构建依赖 JDK 与 Android SDK。运行依赖 Android 系统 WebView、系统蓝牙和标准 Java 加密接口。构建工具本身不随包分发。
+构建依赖 JDK、Android SDK 和 Kotlin 2.0.21。运行依赖 Android 系统 WebView、系统蓝牙和标准 Java 加密接口。APK 内含 Kotlin 标准库 2.0.21（JetBrains 及贡献者），适用 Apache License 2.0，见 licenses/Kotlin-Apache-2.0.txt。构建工具本身不随包分发。
 
 本项目为独立的兼容性测试，与上述魔方厂商及 App 没有隶属关系。
 

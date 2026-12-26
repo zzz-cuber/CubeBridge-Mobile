@@ -46,7 +46,7 @@ final class InputCodec {
     private static final int[] SOLVED = {5,0x39,0x77,0,0,1,0x23,0x45,0x67,0x89,0xab,0,0};
     private static final long U32 = 0xffffffffL;
 
-    private final boolean moyu, qiyi, ganToWcu;
+    private final boolean moyu, qiyi, stream;
     private final TwoInput two;
     private final int gen;
     private final byte[] mac;
@@ -68,9 +68,9 @@ final class InputCodec {
         this(brand,generation,displayMac,ai,order,false);
     }
 
-    InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order,boolean wcuTarget) {
+    InputCodec(String brand,int generation,byte[] displayMac,boolean ai,int order,boolean live) {
         boolean pocket = order == 2;
-        ganToWcu = wcuTarget && order==3 && "gan".equals(brand);
+        stream=live && !pocket;
         require(InputProfile.route(order,brand,brand) && (!pocket || !"gan".equals(brand) || generation==4));
         require(displayMac != null && displayMac.length == 6);
         mac = displayMac.clone();
@@ -103,7 +103,7 @@ final class InputCodec {
     }
     void reanchor() {
         if(two!=null){two.reanchor();return;}
-        require(ganToWcu && !resetPending);
+        require(stream && !qiyi && !resetPending);
         if (serial>=0) observe((serial+pending)&255);
         if (ahead!=null) observe(aheadSeq);
         pending=0;
@@ -120,8 +120,8 @@ final class InputCodec {
 
     // Before the first recovery read an earlier ATT operation may still be
     // completing. A delayed reply must not become the new baseline.
-    private boolean staleGan(int seq) {
-        return ganToWcu && floor>=0 && (!stateWanted || stale(seq));
+    private boolean staleSnapshot(int seq) {
+        return stream && floor>=0 && (!stateWanted || stale(seq));
     }
 
     List<byte[]> begin() {
@@ -311,6 +311,16 @@ final class InputCodec {
             case 0xa1: b.hardware=model(d,1,8);break;
             case 0xab: b.pose=Attitude.moyu(d);break;
             case 0xa3:
+                if(staleSnapshot(d[19]&255))return;
+                if(stream && ready() && !resetPending && stateWanted && (d[19]&255)!=serial){
+                    int delta=((d[19]&255)-serial)&255;
+                    if(delta>=128)return;
+                    ahead=Wire.moyuUnpack(d);
+                    require(ahead!=null);
+                    aheadSeq=d[19]&255;
+                    stateWanted=false;
+                    return;
+                }
                 if (!expectedSnapshot(d[19]&255,b)) return;
                 snapshot(Wire.moyuUnpack(d),d[19]&255,b);
                 break;
@@ -327,6 +337,20 @@ final class InputCodec {
 
     private Cube ahead;
     private int aheadSeq;
+    private long aheadTime;
+    Cube takeLeading(){
+        if(!ready() || resetPending || missing() || ahead==null)return null;
+        Cube state=ahead;
+        ahead=null;
+        shadow=state.copy();
+        serial=aheadSeq;
+        stateWanted=false;
+        if(qiyi){
+            qyTicks+=(aheadTime-rawTime)&U32;
+            rawTime=aheadTime;
+        }
+        return state;
+    }
     boolean waitingForTurn() { return two!=null ? two.waitingForTurn() : ahead != null; }
     private void checkAhead(Batch b) {
         if (ahead!=null && serial==aheadSeq) {
@@ -340,15 +364,14 @@ final class InputCodec {
             case 1: b.pose=Attitude.gan(d,4);break;
             case 5: b.hardware=model(d,5,8);b.gyroFlag=Wire.get(d,104,1);break;
             case 4:
-                if (staleGan(count)) return;
-                if (ganToWcu && ready() && !resetPending && stateWanted && count!=serial) {
+                if (staleSnapshot(count)) return;
+                if (stream && ready() && !resetPending && stateWanted && count!=serial) {
                     int delta=(count-serial)&255;
                     if (delta>=128) return;
                     ahead=Wire.ganUnpack(d,12,true);
                     require(ahead!=null);
                     aheadSeq=count;
                     stateWanted=false;
-                    if (delta>7) b.mismatch=true;
                     return;
                 }
                 if (!expectedSnapshot(count,b)) return;
@@ -363,12 +386,12 @@ final class InputCodec {
 
     private void buffered(byte[] d, int count, int depth, int codeBit, int timeBit, Batch b) {
         if (!ready()) {
-            if (ganToWcu && floor>=0 && Wire.get(d,codeBit,5)<12) observe(count);
+            if (stream && floor>=0 && Wire.get(d,codeBit,5)<12) observe(count);
             return;
         }
         int diff = (count - serial) & 255;
         if (diff == 0 || diff >= 128) return;
-        if (ganToWcu && diff>depth && Wire.get(d,codeBit,5)<12) observe(count);
+        if (stream && diff>depth && Wire.get(d,codeBit,5)<12) observe(count);
         require(!resetPending && diff <= depth);
         for (int i=diff-1; i>=0; --i) {
             int raw = Wire.get(d,codeBit+5*i,5);
@@ -378,7 +401,7 @@ final class InputCodec {
                 return;
             }
             append(moyu ? Wire.moyuMove(raw) : raw,b);
-            if (ganToWcu) {
+            if (stream) {
                 serial=(serial+1)&255;
                 checkAhead(b);
             }
@@ -406,6 +429,15 @@ final class InputCodec {
             // 04 echoes a token supplied by the app, not the cube's clock.
             if (op == 4 || (resetPending && op != 5)) return;
             if (ready() && !resetPending && ((ts-rawTime)&U32) >= 0x80000000L) return;
+            if(stream && ready() && !resetPending && stateWanted && op==5 && ts!=rawTime &&
+                    !target.facelets().equals(shadow.facelets())){
+                // A requested snapshot can beat the last live notification.
+                // Preserve the live time line until the brief grace expires.
+                ahead=target;
+                aheadTime=ts;
+                stateWanted=false;
+                return;
+            }
             boolean setClock = !ready() || resetPending;
             snapshot(target,0,b);
             if (setClock && b.state != null) rawTime = ts;
@@ -448,6 +480,7 @@ final class InputCodec {
             append(code[i],b);
         }
         require(shadow.facelets().equals(target.facelets()));
+        if(ahead!=null && ((ts-aheadTime)&U32)<0x80000000L)ahead=null;
         qyTicks += frameDelta;
         rawTime = ts;
     }
@@ -460,7 +493,13 @@ final class InputCodec {
             return;
         }
         int end = d.length-2;
-        require(Wire.ccitt(d,0,end) == ((d[end]&255) | ((d[end+1]&255)<<8)));
+        if(Wire.ccitt(d,0,end) != ((d[end]&255) | ((d[end+1]&255)<<8))){
+            require(stream && ready() && !resetPending);
+            b.suspect=true;
+            b.accepted=false;
+            b.diagnostic="GAN_CRC";
+            return;
+        }
         for (int pos=0; pos<end && d[pos] != 0;) {
             require(end-pos >= 2);
             int len = d[pos+1]&255;
@@ -481,11 +520,12 @@ final class InputCodec {
         if (op == (v3 ? 2 : 0xed)) {
             require(len >= 14);
             int count = d[pos]&255;
-            if (staleGan(count)) return;
+            if (staleSnapshot(count)) return;
             if (ready() && !resetPending && count != serial) {
                 int diff = (count-serial)&255;
-                if ((count != 0 || (ganToWcu && stateWanted)) && diff < 128) {
-                    if (ganToWcu && diff>future.length) observe(count);
+                if(stream && !stateWanted)return;
+                if ((count != 0 || (stream && stateWanted)) && diff < 128) {
+                    if (stream && diff>future.length) observe(count);
                     require(diff <= future.length);
                     pending = Math.max(pending,diff);
                 } else if (count == 0 && stateWanted && diff < 128) b.mismatch = true;
@@ -500,7 +540,7 @@ final class InputCodec {
             reportBattery(d[pos+(v3 ? 0 : 1)]&255,b);
         } else if (op == (v3 ? 0x11 : 0xea)) {
             throw new DeviceDisconnect();
-        } else if (op == 1 && (ready() || (ganToWcu && floor>=0))) {
+        } else if (op == 1 && (ready() || (stream && floor>=0))) {
             require(len >= 7 && !resetPending);
             int seq=d[pos+4]&255;
             int diff = (seq-serial)&255;
@@ -512,7 +552,7 @@ final class InputCodec {
                 return;
             }
             require(bits < 128 && face < 6);
-            if (ganToWcu && diff>future.length) observe(seq);
+            if (stream && diff>future.length) observe(seq);
             require(diff <= future.length);
             future[diff-1] = 1 + face*2 + (bits>>6);
             timestamps[diff-1] = (d[pos]&255L) | ((d[pos+1]&255L)<<8)

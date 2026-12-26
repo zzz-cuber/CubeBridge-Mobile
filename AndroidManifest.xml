@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.cubebridge.mobile" android:versionCode="12" android:versionName="0.2.0-beta.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.cubebridge.mobile" android:versionCode="15" android:versionName="0.2.0-beta.12">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
   <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
   <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
@@ -20,6 +20,10 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <activity android:name="com.example.cubebridge.MainActivity"
+      android:label="G2M Bridge V1.1 · hjleva" android:exported="false"
+      android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+      android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
     <service android:name=".RelayService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
   </application>
 </manifest>

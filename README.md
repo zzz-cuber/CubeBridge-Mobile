@@ -2,7 +2,7 @@
 
 [![APK 和 ZIP 累计下载次数](https://raw.githubusercontent.com/zzz-cuber/CubeBridge-Mobile/download-badge/downloads.svg)](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
 
-**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.9
+**制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.12
 
 **手里是 GAN 智能魔方，想用奇艺的 Smart Player Pro 练习，怎么搜都搜不到？**
 
@@ -12,11 +12,26 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 **不用买开发板，也不用电脑或热点。** 只在负责中转的安卓手机上安装 CubeBridge Mobile。另一台可以是手机、平板，或其他能运行原厂 App 并通过蓝牙连接智能魔方的设备。
 
-**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.9/CubeBridge-Mobile-0.2.0-beta.9.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.9/CubeBridge-Mobile-0.2.0-beta.9-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.9)
+**[下载安卓安装包 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/CubeBridge-Mobile-0.2.0-beta.12.apk)**　·　[下载完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/CubeBridge-Mobile-0.2.0-beta.12-test-kit.zip)　·　[本次更新与校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.12)
 
-**beta.9 重点复测**　这次重写了二阶双向转译。用 GAN 251 UI 连接 WCU CUBE 时，请在练习页核对连续跟转和整颗魔方的朝向。如果掉线，可在「测试与反馈」里找回上次二阶断开摘要。电脑模拟已通过，仍需实机验证。[10 分钟复测说明](docs/two-engine.md) · [反馈模板](docs/feedback.txt)
+> **认准原始发布者 [z的三次方（zzz-cuber）](https://github.com/zzz-cuber)**　安装后打开底部的「关于作者、签名与开源许可」，核对发布证书与版本。本次发布为 **beta.12 · 构建 15**。[查看安装包核对方法](#来源与版本核对)
 
-> **认准原始发布者 [z的三次方（zzz-cuber）](https://github.com/zzz-cuber)**　安装后打开底部的「关于作者、签名与开源许可」，核对发布证书与版本。本次发布为 **beta.9 · 构建 12**。[查看安装包核对方法](#来源与版本核对)
+## beta.12 · 二阶快捷连接
+
+在首页选 **二阶**，就能看到两个方向。三阶页面不显示 G2M。已有连接时，请先点「停止并释放蓝牙」。
+
+| 手上的二阶魔方 | 想用的 App | 在安卓中转手机上点 | 另一台设备选择 |
+| --- | --- | --- | --- |
+| GAN 251 UI | 魔域 WCU CUBE | **进入 G2M** → 启动桥接 | 等识别为二阶，再选 WCU_MY22_XXXX |
+| 魔域威魄 V5 AI | GAN 魔方星球 | **搜索魔域** → 选中实物 | 等手机开启广播，再选 GAN251Ui_XXXX |
+
+目前仅 **GAN → 魔域** 有真机测试反馈。**魔域 → GAN 待实测**，请先在练习页试 R、U、U′、R′，检查每步和最终图案。若搜不到，请核对本次尾号，再试「临时改名并重新广播」。威魄二阶的复原同步只校准本次连接。
+
+**G2M Bridge V1.1** 由 [hjleva](https://github.com/hjleva/G2M-Bridge) 开发，授权 z的三次方集成为独立模块。请先复原实物。原版会尝试临时改变手机蓝牙名，初始可能显示 MY32。退出前点「停止桥接」，再按系统返回。分享日志前遮盖设备地址。[查看 G2M 操作说明](docs/g2m.txt) · [下载纯文本说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/CubeBridge-Mobile-0.2.0-beta.12-g2m-guide.txt)
+
+**搜索魔域** 使用 CubeBridge 自有二阶转译。下方原有的品牌选择、单机验转和标准/极速模式均保留，G2M 独立运行。
+
+<img src="docs/g2m-entry.png" width="245" alt="二阶快捷连接的两个按钮，模拟界面"> <img src="docs/two-reverse.png" width="245" alt="威魄二阶转魔方星球，模拟订阅及通知计数">
 
 ## 能用它做什么？
 
@@ -80,11 +95,21 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 - **已复原，校准本次** 适用于威魄 V5 AI 二阶，仅为当前连接建立新的复原起点。实体断开或重连后请重新核对图案。
 - 在确认前转动、断开实体或 15 秒未确认会取消。标为复原不会自动转动实物。若实物未复原，请取消。
 
-## beta.9 · 二阶转译重写
+## 快速连拧时怎么选？
+
+连接前在「转译模式」选 **标准** 或 **极速**。初次默认标准，手机会记住上次选择。两种模式都把蓝牙通知放到独立线程处理。双设备转译时，可在「转译性能」查看队列、排队时间和系统回调时间。
+
+- **标准** 逐步发送。先用它核对图案、记录和整方朝向。
+- **极速** 适合测试快拧时的积压。队列里有连续转动时，尝试用历史字段合并发送。魔域二阶转魔方星球仍逐步发。极速只在手机上显示姿态，暂停向另一端发送姿态和空闲补帧。
+- 若另一端只显示最后一步、计时异常或图案不一致，先复制连接摘要，点「停止并释放蓝牙」，切回标准。手机端数据无法代表另一端的实际显示延迟。请先在练习页做[同一组动作的对照测试](docs/speed.md)。
+
+<img src="docs/speed-choice.png" width="225" alt="连接前选择转译模式的模拟界面"> <img src="docs/speed-two.png" width="225" alt="二阶排队和回调统计的模拟界面">
+
+## 二阶转译与断开恢复
 
 GAN 251 UI 与魔域威魄 V5 AI 两个方向均使用独立的二阶收发流程。实物一侧会先核对转动序号，遇到异常不会直接重开平板服务。平板单独断开时，安卓手机会尝试恢复广播，在 WCU 里刷新后重新连接。
 
-**GAN 251 UI → WCU CUBE**　沿用之前能连上的方案。在「空间姿态」查看二阶连接保活，默认开启。等 WCU 请求图案并由手机发出，再开始同步后续动作和整方朝向。要校准复原时，请在中转手机上发起。手机显示「已发姿态」只表示系统回调成功，仍需在 WCU 练习页核对朝向。
+**GAN 251 UI → WCU CUBE**　沿用之前能连上的方案。标准模式下，在「空间姿态」查看二阶连接保活，默认开启。等 WCU 请求图案并由手机发出，再开始同步后续动作和整方朝向。要校准复原时，请在中转手机上发起。手机显示「已发姿态」只表示系统回调成功，仍需在 WCU 练习页核对朝向。
 
 **掉线后**　到「测试与反馈 → 上次二阶断开摘要」查看或复制手机记录。只保留最近一份，可手动清除。若系统没有报告中断，请保存本次「查看连接摘要」。[查看 10 分钟复测方法和技术说明](docs/two-engine.md)
 
@@ -95,13 +120,17 @@ GAN 251 UI 与魔域威魄 V5 AI 两个方向均使用独立的二阶收发流�
 - **不用查表选型号。** 选好品牌、阶数和目标 App 后，手机从扫描广播、连接后的服务和硬件回复中识别支持的协议，显示实际读到的设备型号。设备没报型号时只显示已确认的信息。尚未支持的协议或新的蓝牙名称格式仍可能需要调整程序。
 - **搜不到时在应用内改名。** 各跨品牌路线均可申请使用目标蓝牙名。Android 接受临时改名且回读成功后，手机重开广播。系统名称对附近可见，停止时尝试恢复。系统可能拒绝，届时仍可复制名称到设置中手动修改。手机蓝牙地址不变。
 - **GAN i4 转奇艺。** 在三阶 GAN 转 Smart Player Pro 时弹出一次兼容性提醒。默认转动同步不包含整方姿态，实体同步后可在手机查看姿态帧数和相对起点的夹角。
-- **实验试发。** 持续收到有效姿态、已订阅且未写回时，三阶双设备模式可手动开启试发。每秒最多 10 帧，面转动优先，拥塞丢弃姿态样本，重连后默认关闭。没有实测保证原厂 App 会显示、坐标轴正确或保持稳定。魔域二阶转 GAN 和单机模式只检测本地姿态。GAN 二阶转 WCU 使用上面的独立保活设置。
+- **标准模式下的实验试发。** 持续收到有效姿态、已订阅且未写回时，三阶双设备模式可手动开启试发。每秒最多 10 帧，面转动优先，拥塞丢弃姿态样本，重连后默认关闭。没有实测保证原厂 App 会显示、坐标轴正确或保持稳定。魔域二阶转 GAN 和单机模式只检测本地姿态。GAN 二阶转 WCU 使用上面的独立保活设置。
 
-[下载离线型号速查表](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.9/CubeBridge-Mobile-0.2.0-beta.9-gyro-guide.html)，保存后用浏览器打开。也可以在线查阅 [GAN](docs/gyro-gan.md)、[魔域与奇艺](docs/gyro-moyu-qiyi.md)的硬件资料，以及[协议依据与测试方法](docs/gyro-protocol.md)。程序按实际收到的数据判断能力，运行时不读取型号表。
+[下载离线型号速查表](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/CubeBridge-Mobile-0.2.0-beta.12-gyro-guide.html)，保存后用浏览器打开。也可以在线查阅 [GAN](docs/gyro-gan.md)、[魔域与奇艺](docs/gyro-moyu-qiyi.md)的硬件资料，以及[协议依据与测试方法](docs/gyro-protocol.md)。程序按实际收到的数据判断能力，运行时不读取型号表。
 
 <img src="docs/gyro-gan.png" width="265" alt="模拟界面，GAN i4 转奇艺的改名与姿态检测">
 
 ## 本版复测与排查
+
+### 二阶魔域威魄 V5 AI 转 GAN 魔方星球
+
+请在首页选二阶，点「搜索魔域」。在列表中按名称和尾号选择实物，连接后等广播开启。在另一台设备的魔方星球内选择手机显示的 GAN251Ui 设备。订阅后手机会显示已发送的转动通知数和来自魔方星球的有效指令数。请另行记录练习页是否跟转。分享前删去蓝牙地址等个人信息。
 
 ### 三阶 GAN i4 转奇艺 Smart Player Pro
 
@@ -152,9 +181,9 @@ GAN 251 UI 与魔域威魄 V5 AI 两个方向均使用独立的二阶收发流�
 
 0.2.0-beta.6 之前的安装包和魔友测试包已从本仓库的公开下载列表下架。历史源码和许可仍可查阅。首页徽章保留下架时的 APK 和 ZIP 下载次数，并累计公开版本的下载次数，约每 30 分钟更新。重复下载会累计，说明书和校验文件不计入。
 
-已安装同签名的 beta.8 或更早版本时，先停止转译，再在安卓手机上打开新版 APK 覆盖安装。
+已安装同签名的 beta.11 或更早版本时，先停止转译，再在安卓手机上打开新版 APK 覆盖安装。
 
-完整测试包包含内部版本号 12 的 APK、[操作说明](docs/quickstart.txt)、[基础操作图解（沿用 beta.2）](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
+完整测试包包含内部版本号 15 的 APK、[操作说明](docs/quickstart.txt)、[基础操作图解（沿用 beta.2）](docs/guide.pdf)、[反馈模板](docs/feedback.txt)、校验文件、源码及许可。公开版本请到 [GitHub Releases](https://github.com/zzz-cuber/CubeBridge-Mobile/releases) 查看版本号。
 
 只在转译手机上安装 APK。可安装安卓应用的鸿蒙机型需要实测，iPhone 和 iPad 无法安装本 APK。若系统拦截，请保留防护并记下提示。GitHub 自动生成的 Source code 仅含源码。
 
@@ -176,32 +205,35 @@ GAN 251 UI 与魔域威魄 V5 AI 两个方向均使用独立的二阶收发流�
 
 **CubeBridge Mobile · Android 版移植与开发　z的三次方（[zzz-cuber](https://github.com/zzz-cuber)）**
 
-本应用基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（GPL-3.0-only）。原项目版权、协议参考和修改说明见[来源与许可](THIRD_PARTY_NOTICES.md)。本项目独立开发，与各品牌及官方 App 无隶属关系。
+CubeBridge 主程序基于 CubeBridge3 开源项目开发，遵循 GNU GPL v3（GPL-3.0-only）。授权集成的 G2M Bridge V1.1 由 hjleva 开发，详见 [G2M 原作者和集成范围](licenses/G2M-Bridge.txt)。原项目版权、协议参考和修改说明见[来源与许可](THIRD_PARTY_NOTICES.md)。本项目独立开发，与各品牌及官方 App 无隶属关系。
 
 欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。
 
-1. **安装前**　可从本次发布页下载[离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.9/CubeBridge-Mobile-apk-check.html)，用浏览器打开并选择 APK。请通过可信渠道独立确认[校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.9/SHA256SUMS.txt)与版本号。
+1. **安装前**　可从本次发布页下载[离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/CubeBridge-Mobile-apk-check.html)，用浏览器打开并选择 APK。请通过可信渠道独立确认[校验值](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.12/SHA256SUMS.txt)与版本号。
 2. **安装后**　在软件底部点「关于作者、签名与开源许可」，查看版本、构建号和本机签名证书。点「复制来源」即可分享这些信息。软件里的提示仅供参考，来源不明时可另用 [apksigner](https://developer.android.com/tools/apksigner) 独立验证。
 3. **识别不同版本**　文件摘要随 APK 改变。原发布者签名证书 SHA-256 为 `3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7`。自行编译或第三方发布的版本可能使用其他签名。
 
 ## 代码结构
 
+- g2m/ 包含原作者 hjleva 的原生页面与协议实现。G2mHost 与 G2mGate 隔离两个入口，防止同时扫描、广播或互相覆盖临时蓝牙名称。G2M 通过未对外导出的独立 Activity 打开，沿用原版自动识别。
+
 - MainActivity 管理本地 WebView、权限、签名核对和许可查看。只加载 APK 中的内嵌页面，不申请互联网权限。
 - RelayService 在前台服务中协调单个实体、单个平板、复原确认及诊断。只有用户点选实体后才连接，掉线时只重试已选设备。按阶数和来源品牌分别在本机记住一个上次同步成功的设备，用于在下次列表做标记。
+- RadioPort 让蓝牙通知队列独立于 WebView 运行。TurnMeter 记录最近一秒的收步和本次订阅的发送统计。
 - Physical 负责扫描和分流。二阶使用 TwoCentral、TwoInput、TwoPeripheral、TwoWire。三阶保留 Physical 内的三阶会话以及 InputCodec、Virtual、OutputCodec。
 - Cube、Pocket、Wire 负责面贴和报文处理。LocalCheck 在单机模式核对每步目标报文。SelfCheck 在内存检查 8 条跨品牌路线。
 - 本机诊断包含版本、阶段、计数与相对时间。最近的二阶断开摘要还带本机保存时间。蓝牙名用于本地识别与显示。不要把真实地址、名字、旧固件备份或私钥打包发布。
 
 ## 从源码构建
 
-在 Windows 的 PowerShell 中使用 JDK 17 或更新的完整 JDK、Android SDK Platform 35 和 Build Tools 35.0.0，指定 JAVA_HOME 与 ANDROID_HOME。若安装目录不同，可给 build.ps1 传入 -JdkBin、-AndroidJar 和 -BuildTools 三个绝对路径。本版使用 Java 8 语言级别、API 26 至目标 API 35，无第三方运行依赖。
+在 Windows 的 PowerShell 中使用 JDK 17 或更新的完整 JDK、Android SDK Platform 35 和 Build Tools 35.0.0，指定 JAVA_HOME 与 ANDROID_HOME。若安装目录不同，可给 build.ps1 传入 -JdkBin、-AndroidJar 和 -BuildTools 三个绝对路径。CubeBridge 使用 Java 8 语言级别，G2M 使用 Kotlin 2.0.21，JVM 目标 17。最低 API 26，目标 API 35。首次构建从 Maven Central 获取 Kotlin 编译依赖，脚本按 g2m/dependencies.txt 核对 SHA-256。可用 -KotlinCache 指定已缓存这 8 个 JAR 的文件夹进行离线构建，默认缓存在 %LOCALAPPDATA%/CubeBridgeBuild/kotlin-2.0.21。手机上无需下载额外组件。
 
 ~~~powershell
 .\build.ps1 -Test
 ~~~
 
-脚本用 aapt2、javac、D8、zipalign 和 apksigner 构建。APK 在 release 中。-Test 执行 tests 下主机回放，包括独立参考帧、八条跨品牌组合和本机核对。运行 .\qa\ble\run.ps1 可用 JDK 和模拟蓝牙回调分别测试实体与广播两端。模拟类不进入 APK。前端另可在有 Node.js 和 Playwright Chromium 的环境中运行 node qa/ui-check.cjs。可用环境变量 CB_BROWSER 指向本机的 Chromium。
+脚本用 aapt2、javac、Kotlin 编译器、D8、zipalign 和 apksigner 构建。APK 在 release 中。-Test 执行 tests 下主机回放，包括独立参考帧、八条跨品牌组合和本机核对，并运行 qa/g2m/G2mTests.java 的原版协议测试。运行 .\qa\ble\run.ps1 可用 JDK 和模拟蓝牙回调分别测试实体与广播两端。模拟类不进入 APK。前端另可在有 Node.js 和 Playwright Chromium 的环境中运行 node qa/ui-check.cjs。可用环境变量 CB_BROWSER 指向本机的 Chromium。
 
 首次构建会将新生成的签名材料单独存放于当前 Windows 用户主目录 .cubebridge-mobile，口令按 Windows 用户保护。请自行妥善保管，不随分发包提供。其他电脑重建默认采用不同签名，无法直接覆盖已安装的原测试版。
 
-源代码基于 CubeBridge3 的 GPL-3.0 代码移植，按 GPL-3.0-only 分发。参见 LICENSE 和 THIRD_PARTY_NOTICES.md。测试版未在手机或平板上验证，模拟数据不属于真机结果。
+CubeBridge 主程序按 GPL-3.0-only 分发。G2M Bridge V1.1 保留 hjleva 的署名和授权说明，详见 [第三方来源](THIRD_PARTY_NOTICES.md)。本版的自动化检查尚未覆盖手机、实体魔方和原厂 App 的完整实测。

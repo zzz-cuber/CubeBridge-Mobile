@@ -15,7 +15,7 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
     private final Context ctx=new Context();
     private final BluetoothLeAdvertiser radio=ctx.m.adapter.radio;
     private final BluetoothDevice peer=new BluetoothDevice();
-    private final TwoPeripheral v=new TwoPeripheral(ctx,this,false);
+    private OutputPort v=new TwoPeripheral(ctx,this,false);
     private final Map<String,Integer> counts=new HashMap<>();
     private BluetoothGattServer server;
     private BluetoothGattServerCallback cb;
@@ -25,7 +25,25 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
     private byte[] id;
     private int approvals;
     private String phase="";
-    private boolean allowed=true;
+    private boolean allowed=true,fast;
+    private int pending,peak,submitted,callbacks,maxBatch;
+    private final List<Integer> batches=new ArrayList<>();
+    private final List<Long> waits=new ArrayList<>(),delays=new ArrayList<>();
+    @Override public boolean fastMode(){return fast;}
+    @Override public void onTraffic(int depth,int batch,long waitMs,long callbackMs){
+        check(depth>=0 && batch>=0 && (batch>0 ? waitMs>=0 && callbackMs==-1 : waitMs==-1),
+                "traffic measurement fields");
+        if(batch>0){
+            check(depth+batch==pending && batch<=(fast?5:1),"only accepted turns leave the queue");
+            submitted+=batch;maxBatch=Math.max(maxBatch,batch);
+            batches.add(batch);waits.add(waitMs);
+        }
+        if(callbackMs>=0){
+            check(batch==0 && depth==pending,"callback does not submit another turn");
+            callbacks++;delays.add(callbackMs);
+        }
+        pending=depth;peak=Math.max(peak,pending);
+    }
 
     @Override public void onEvent(String event){counts.put(event,n(event)+1);}
     @Override public void onPhase(String phase,String text){this.phase=phase;}
@@ -163,26 +181,27 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
         request(0xa4);drain();check(size()==6 && raw(5)[1]==35,"battery query sees latest reading");
         finished();
     }
-    private void supersededState(){
+    private void repeatedState(){
         start("moyu","B",false);connect(517);
         Cube actual=new Cube(2);
         request(0xa3);drain();tick(150);
         actual.move(1,0);v.move(1,0,now());
-        request(0xa3);drain();sameState(1,actual);
-        int base=raw(1)[10]&255;
-        v.move(0,2,now());tick(249);
-        check(size()==2,"earlier settle callback cannot release newer A3");
+        request(0xa3);drain();
+        int base=raw(0)[10]&255;
+        v.move(0,2,now());tick(99);
+        check(size()==1 && pending==2,"first gate holds both turns and intermediate snapshot");
         tick(1);drain();
-        check(size()==3 && n("MOVE_TX")==1,"A3 subsumes old buffered turn");
-        step(2,base+1,0,2);
-        request(0xa3);drain();v.move(1,2,now());tick(100);
+        check(size()==4 && n("MOVE_TX")==2,"A3 neither subsumes turns nor restarts the gate");
+        step(1,base+1,1,0);sameState(2,actual);step(3,base+2,0,2);
+        request(0xa3);v.move(1,2,now());tick(100);
+        check(pending==1,"one turn waiting behind the read");
         ccc(false);int at=size();advance(500);
-        check(size()==at && !server.cancel,"cancelled CCCD cannot leak deferred moves");
+        check(size()==at && !server.cancel && pending==0,"cancelled CCCD cannot leak deferred moves");
         ccc(true);advance(2000);
         check(size()==at && !server.cancel,"fresh subscription waits for its own A3");
         baseline();int serial=raw(at)[10]&255;v.move(2,2,now());drain();
         step(at+1,serial+1,2,2);
-        check(size()==at+2 && n("MOVE_TX")==2,"old subscription cannot replay turns");
+        check(size()==at+2 && n("MOVE_TX")==3,"old subscription cannot replay turns");
         finished();
     }
     private void overlappingReads(){
@@ -193,13 +212,13 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
         request(0xa3);
         v.move(0,0,now());tick(50);
         check(size()==1 && server.pending,"second read cannot overwrite a submitted reply");
-        ack(0);tick(300);
-        check(size()==2 && server.pending,"first callback cannot acknowledge newer baseline");
-        sameState(1,actual);int base=raw(1)[10]&255;
         ack(0);tick(249);
-        check(size()==2,"no early release when two state replies overlap");
-        tick(1);drain();step(2,base+1,0,0);
-        check(size()==3 && n("MOVE_TX")==1,"newest baseline omits already represented moves");
+        check(size()==1,"first callback still requires the full initial gate");
+        tick(1);int base=raw(0)[10]&255;step(1,base+1,2,2);
+        ack(0);sameState(2,actual);
+        check(size()==3 && server.pending && pending==1,"snapshot lies between the two turns");
+        ack(0);step(3,base+2,0,0);drain();
+        check(size()==4 && n("MOVE_TX")==2 && n("MY22_BASE_READY")==1,"no second settle delay");
         finished();
     }
     private void congestion(){
@@ -367,12 +386,187 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
         }
         check(now()-start==900000 && seen==720 && n("MOVE_TX")==720 && n("SUBSCRIBE")==1 &&
               n("PEER_DOWN")==0 && n("MY22_IDLE_TX")==0 && n("MY22_MERGED")>0 &&
-              n("MY22_POSE_TX")==poses && poses>0,"15 min practice with delayed ACKs");
+              n("MY22_POSE_TX")==poses && poses>=720,"keep orientations when both fit at 10 turns/sec");
         write(target.stateRequest());drain();sameState(next,physical);
         InputCodec.Batch last=target.feed(server.packets.get(next));
         check(!last.mismatch && last.state!=null && last.state.facelets().equals(display.facelets()),
               "final WCU readback agrees with independent replay");
-        System.out.println("GAN 251 -> MY22 MTU 517: 900 s, 720 turns, "+poses+"/1600 poses after coalescing, 50 ms callbacks");
+        System.out.println("GAN 251 -> MY22 MTU 517: 900 s, 720 turns, "+poses+"/1600 poses after filtering, 50 ms callbacks");
+        finished();
+    }
+    // Sustained moves, a sample every 25 ms, and an A3 read
+    // every 200 ms including the initial gate. Callback latency is fixed for
+    // every packet, including status and polling replies. No real BLE radio.
+    private void pressure(boolean accelerated,int mtu,int tps,int latency,int seconds){
+        fast=accelerated;
+        start("moyu","B",true);connect(mtu);
+        TwoInput receiver=new TwoInput(false,id,true);
+        long begin=now();
+        int steps=tps*seconds,issued=0,seen=0,turnPackets=0,states=0;
+        int[] faces=new int[steps],turns=new int[steps];
+        long[] times=new long[steps];
+        String[] pictures=new String[steps+1];
+        Cube cube=new Cube(2);pictures[0]=cube.facelets();
+        Random moves=new Random(251);
+        for(int ms=0;ms<seconds*1000+24000;ms++){
+            if(ms<seconds*1000){
+                if(ms%200==0)write(receiver.stateRequest());
+                if(issued<steps && ms==issued*1000/tps){
+                    int f=faces[issued]=moves.nextInt(3),t=turns[issued]=2*moves.nextInt(2);
+                    times[issued]=ms;
+                    cube.move(f,t);pictures[++issued]=cube.facelets();
+                    v.move(f,t,ms);
+                }
+                if(ms%25==0)v.pose(sample((ms/25)%4));
+            }
+            if(server.pending && now()-server.times.get(size()-1)>=latency)ack(0);
+            if(ms>=seconds*1000 && !server.pending && pending==0)break;
+            tick(1);
+        }
+        check(!server.pending && !server.cancel && pending==0 && submitted==steps && issued==steps,
+              "all queued steps drained");
+        Cube display=new Cube(2);
+        for(int i=0;i<size();i++){
+            if(opcode(i)==0xa3){
+                receiver.stateRequest();
+                InputCodec.Batch b=receiver.feed(server.packets.get(i));
+                check(b.state!=null && b.state.facelets().equals(pictures[seen]) &&
+                      (raw(i)[10]&255)==(seen&255),"poll did not jump past queued turns "+seen);
+                states++;
+            }else if(opcode(i)==0xa5){
+                InputCodec.Batch b=receiver.feed(server.packets.get(i));
+                int batch=batches.get(turnPackets);
+                check(batch==b.moves.size() && !b.mismatch && batch>0 && batch<=(fast?5:1),
+                      "history matches submitted turn count");
+                check(delays.get(turnPackets)==latency &&
+                      waits.get(turnPackets)==server.times.get(i)-begin-times[seen],"callback and oldest queue time");
+                turnPackets++;
+                for(InputCodec.Move m:b.moves){
+                    check(seen<steps && m.face==faces[seen] && m.turn==turns[seen] &&
+                          m.timeMs==times[seen],"ordered turn including original interval "+seen);
+                    display.move(m.face,m.turn);
+                    check(display.facelets().equals(pictures[++seen]),"24 stickers after turn "+seen);
+                }
+            }else check(!fast && opcode(i)==0xab,"no optional frames in fast mode");
+        }
+        long worst=Collections.max(waits);
+        check(seen==steps && callbacks==turnPackets && turnPackets==n("MOVE_TX") &&
+              states>1 && n("MY22_STATE_QUERY")==seconds*5 && n("MY22_BASE_READY")==1,"polling preserves every step");
+        int last=size();write(receiver.stateRequest());drain();sameState(last,cube);
+        check(receiver.anchor()==(steps&255) && receiver.feed(server.packets.get(last)).state!=null,
+              "final readback and MY22 sequence after sustained moves");
+        check(fast ? maxBatch>1 && worst<1500 && peak<32 : turnPackets==steps && maxBatch==1,
+              "batching policy and fast queue bound, max wait "+worst+", peak "+peak);
+        if(Build.VERSION.SDK_INT==35)System.out.println((fast?"fast":"normal")+" MY22 MTU "+mtu+" "+tps+
+              " TPS "+latency+" ms ACK: "+steps+" turns in "+turnPackets+" packets, peak "+peak+
+              ", max wait "+worst+" ms, "+states+" snapshots");
+        finished();
+    }
+    // Turns queued before a long UI task must keep draining on the peripheral handler.
+    private void delayedUi(boolean accelerated){
+        fast=accelerated;
+        Handler worker=new Handler(android.os.Looper.getMainLooper());
+        Queue<Runnable> paused=new ArrayDeque<>();
+        boolean[] busy={false};
+        v=new RadioPort(worker::post,r->{if(busy[0])paused.add(r);else r.run();},this,
+                        l->new TwoPeripheral(ctx,l,false,worker));
+        start("moyu","B",true);connect(517);baseline();
+        int begin=size();
+        busy[0]=true;
+        for(int i=0;i<20;i++)v.move(i%3,2*(i%2),i*50);
+        tick(0);
+        check(server.pending,"first turn entered busy radio");
+        int limit=22;
+        while(server.pending && --limit>0){tick(80);ack(0);}
+        int sent=size()-begin;
+        check(limit>0 && !server.cancel && !paused.isEmpty() && submitted==0 && sent>1,
+              "GATT progresses before UI resumes");
+        check(accelerated?sent<20:sent==20,"submit policy independent of UI");
+        check((raw(size()-1)[13]&255)==20,"last sequence while UI busy");
+        busy[0]=false;
+        while(!paused.isEmpty())paused.remove().run();
+        check(submitted==20 && callbacks==sent && pending==0,"delayed UI accounting current");
+        finished();
+    }
+
+    private void posePriority(){
+        start("moyu","B",true);connect(517);baseline();
+        v.move(0,0,0);tick(50);v.move(1,0,50);
+        v.pose(sample(1));tick(40);ack(0);tick(90);ack(0);
+        v.pose(sample(2));tick(49);
+        check(size()==3 && pending==0,"slow callback suppresses pose during burst");
+        tick(1);v.pose(sample(3));drain();
+        check(size()==4 && Arrays.equals(raw(3),sample(3).moyuFrame()),"pose resumes on latest sample");
+        fast=true;v.pose(sample(0));tick(200);
+        check(size()==4,"fast mode disables optional samples");
+        v.move(1,0,230);v.move(1,2,280);v.move(2,2,330);fast=false;drain();
+        check(maxBatch==1 && n("MOVE_TX")==5,"pending moves obey current mode");
+        v.move(2,2,380);v.move(1,0,430);check(pending==1,"one unsent turn before stop");
+        finished();check(pending==0,"stop clears pending count");
+    }
+    private void failedBatch(){
+        fast=true;
+        start("moyu","B",true);connect(23);
+        cb.onCharacteristicWriteRequest(peer,3,input,false,true,0,new byte[19]);tick(0);
+        check(server.response==BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH && size()==0,"short write rejected");
+        cb.onCharacteristicWriteRequest(peer,4,input,false,true,1,new byte[20]);tick(0);
+        check(server.response==BluetoothGatt.GATT_INVALID_OFFSET && size()==0,"fragment offset rejected");
+        request(0x19);check(n("RX_INVALID")==1 && size()==0,"unknown command cannot open gate");
+        command(0xac,2);check(n("RX_INVALID")==2 && size()==0,"invalid pose switch ignored");
+        baseline();v.pose(sample(2));advance(1600);
+        check(size()==1,"fast mode also suppresses optional idle reports at MTU 23");
+        for(int i=0;i<8;i++){v.move(i%3,0,i*50);tick(10);}
+        check(size()==2 && pending==7 && submitted==1,"no intentional wait for a batch");
+        server.retries=1;ack(0);
+        check(size()==2 && pending==7 && submitted==1 && callbacks==1,"Android refused batch, nothing removed");
+        tick(150);
+        check(size()==3 && pending==6 && submitted==2 && batches.get(1)==1 && waits.get(1)==220,
+              "fallback retries oldest turn alone with original timestamp");
+        step(2,2,1,0);ack(0);
+        check(size()==4 && pending==1 && submitted==7 && batches.get(2)==5,"batch size bounded by MY22 history");
+        step(3,7,0,0);
+        ack(7);
+        check(size()==5 && opcode(4)==0xa3 && pending==0 && callbacks==3 && n("MOVE_TX")==2 &&
+              n("TX_CORRECTION")==1,"uncertain batch reconciles once without replay");
+        ack(0);tick(250);v.move(0,2,900);drain();step(5,9,0,2);
+        check(size()==6 && submitted==8 && n("MOVE_TX")==3 && !server.cancel,"new baseline cannot reuse stale batch");
+        finished();
+    }
+    private void replacedBaseline(){
+        fast=true;
+        start("moyu","B",true);connect(517);
+        request(0xa1);request(0xa3);
+        v.move(1,0,0);request(0xa3);v.move(0,2,80);
+        check(pending==2 && size()==1,"original baseline and refresh wait behind device info");
+        v.pauseForState();v.move(2,0,100);
+        Cube readback=new Cube(2);readback.move(0,0);
+        v.state(readback,62);
+        check(pending==0,"corrected state retires turns and polling marker");
+        ack(0);sameState(1,readback);
+        check((raw(1)[10]&255)==2,"unverified turn cannot contaminate new history");
+        v.move(2,2,200);v.move(1,2,250);
+        ack(0);tick(249);
+        check(size()==2 && pending==2,"replacement state keeps its own gate");
+        tick(1);drain();
+        check(size()==3 && submitted==2 && maxBatch==2 && pending==0,"only post-correction steps batched");
+        step(2,4,1,2);
+        finished();
+    }
+    private void reversePressure(){
+        fast=true;
+        start("gan","B",true);connect(185);advance(300);
+        TwoInput receiver=new TwoInput(true,id,true);
+        for(int i=0;i<3;i++)receiver.feed(server.packets.get(i));
+        for(int i=0;i<20;i++){v.move(i%3,i%2*2,i*50);tick(50);}
+        check(submitted==1 && pending==19,"GAN 251 retains individual queued steps");
+        drain();
+        for(int i=0;i<20;i++){
+            InputCodec.Batch b=receiver.feed(server.packets.get(3+i));
+            check(!b.mismatch && b.moves.size()==1 && b.moves.get(0).face==i%3 &&
+                  b.moves.get(0).turn==i%2*2,"GAN 251 step order");
+        }
+        check(maxBatch==1 && pending==0 && submitted==20 && callbacks==20 && n("MOVE_TX")==20,
+              "no GAN 251 batching even in fast mode");
         finished();
     }
     private void reconnect(){
@@ -476,12 +670,23 @@ public final class TwoPeripheralSimulation implements OutputPort.Listener {
         for(int api:new int[]{26,33,35}){
             Build.VERSION.SDK_INT=api;
             for(String profile:new String[]{"A","B"})new TwoPeripheralSimulation().handshake(profile);
-            new TwoPeripheralSimulation().supersededState();
+            new TwoPeripheralSimulation().repeatedState();
             new TwoPeripheralSimulation().overlappingReads();
             new TwoPeripheralSimulation().congestion();
             for(int mtu:new int[]{0,23,64,65,517})new TwoPeripheralSimulation().idle(mtu);
             new TwoPeripheralSimulation().longSession();
             new TwoPeripheralSimulation().practice();
+            for(boolean fast:new boolean[]{false,true}){
+                new TwoPeripheralSimulation().delayedUi(fast);
+                new TwoPeripheralSimulation().pressure(fast,517,20,25,6);
+                new TwoPeripheralSimulation().pressure(fast,23,15,90,6);
+                new TwoPeripheralSimulation().pressure(fast,517,20,120,6);
+            }
+            new TwoPeripheralSimulation().pressure(true,185,20,120,30);
+            new TwoPeripheralSimulation().posePriority();
+            new TwoPeripheralSimulation().failedBatch();
+            new TwoPeripheralSimulation().replacedBaseline();
+            new TwoPeripheralSimulation().reversePressure();
             new TwoPeripheralSimulation().reconnect();
             new TwoPeripheralSimulation().reread();
             new TwoPeripheralSimulation().reverse();

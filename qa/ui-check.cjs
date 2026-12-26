@@ -5,7 +5,8 @@ const html=read('index.html').replace('/*STYLE*/',()=>read('style.css')).replace
 const main={
   brand:'moyu',app:'gan',profile:'B',phase:'IDLE',stage:'OFF',running:false,solo:false,
   moves:[],devices:[],suggestion:'GAN356iCarry',detail:'',outDetail:'',faces:'',battery:-1,tx:0,turns:0,
-  ready:false,approval:false,solved:false,writing:false,cap:'ON',health:'',note:'',reset:'',lastTest:false,hasDrop:false
+  ready:false,approval:false,solved:false,writing:false,cap:'ON',health:'',note:'',reset:'',lastTest:false,hasDrop:false,fast:false,
+tps:0,peakTps:0,queued:0,peakQueue:0,submitted:0,packed:0,waitMean:-1,waitPeak:-1,ackMean:-1,ackPeak:-1
 };
 const capture=process.argv[2];if(capture)fs.mkdirSync(capture,{recursive:true});
 async function run(){
@@ -29,7 +30,73 @@ async function run(){
   await page.locator('#about').tap();assert.deepEqual(await lastCommand(),['about','']);
   assert(await page.locator('#creator').isVisible());
   await snap('phone');
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.9/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.12/);
+const g2m=page.getByRole('button',{name:'进入 G2M',exact:true});
+const g2mCard=page.locator('#g2mEntry');
+const reverse=page.locator('#my22gan');
+const routeCard=page.locator('#twoRoutes');
+const visibleRoutes=async()=>{
+ assert(await routeCard.isVisible());
+ assert(await g2m.isVisible() && await g2m.isEnabled());
+ assert(await reverse.isVisible() && await reverse.isEnabled());
+ assert.equal(await page.locator('#g2mTitle').textContent(),'G2M Bridge V1.1');
+ assert.match(await g2mCard.innerText(),/原作者 hjleva/);
+ assert.match(await g2mCard.innerText(),/GAN 251 UI → WCU CUBE/);
+ assert.match(await page.locator('#reverseEntry').innerText(),/威魄 V5 AI → 魔方星球/);
+ assert.match(await page.locator('#reverseEntry').innerText(),/待实测/);
+ assert.match(await page.locator('#experiment').innerText(),/仅 GAN → 魔域有真机测试反馈/);
+};
+const testG2m=async()=>{
+const before=await page.evaluate(()=>commands.length);
+await g2m.tap();
+assert.deepEqual(await lastCommand(),['g2m','']);
+assert.equal(await page.evaluate(()=>commands.length),before,'no stop, switch or speed command');
+};
+const g2mBlocked=async()=>{
+ assert(!await routeCard.isVisible() && !await g2mCard.isVisible() && !await reverse.isVisible());
+ assert(await page.locator('#g2m').isDisabled() && await reverse.isDisabled());
+ const leaked=await page.evaluate(()=>{
+   const before=commands.length;
+   for(const id of ['g2m','my22gan']){
+     const button=document.getElementById(id);
+     button.click();button.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+   }
+   return commands.length-before;
+ });
+ assert.equal(leaked,0,'shortcuts blocked on three-layer and during active sessions');
+};
+await g2mBlocked();
+await page.locator('#order2').tap();
+assert.deepEqual(await lastCommand(),['select','moyu|gan|B|2']);
+await paint({order:2,brand:'gan',app:'moyu',suggestion:'WCU_MY22_0123',fast:true});
+await visibleRoutes();await snap('g2m-entry');await testG2m();
+assert.equal(await page.locator('#order2').getAttribute('aria-pressed'),'true');
+assert.equal(await page.locator('#speedFast').getAttribute('aria-pressed'),'true');
+await reverse.tap();assert.deepEqual(await lastCommand(),['my22gan','']);
+assert.equal(await lastCommand(),undefined,'reverse issues only one command');
+await paint({order:2,brand:'moyu',app:'gan',running:true,phase:'SCAN',devices:[]});
+await g2mBlocked();
+assert.equal(await page.locator('#right').innerText(),'魔方星球');
+await paint({order:2,brand:'moyu',app:'gan',suggestion:'GAN251Ui_0123'});
+await visibleRoutes();
+await page.locator('#order3').tap();
+assert.deepEqual(await lastCommand(),['select','moyu|gan|B|3']);
+await paint({});await g2mBlocked();
+const normal=page.locator('#speedNormal'), fast=page.locator('#speedFast'), perf=page.locator('#performancePanel');
+assert(await normal.isVisible());assert.equal(await normal.getAttribute('aria-pressed'),'true');
+assert.equal(await fast.getAttribute('aria-pressed'),'false');
+assert(!await perf.isVisible());
+await fast.tap();assert.deepEqual(await lastCommand(),['speed','fast']);
+await paint({fast:true});assert.equal(await fast.getAttribute('aria-pressed'),'true');
+assert.match(await page.locator('#speedHint').innerText(),/排队.*合发.*姿态.*补帧.*漏步/);
+await snap('speed-choice');
+await paint({app:'moyu',fast:true});assert(!await fast.isVisible());assert(await fast.isDisabled());
+await page.evaluate(()=>document.getElementById('speedNormal').click());
+assert.equal(await lastCommand(),undefined);
+await paint({order:2,fast:true});assert.match(await page.locator('#speedHint').innerText(),/魔域二阶转 GAN.*逐步.*不合发/);
+await paint({fast:true});assert.equal(await fast.getAttribute('aria-pressed'),'true');
+await normal.tap();assert.deepEqual(await lastCommand(),['speed','normal']);
+await paint({});
   const drop=page.locator('#savedDrop');
   assert(!await drop.isVisible());
   // Re-open with a saved diagnostic, before a session, self-check or permission.
@@ -74,6 +141,7 @@ async function run(){
   ];
   const search={running:true,phase:'SCAN',devices,session:'7'};
   await paint(search);
+await g2mBlocked();
   assert.equal(await page.locator('#sync').isVisible(),false);
   assert.equal(await page.locator('#order2').isDisabled(),true);
   assert.equal(await page.locator('.device').count(),4);
@@ -114,10 +182,11 @@ async function run(){
   await paint({cap:'PERMISSION',permissionHint:'请允许附近设备权限。'});
   assert.match(await page.locator('#msg').innerText(),/附近设备/);
   await page.locator('#ble').tap();assert.deepEqual(await lastCommand(),['permissions','']);
-  const live={running:true,session:'9',selected:{name:'WCU_MY32_1234',tail:'5F89'},phase:'RUN',stage:'SUBSCRIBED',ready:true,battery:85,turns:4,checked:4,tx:7,
+  const live={running:true,session:'9',selected:{name:'WCU_MY32_1234',tail:'5F89'},phase:'RUN',stage:'SUBSCRIBED',ready:true,battery:85,turns:4,checked:4,tx:7,tps:0,peakTps:4,submitted:4,peakQueue:1,waitMean:0,waitPeak:2,ackMean:19,ackPeak:28,
      faces:'URFDLB'.split('').map(c=>c.repeat(9)).join(''),solved:true,moves:['R','R′','U','U′'],outDetail:'平板已订阅，MTU 247',lastTest:true};
   for(const phase of ['CONNECT','SYNC','RUN','RECONNECT']){
     await paint({...live,phase,ready:phase==='RUN'});
+await g2mBlocked();
     assert.match(await page.locator('#chosen').innerText(),/5F89/);
     assert.equal(await page.locator('#replace').isVisible(),true);
     await page.locator('#replace').tap();
@@ -148,13 +217,21 @@ async function run(){
     cap:'PERMISSION',permissionHint:'请允许附近设备权限。'});
   assert.match(await page.locator('#msg').innerText(),/写回结果未确认.*附近设备/);
   assert(await page.locator('#report').isEnabled());
-  await paint({...live,solo:true,stage:'OFF'});await snap('single');
+  await paint({...live,solo:true,stage:'OFF'});await g2mBlocked();await snap('single');
+assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisible());
   assert(!(await page.locator('#out').isVisible()));assert(!(await page.locator('#aliasCard').isVisible()));
   await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
   await paint({...live,approval:true,ticket:34});
   assert.match(await page.locator('#syncTitle').innerText(),/平板请求/);
   await cancel.tap();assert.deepEqual(await lastCommand(),['reject','34']);
   const twoLive={...live,...two,selected:{name:'WCU_MY22_1234',tail:'5F89'},solo:true,stage:'OFF',turns:6,checked:6,moves:['R','R′','U','U′','F','F′'],faces:'UUUURRRRFFFFDDDDLLLLBBBB'};
+  const reverseLive={...twoLive,solo:false,stage:'SUBSCRIBED',alias:'GAN251Ui_0123',ganCommands:2,linkMoves:6,tx:10};
+  await paint(reverseLive);await g2mBlocked();await snap('two-reverse');
+  assert.match(await page.locator('#outInfo').innerText(),/6 条转动通知，收到 2 条有效指令/);
+  assert.equal(await page.locator('#alias').innerText(),'GAN251Ui_0123');
+  assert.equal(await page.locator('.face i').count(),24);
+  await paint({...reverseLive,ganCommands:0,ganInvalid:1});
+  assert.match(await page.locator('#outInfo').innerText(),/未识别指令/);
   const my22={...twoLive,brand:'gan',app:'moyu',selected:{name:'GAN251Ui_1234',tail:'5F89'},alias:'WCU_MY22_6743',
       localReset:false,solo:false,stage:'ADVERTISING',tx:0,namedAdv:false,match:false,
       outDetail:'先在 WCU 刷新设备列表。只有搜不到时，才需要试用建议名。'};
@@ -194,9 +271,9 @@ async function run(){
   assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#qiNotice').isVisible());
   await page.locator('#center').tap();assert.deepEqual(await lastCommand(),['center','29']);
   const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
-     turns:365,tx:379,linkMoves:361,myCommands:8,wcuTicket:'9-3-1'};
+     turns:365,tx:379,linkMoves:361,submitted:361,tps:5,peakTps:8,peakQueue:2,waitMean:5,waitPeak:41,ackMean:31,ackPeak:60,myCommands:8,wcuTicket:'9-3-1'};
   const watch={...my22,session:'31',stage:'SUBSCRIBED',protocol:'GAN Gen4',hardware:'251Ui',
-      poseCount:716,poseOnline:true,poseAngle:70,turns:29,tx:37,linkMoves:29,myCommands:3,
+      poseCount:716,poseOnline:true,poseAngle:70,turns:29,tx:216,linkMoves:29,submitted:29,tps:0,peakTps:6,peakQueue:1,waitMean:2,waitPeak:28,ackMean:29,ackPeak:48,myCommands:3,
       pocketKeep:true,pocketSeen:true,pocketReady:true,pocketLive:176,pocketMerged:42,pocketIdle:3,namedAdv:true,match:true,
       outDetail:'平板已订阅，MTU 23'};
   await paint(watch);await snap('my22-keep');
@@ -221,7 +298,59 @@ async function run(){
   await snap('my22-drop');
   assert.match(await page.locator('#keepReport').innerText(),/上次订阅/);
   await paint({...watch,solo:true,stage:'OFF'});assert(!await page.locator('#keepPanel').isVisible());
-  await paint(my32);await snap('my32');
+// Simulate a delayed phone-side callback in both modes. These are UI fixtures, not device results.
+const burst={...my32,protocol:'GAN Gen4',hardware:'GANi4',selected:ganMotion.selected,fast:true,
+poseCount:1790,poseOnline:true,poseAngle:72,tps:18,peakTps:20,queued:2,peakQueue:4,
+submitted:363,packed:141,linkMoves:222,tx:232,waitMean:57,waitPeak:119,ackMean:90,ackPeak:120};
+await paint({...burst,stage:'ADVERTISING'});
+assert(await perf.isVisible());assert(!await page.locator('#subMetrics').isVisible());
+assert(await page.locator('#waitSubscription').isVisible());
+assert(!await normal.isVisible());assert(await fast.isDisabled());assert(await normal.isDisabled());
+await paint(burst);
+assert.equal(await page.locator('#speedStatus').innerText(),'极速');
+assert.deepEqual(await page.locator('#inputRate b').allTextContents(),['18','20']);
+assert.match(await page.locator('#rateNote').innerText(),/含补步.*官方 TPS/);
+assert.deepEqual(await page.locator('#metrics b').allTextContents(),['2 步','57 ms','90 ms']);
+assert.deepEqual(await page.locator('#metrics span').allTextContents(),['4 步','119 ms','120 ms']);
+assert.deepEqual(await page.locator('#packetTotals b').allTextContents(),['363','141']);
+assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#poseOff').isVisible());
+assert(await page.locator('#center').isVisible());assert.match(await page.locator('#poseHint').innerText(),/本机.*暂停/);
+await snap('speed-live');
+await page.locator('#perfDetail summary').tap();
+assert.match(await page.locator('#perfDetail summary').innerText(),/非端到端/);
+assert.match(await page.locator('#perfDetail').innerText(),/不含目标 App 显示耗时/);
+const stable=await page.evaluate(state=>{
+const id=x=>document.getElementById(x);
+const cells=Array.from(document.querySelectorAll('#net .face i')),hero=id('drawing').firstChild;
+const bg=cells[0].style.backgroundColor;
+const watch=new MutationObserver(()=>{});watch.observe(document.querySelector('main'),{childList:true,subtree:true});
+for(let i=1;i<=81;i++)window.update({...state,turns:state.turns+i,tps:i%20,queued:i%4,
+faces:i%2?state.faces.slice(9)+state.faces.slice(0,9):state.faces});
+const records=watch.takeRecords();watch.disconnect();
+return [cells.length,cells.every(c=>c.isConnected),hero===id('drawing').firstChild,
+bg!==cells[0].style.backgroundColor,id('perfDetail').open,records.length];
+},{...main,...burst});
+assert.deepEqual(stable,[54,true,true,true,true,0]);
+await page.locator('#perfDetail summary').tap();
+await paint({...watch,fast:true,pocketLive:0,pocketIdle:0,pocketMerged:0,tx:23,linkMoves:17,tps:13,peakTps:16,
+queued:1,peakQueue:3,submitted:28,packed:11,waitMean:34,waitPeak:92,ackMean:70,ackPeak:96});
+assert(!await page.locator('#keepPanel').isVisible());assert(!await page.locator('#pocketOff').isVisible());
+assert(await page.locator('#center').isVisible());assert.equal(await page.locator('.face i').count(),24);
+await snap('speed-two');
+await paint({...watch,fast:true,pocketKeep:false});assert(!await page.locator('#pocketOn').isVisible());
+await paint({...twoLive,solo:false,fast:true,stage:'SUBSCRIBED'});
+assert.match(await page.locator('#speedAdvice').innerText(),/魔域二阶转 GAN.*逐步.*不合发/);
+await paint({...ganMotion,stage:'SUBSCRIBED',fast:true,forwardPose:true,poseSent:21});
+assert(!await page.locator('#poseOff').isVisible());assert(await page.locator('#qiNotice').isVisible());
+assert(!/已发/.test(await page.locator('#poseInfo').innerText()));
+await paint({...burst,fast:false,packed:0,waitMean:0,waitPeak:0,ackMean:-1,ackPeak:-1});
+assert.equal(await page.locator('#speedStatus').innerText(),'标准');
+assert.deepEqual(await page.locator('#metrics b').allTextContents(),['2 步','0 ms','—']);
+assert(await page.locator('#poseOn').isVisible());
+await paint({...my32,linkMoves:0,submitted:0,peakQueue:0,waitMean:-1,waitPeak:-1,ackMean:-1,ackPeak:-1});
+assert.deepEqual(await page.locator('#metrics b').allTextContents(),['0 步','—','—']);
+assert.deepEqual(await page.locator('#metrics span').allTextContents(),['0 步','—','—']);
+await paint(my32);await snap('my32');
   assert(!await page.locator('#keepPanel').isVisible());
   const restart=page.locator('#restartWcu');
   assert.match(await page.locator('#outInfo').innerText(),/361 条转动通知.*8 条有效/);
@@ -298,6 +427,17 @@ async function run(){
      assert(rect[0]<=width,'overflow '+width);
      if(rect[3]>0)assert(rect[1]<rect[2]+1,'overlap '+[width,brand,app,rect]);
      assert.equal(await page.locator('#start').isVisible(),brand!==app);
+if(order===2){
+ await visibleRoutes();
+ assert(await page.evaluate(()=>{
+   const box=id=>document.getElementById(id).getBoundingClientRect();
+   return box('g2mTitle').right<=box('g2m').left && box('reverseNote').right<=box('my22gan').left &&
+          box('g2m').bottom<box('my22gan').top && box('my22gan').bottom<innerHeight &&
+          box('twoRoutes').bottom<box('brands').top;
+ }),'both shortcuts fit at '+width);
+}else await g2mBlocked();
+assert.equal(await fast.isVisible(),brand!==app);
+assert.equal(await fast.isEnabled(),brand!==app);
      assert.equal(await page.locator('#brandsqiyi').isVisible(),order===3);
      assert.equal(await page.locator('#appsqiyi').isVisible(),order===3);
      assert.equal(await page.locator('#order'+order).getAttribute('aria-pressed'),'true');
@@ -309,6 +449,8 @@ async function run(){
    assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 saved diagnostic overflow '+width);
    assert(await page.locator('#keepCounts').isVisible());
    await paint(my32);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY32 overflow '+width);
+await paint({...burst,waitPeak:2999,ackPeak:3888,submitted:74224,packed:32913});
+assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'performance overflow '+width);
    await paint({...search,devices:[...devices,{...devices[1],id:'7-5',name:'GAN'+'9'.repeat(45)}]});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'scan overflow '+width);
    for(const state of [live,twoLive]){
@@ -319,7 +461,7 @@ async function run(){
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, 5 scan layouts, duplicate names, switch, reconnect, permissions, profile, errors, ticketed reset, MY22 handshake, pose counters, saved diagnostic (idle, restart and connected), zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 65 route layouts + 10 confirmation layouts, 2x2/3x3, relay, solo, 5 scan layouts, duplicate names, switch, reconnect, permissions, profile, errors, ticketed reset, MY22 handshake, pose counters, saved diagnostic (idle, restart and connected), speed mode, 81 in-place updates, phone timing metrics, two-only G2M and MY22-to-GAN shortcuts, reverse counters and active-session guard, zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});

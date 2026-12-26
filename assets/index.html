@@ -24,12 +24,35 @@
    <button id="order2" aria-pressed="false" disabled>二阶 <span>实验</span></button>
   </div>
  </div>
- <p id="experiment" hidden>仅试验 GAN 251 UI 与魔域威魄 V5 AI。请先单机验转，官方 App 连接与跟转仍待实测。</p>
+ <section id="twoRoutes" class="box" aria-labelledby="twoTitle" hidden>
+  <h2 id="twoTitle">二阶快捷连接</h2>
+  <div id="g2mEntry" class="quickRoute" hidden>
+   <div><h3>GAN → 魔域</h3><p id="g2mNote">GAN 251 UI → WCU CUBE</p>
+    <small><b id="g2mTitle">G2M Bridge V1.1</b> · 原作者 hjleva</small>
+   </div>
+   <button id="g2m" data-cmd="g2m" aria-describedby="g2mNote" disabled>进入 G2M</button>
+  </div>
+  <div id="reverseEntry" class="quickRoute">
+   <div><h3>魔域 → GAN</h3><p id="reverseNote">威魄 V5 AI → 魔方星球</p>
+    <small>CubeBridge · <b class="unverified">待实测</b></small>
+   </div>
+   <button id="my22gan" data-cmd="my22gan" aria-describedby="reverseNote experiment" disabled>搜索魔域</button>
+  </div>
+  <p id="experiment">目前仅 GAN → 魔域有真机测试反馈。</p>
+ </section>
  <h2><em>01</em> 手上的魔方</h2>
  <div id="brands" class="brands" role="group" aria-label="实体魔方"></div>
  <h2><em>02</em> 平板上的 App</h2>
  <div id="apps" class="apps" role="group" aria-label="目标应用"></div>
  <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
+<section id="speedChoice" class="box" hidden>
+<div class="row"><h3>转译模式</h3>
+<div class="toggle" role="group" aria-label="转译模式" aria-describedby="speedHint">
+<button id="speedNormal" aria-pressed="true" disabled>标准</button>
+<button id="speedFast" aria-pressed="false" disabled>极速</button>
+</div></div>
+<p id="speedHint"></p>
+</section>
 </section>
 <section id="running" hidden>
  <section class="box" id="search">
@@ -60,6 +83,8 @@
   <div class="live"><div id="net" aria-label="魔方六面示意"></div>
   <div class="stats"><div><strong id="turns"></strong> 步</div><div id="sent"></div><button class="link" data-cmd="refresh">重新读状态</button></div></div>
   <div id="moves">等待转动</div>
+<div class="row" id="inputRate"><span>近 1 秒收到 <b id="tps">0</b> 步</span><span>峰值 <b id="peakTps">0</b> 步</span></div>
+<p id="rateNote">按手机收步统计，含补步，不作为官方 TPS。</p>
   <p id="loop" hidden></p>
  </section>
  <section class="box" id="out" hidden>
@@ -70,7 +95,24 @@
   </div>
   <button id="retry" class="link" data-cmd="retry">重新开启广播</button>
   <button id="restartWcu" class="link" data-cmd="restartWcu" hidden>只重开 WCU 广播</button>
- </section>
+</section>
+<section class="box" id="performancePanel" hidden>
+<div class="row"><h3>转译性能</h3><span id="speedStatus"></span></div>
+<div id="subMetrics" hidden>
+<div id="metrics">
+<div>待提交<b id="queued">—</b>峰值 <span id="peakQueue">—</span></div>
+<div>平均排队<b id="waitMean">—</b>峰值 <span id="waitPeak">—</span></div>
+<div>平均回调<b id="ackMean">—</b>峰值 <span id="ackPeak">—</span></div>
+</div>
+<div id="packetTotals">本次订阅已提交 <b id="submitted">0</b> 步，合并节省 <b id="packed">0</b> 条通知</div>
+</div>
+<p id="waitSubscription">等待目标 App 订阅。</p>
+<p id="speedAdvice" hidden></p>
+<details id="perfDetail"><summary>仅测手机端，非端到端延迟</summary>
+<p>每包从最早一步入队算到系统受理，记录为排队时间。从受理到手机蓝牙返回结果，记录为回调时间。两项都不含目标 App 显示耗时。没有样本时显示“—”。</p>
+<p>重新订阅后清零转译统计。上方近 1 秒的收步峰值按本次实体连接统计。</p>
+</details>
+</section>
 </section>
 <section id="aliasCard" class="box compact" hidden>
  <div class="row"><h3 id="alias"></h3><button class="link" data-cmd="copy">复制名称</button></div>
@@ -125,11 +167,12 @@
   </div>
  </div>
  <details><summary>如何测试和排查连接问题</summary>
+<p>双设备跨品牌转译时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧或对战，遇到排队时利用转动历史合发连续步，暂停向目标 App 发送姿态和空闲补帧。若目标 App 漏步，请停止转译并切回标准。魔域二阶转 GAN 始终逐步发送。</p>
  <p>GAN 二阶转 WCU 时，若中转手机检测到 WCU 断开，会在本机自动保存最近一次断开摘要。重连或重开应用后，可在「测试与反馈」查看、复制或清除。反馈前请核对内容。</p>
  <p>二阶或三阶转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点“只重开 WCU 广播”。实体连接和手机步数会保留。重新连接后请核对图案。</p>
  <p>GAN 二阶转 WCU 时，先选 B，按新尾号找 WCU_MY22。已搜到但标三阶时，不必改名。可在连接前试一次旧版对照，刷新 WCU 列表，记录两次显示的阶数及能否连接。对照只切换一个广播字段，A、B 为独立的连接方案。</p>
  <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
- <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。GAN 二阶转 WCU 默认开启保活。手机确认图案已发出后稍等片刻，再转发姿态。发送繁忙时保留较新的姿态，合并次数不计入步数。只有小 MTU 连接会在空闲时补帧。可在「空间姿态」下方关闭保活做对照。单机与魔域二阶转 GAN 只在本机检测。</p>
+ <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。标准模式下，GAN 二阶转 WCU 默认开启保活。手机确认图案已发出后稍等片刻，再转发姿态。发送繁忙时保留较新的姿态，合并次数不计入步数。只有小 MTU 连接会在空闲时补帧。可在「空间姿态」下方关闭保活做对照。单机与魔域二阶转 GAN 只在本机检测。</p>
  <p>二阶丢步时会先在原连接上更新图案。看到“正在重读”请停手，恢复后核对实物，漏步不会补算。连续重连仍失败会暂停，请先保存连接摘要。</p>
  <p>转到魔方星球时，请进入魔方练习，转 R、U、U′、R′。转动通知计数表示手机蓝牙已发送，实际跟转请看练习页。异常时点“查看连接摘要”。</p>
  <p>先断开魔方与其他 App 的连接，转动几下唤醒。列表会显示附近能识别的二阶、三阶魔方。按名称和地址尾号区分，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。三阶可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。二阶可试魔域威魄 V5 AI（WCU_MY22）及 GAN 251 UI。</p>
@@ -144,7 +187,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.9　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.12　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

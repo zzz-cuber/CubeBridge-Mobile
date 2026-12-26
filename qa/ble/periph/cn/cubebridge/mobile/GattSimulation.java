@@ -11,7 +11,16 @@ public final class GattSimulation implements OutputPort.Listener {
  final Context context=new Context();
  final BluetoothDevice tablet=new BluetoothDevice(),other=new BluetoothDevice();
  final BluetoothLeAdvertiser radio=context.m.adapter.radio;
- final Virtual v=new Virtual(context,this);
+ final OutputPort v;
+ final ArrayDeque<Runnable> uiBacklog=new ArrayDeque<>();
+ boolean blockUi;
+ GattSimulation(){v=new Virtual(context,this);}
+ GattSimulation(boolean fast){
+   speed=fast;
+   Handler worker=new Handler(Looper.getMainLooper());
+   v=new RadioPort(worker::post,task->{if(blockUi)uiBacklog.addLast(task);else task.run();},
+       this,listener->new Virtual(context,listener,3,worker));
+ }
  BluetoothGattServer s;
  BluetoothGattServerCallback cb;
  BluetoothGattCharacteristic input,output;
@@ -29,7 +38,7 @@ public final class GattSimulation implements OutputPort.Listener {
  String name=v.suggestedName(brand,variant);
  chk(new Virtual(context,this,3).suggestedName(brand,variant).equals(name),"stable name");
  if(named)context.m.adapter.name=name;
- v.start(brand,variant,new Cube(),79);s=context.m.server;cb=s.cb;run();
+ v.start(brand,variant,new Cube(),79);run();s=context.m.server;cb=s.cb;
  if(radio.delay)return;
  chk(phase.equals("ADVERTISING")&&radio.active,"advertising");
  chk(radio.data.name==(named&&!radio.failSize),"owner name opt-in");
@@ -449,6 +458,199 @@ public final class GattSimulation implements OutputPort.Listener {
    chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")== (busy?0:1),"turn unaffected by pose error");
    stop();
  }
+ // Observe only test sessions which opt into the transport trace.
+ boolean speed,measure;
+ int waiting,peak,submitted,completions,maxBatch;
+ long maxDelay,lastCallback=-1;
+ final List<Integer> sizes=new ArrayList<>();
+ final List<Long> waits=new ArrayList<>(), callbacks=new ArrayList<>();
+ public boolean fastMode(){return speed;}
+ public void onTraffic(int pending,int batch,long waitMs,long callbackMs){
+   if(!measure)return;
+   chk(pending>=0 && batch>=0,"nonnegative accounting");
+   chk((batch>0)==(waitMs>=0) && (batch==0 || callbackMs==-1),"separate submission and completion");
+   if(batch>0){
+      chk(waiting==pending+batch && s.pending,"accepted batch removes only its steps");
+      submitted+=batch;sizes.add(batch);waits.add(waitMs);
+      maxDelay=Math.max(waitMs,maxDelay);
+      maxBatch=Math.max(batch,maxBatch);
+   }else if(callbackMs>=0){
+      chk(pending==waiting && sizes.size()>completions,"callback depth and corresponding submission");
+      callbacks.add(callbackMs);completions++;lastCallback=callbackMs;
+   }else chk(pending==waiting+1 || pending==0,"enqueue or clear");
+   waiting=pending;peak=Math.max(peak,pending);
+ }
+ int capacity(String dest){return !speed?1:"moyu".equals(dest)?4:6;}
+ InputCodec trafficStart(String dest,boolean fast){
+   speed=fast;
+   setup(dest,"B",true);link();cb.onMtuChanged(tablet,185);run();subscribe();elapse(1500);
+   InputCodec app=new InputCodec(dest,"gan".equals(dest)?2:0,id,false);
+   for(byte[] packet:s.packets)app.feed(packet);
+   chk(app.ready() && !s.pending && !s.cancel,"traffic baseline "+dest);
+   measure=true;
+   return app;
+ }
+ // Compare emitted frames with the individual physical operations, including
+ // time deltas and the serial wrap. The decoder must never need a state repair.
+ void timeline(String dest,boolean fast,int tps,int latency,int length){
+   InputCodec app=trafficStart(dest,fast);
+   int first=s.packets.size(),issued=0,read=0;
+   long start=SystemClock.elapsedRealtime();
+   int[] faces=new int[length],turns=new int[length];
+   Random random=new Random(917);
+   while(issued<length || s.pending || waiting>0){
+      long now=SystemClock.elapsedRealtime(),elapsed=now-start;
+      if(elapsed>=30000 || s.cancel)throw new AssertionError("slow link stalled "+dest);
+      if(s.pending && now-s.times.get(s.times.size()-1)>=latency)ack();
+      if(issued<length && elapsed>=issued*1000/tps){
+         faces[issued]=random.nextInt(6);turns[issued]=random.nextBoolean()?0:2;
+         v.move(faces[issued],turns[issued],elapsed);
+         ++issued;
+      }
+      Handler.run(1);
+   }
+   chk(sizes.size()==s.packets.size()-first && submitted==length && waiting==0,
+        "every physical turn was accepted "+dest);
+   chk(completions==sizes.size() && num("MOVE_TX")==completions,"MOVE_TX counts successful notifications");
+   Cube source=new Cube(),display=new Cube();
+   for(int i=0;i<sizes.size();i++){
+      InputCodec.Batch b=app.feed(s.packets.get(first+i));
+      chk(b.moves.size()==sizes.get(i) && !b.mismatch && b.state==null,"history window "+dest);
+      chk(callbacks.get(i)==latency && waits.get(i)==s.times.get(first+i)-start-read*1000/tps,
+          "oldest enqueue and callback timing");
+      for(InputCodec.Move move:b.moves){
+         chk(move.face==faces[read] && move.turn==turns[read],"decoded ordered step "+read);
+         source.move(faces[read],turns[read]);display.move(move.face,move.turn);
+         chk(source.facelets().equals(display.facelets()),"54 stickers after turn "+read);
+         chk(Math.abs(move.timeMs-read*1000/tps)<=1,"time decoded for step "+read);
+         ++read;
+      }
+   }
+   chk(read==length && sizes.get(0)==1 && waits.get(0)==0,"no lost turns or added coalescing delay");
+   if(latency<1000/tps)chk(maxBatch==1 && maxDelay==0 && completions==length,
+           "never wait intentionally to pack turns");
+   else chk(maxBatch<=capacity(dest) && (fast ? maxBatch>1 : maxBatch==1),"batch bound");
+   if(fast)chk(maxDelay<=latency && peak<=3,"no growing backlog in speed mode");
+   if(Build.VERSION.SDK_INT==35)
+      System.out.println("3x3 "+dest+" "+(fast?"fast":"standard")+" "+tps+" TPS, "+latency+
+           " ms callback: "+read+" steps / "+completions+" moves notified, max queued "+peak+
+           ", peak wait "+maxDelay+" ms, mean wait "+
+           Math.round(waits.stream().mapToLong(Long::longValue).average().getAsDouble())+" ms");
+   stop();
+ }
+ void burst(String dest){
+   InputCodec app=trafficStart(dest,true);
+   byte[] pose=new byte[20];pose[0]=(byte)0xab;pose[4]=0x40;
+   v.pose(Attitude.moyu(pose));
+   chk(!s.pending,"fast mode omits orientation");
+   int start=s.packets.size();
+   s.retries=1;
+   for(int i=0;i<17;i++)v.move(i%6,(i%2)*2,10*i);
+   chk(!s.pending && waiting==17 && sizes.isEmpty(),"rejected submission retained in full");
+   Handler.run(40);chk(s.pending && sizes.get(0)==capacity(dest) && waits.get(0)==40,
+        "retry can carry live history within its safe capacity");
+   elapse(200);
+   int count=0;
+   for(int i=start;i<s.packets.size();i++){
+      InputCodec.Batch b=app.feed(s.packets.get(i));
+      chk(b.moves.size()==Math.min(capacity(dest),17-count),"history bound at backlog");
+      for(InputCodec.Move move:b.moves){
+         chk(move.face==count%6 && move.turn==(count%2)*2,"burst order");
+         count++;
+      }
+   }
+   chk(count==17 && submitted==17 && waiting==0 && maxBatch==capacity(dest),"bounded complete burst");
+   elapse(1200);v.move(0,0,200);v.move(1,2,210);v.move(2,2,220);
+   chk(waiting==2,"only two not yet submitted");
+   unsubscribe();chk(waiting==0,"unsubscribe clears queued counters");
+   ack();chk(completions==sizes.size()-1,"old subscription completion excluded");
+   stop();
+ }
+ void barriers(String dest){
+   InputCodec app=trafficStart(dest,true);
+   int start=s.packets.size(); Cube cube=new Cube();
+   for(int i=0;i<9;i++){
+      if(i==3)write(app.stateRequest());
+      if(i==5)v.state(cube,79);  // unchanged unsolicited state can wait
+      if(i==7){v.battery(73);v.battery(68);}
+      cube.move(i%6,0);v.move(i%6,0,i*10);
+   }
+   elapse(280);
+   chk(sizes.equals(Arrays.asList(1,2,2,2,2)) && waiting==0,"never merge across query, state or power "+sizes);
+   chk(s.packets.size()==start+6,"only the immediate command response interrupts turns");
+   int read=0;
+   for(int i=start;i<s.packets.size();i++){
+      InputCodec.Batch b=app.feed(s.packets.get(i));
+      chk(!b.mismatch,"command ordering");
+      if(i==start+2)chk(b.moves.isEmpty() && read==3,"query remains FIFO");
+      for(InputCodec.Move m:b.moves){chk(m.face==read%6 && m.turn==0,"FIFO faces");read++;}
+   }
+   chk(read==9,"no hidden moves");
+   elapse(700);
+   chk(s.packets.size()==start+("qiyi".equals(dest)?7:8),"one final snapshot and latest power");
+   for(int i=start+6;i<s.packets.size();i++){
+      InputCodec.Batch b=app.feed(s.packets.get(i));
+      chk(b.moves.isEmpty() && !b.mismatch,"no stale moves from idle update");
+   }
+   chk(app.battery()==68 && num("MOVE_TX")==5,"latest power and successful count");
+   stop();
+ }
+ void solvedBarrier(String dest){
+   InputCodec app=trafficStart(dest,true);
+   int first=s.packets.size();
+   v.move(1,0,100);v.move(1,2,150);v.move(2,1,200);
+   elapse(250);
+   chk(sizes.size()>=3 && sizes.get(1)==1,"solved move stays visible");
+   int count=0;
+   for(int i=first;i<s.packets.size();i++){
+     InputCodec.Batch b=app.feed(s.packets.get(i));
+     for(InputCodec.Move m:b.moves){
+       chk(m.face==(count<2?1:2) && m.turn==(count==1?2:0),"half turn preserved");
+       count++;
+     }
+   }
+   chk(count==4,"four ordered quarter turns");stop();
+ }
+ // Already queued turns must keep draining while the WebView cannot process
+ // its callbacks. This does not model new inputs arriving on a blocked UI.
+ void delayedUi(String dest){
+   InputCodec app=trafficStart(dest,speed);
+   measure=false; // onTraffic in this case runs after the actual GATT operation.
+   blockUi=true;
+   int first=s.packets.size(),packets=speed?2:5,read=0;
+   long start=SystemClock.elapsedRealtime();
+   for(int i=0;i<5;i++)v.move(i,0,i*50);
+   run();
+   for(int i=0;i<packets;i++){
+      chk(s.pending && s.packets.size()==first+i+1 && s.times.get(first+i)==start+i*120,
+          "queued turn sent on radio callback while UI is blocked");
+      InputCodec.Batch b=app.feed(s.packets.get(first+i));
+      chk(!b.mismatch && b.state==null && b.moves.size()==(speed && i==1?4:1),"radio packet size");
+      for(InputCodec.Move m:b.moves){
+         chk(m.face==read && m.turn==0 && Math.abs(m.timeMs-read*50)<=1,"radio FIFO");read++;
+      }
+      Handler.run(120);ack();
+   }
+   chk(read==5 && !s.cancel && !uiBacklog.isEmpty() && num("MOVE_TX")==0,"UI events still held");
+   blockUi=false;
+   while(!uiBacklog.isEmpty())uiBacklog.removeFirst().run();
+   chk(num("MOVE_TX")==packets,"UI caught up without replaying turns");
+   stop();
+ }
+ static void throughput(){
+   for(String target:new String[]{"gan","moyu","qiyi"}){
+      for(boolean fast:new boolean[]{false,true})new GattSimulation().timeline(target,fast,20,25,120);
+      for(int tps:new int[]{15,20})for(int lag:new int[]{90,120}){
+         // Identical 48-step sequences for the comparison, plus the long serial-wrap run.
+         for(boolean fast:new boolean[]{false,true})new GattSimulation().timeline(target,fast,tps,lag,48);
+         new GattSimulation().timeline(target,true,tps,lag,320);
+      }
+      for(boolean fast:new boolean[]{false,true})new GattSimulation(fast).delayedUi(target);
+      new GattSimulation().burst(target);
+      new GattSimulation().barriers(target);
+      new GattSimulation().solvedBarrier(target);
+   }
+ }
  public static void main(String[] args){
  for(int api:new int[]{26,33,35}){
  Build.VERSION.SDK_INT=api;
@@ -464,6 +666,7 @@ public final class GattSimulation implements OutputPort.Listener {
     new GattSimulation().poseTransfer(dest,busy);
     new GattSimulation().poseFault(dest,busy);
  }
+ throughput();
  my32();
  if(args.length==1&&"my32".equals(args[0]))continue;
  profiles();

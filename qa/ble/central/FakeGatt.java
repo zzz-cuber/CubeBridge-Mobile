@@ -41,6 +41,7 @@ public class FakeGatt implements Physical.Listener {
           TwoWire cube=(TwoWire)peripheral;
           byte[] request=cube.request(op);
           int cmd=request[0]&255;
+          if(cube.gan && cmd==0xd1){g.done();return;} // optional read with no history
           if(cube.gan && cmd==0xdd)cmd=request[3]&255;
           ck(cube.gan?(cmd==0xdf || cmd==0xed || cmd==0xef):(cmd==0xa1 || cmd==0xa3 || cmd==0xa4),"2x2 read-only request");
           byte[] data=cmd==0xdf||cmd==0xa1?cube.info():cmd==0xef||cmd==0xa4?cube.power():cube.snapshot();
@@ -86,7 +87,7 @@ public class FakeGatt implements Physical.Listener {
        ck(!g.closed&&!g.disconnected&&reconnects==0,"gap must not tear down GATT");
        for(int i=0;i<2;i++){
           ck(g.active!=null && (Wire.gan251(id).decrypt(g.active)[0]&255)==0xd1,"history request first");
-          g.done();Handler.tick(700);
+          g.done();Handler.tick(350);
        }
        ck(Arrays.equals(g.active,reader.stateRequest()),"read only state requested after history");
        g.notify(stale);
@@ -149,7 +150,7 @@ public class FakeGatt implements Physical.Listener {
        byte[] step=peripheral.move(2,2,5000).get(0);
        answer();
        ck(!g.closed && moves==22 && states==1, "leading snapshot held");
-       Handler.tick(120); g.notify(step); Handler.tick(1300);
+       Handler.tick(120); g.notify(step); Handler.tick(1050);
        ck(!g.closed && moves==23 && reconnects==0 && g.active==null, "overtaken turn applied once");
        ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"leading snapshot agrees");
        input.stop();g.notify(step);g.cb.onConnectionStateChange(g,133,0);Handler.tick(30000);
@@ -181,7 +182,7 @@ public class FakeGatt implements Physical.Listener {
           ck(!input.reset(),"reset prohibited while resync");
           Handler.tick(100);
        }
-       ck(reads==3&&!g.closed&&events.contains("RESYNC_WAIT"),"missing snapshots keep subscription, got "+reads);
+       ck(reads==4&&!g.closed&&events.contains("RESYNC_WAIT"),"missing snapshots keep subscription, got "+reads);
        g.notify(peripheral.snapshot());
        ck(states==2&&moves==23&&!g.closed&&events.contains("RESYNC_OK"),"late baseline resumes");
        g.cb.onConnectionStateChange(g,133,0);
@@ -227,7 +228,7 @@ public class FakeGatt implements Physical.Listener {
     }
     void reset251(int sdk){
        start(sdk,true);
-       Handler.tick(2100);
+       Handler.tick(1500);answer();Handler.tick(650);
        ck(input.reset() && g.active!=null && TwoWire.validReset(((TwoWire)peripheral).request(g.active)),
                "only explicit reset is mutating");
        ck(!input.reset(),"busy reset cannot repeat");
@@ -273,7 +274,7 @@ public class FakeGatt implements Physical.Listener {
            if(i%6==5)g.notify(packet);
        }
        ck(moves==300&&states==1,"MY22 six-turn recovery and wrap");
-       Handler.tick(2300);ck(!input.reset()&&g.active==null,"no unverified MY22 write");
+       Handler.tick(1500);answer();Handler.tick(800);ck(!input.reset()&&g.active==null,"no unverified MY22 write");
        g.notify(new byte[12]);ck(events.contains("MY22_SIZE")&&!g.closed,"MY22 bad aux length");
        input.query();answer();
        ck(states==2&&moves==300&&reconnects==0,"MY22 consistent state");
@@ -287,7 +288,8 @@ public class FakeGatt implements Physical.Listener {
        for(int i=0;i<100&&states==1&&!g.closed;i++){
           Handler.tick(100);
           if(g.active!=null){
-             ck(Arrays.equals(g.active,reader.stateRequest()),"idle state query"); polls++;
+             ck(polls==0?Arrays.equals(g.active,reader.stateRequest()):
+                     (Wire.gan251(id).decrypt(g.active)[0]&255)==0xd1,"idle state then last-turn query"); polls++;
              answer();
           }
        }
@@ -336,7 +338,7 @@ public class FakeGatt implements Physical.Listener {
        g.notify(peripheral.move(0,2,128000).get(0));
        ck(moves==802&&reconnects==0&&BluetoothGatt.opens==opens&&!g.closed,"turns resume without reconnect");
        ck(displayed.facelets().equals(reader.feed(peripheral.snapshot()).state.facelets()),"3x3 after recovery");
-       Handler.tick(3000);
+       Handler.tick(1800);answer();Handler.tick(1200);
        ck(input.reset(),"explicit reset accepted");
        g.notify(new byte[4]);
        ck(g.closed&&events.contains("RESET_FAILED")&&reconnects==1,"do not recover across a reset");
@@ -380,10 +382,11 @@ public class FakeGatt implements Physical.Listener {
           if(g.active!=null){ck(Arrays.equals(g.active,reader.stateRequest()),"state-only recovery");g.done();reads++;}
           Handler.tick(100);
        }
-       ck(reads==(wcu?3:0)&&events.contains("RESYNC_TIMEOUT")==wcu&&g.closed&&reconnects==1,"opt-in recovery with bounded retries");
+       ck(reads==3&&events.contains("RESYNC_TIMEOUT")&&g.closed&&reconnects==1,"in-place recovery with bounded retries");
        input.stop();
     }
     public static void main(String[] args){for(int sdk:new int[]{26,33,35}){
+       FastInput.test(sdk);
        new FakeGatt().gan3Run(sdk);new FakeGatt().historyTimeout(sdk);
        new FakeGatt().gan3Boundary(sdk,true);new FakeGatt().gan3Boundary(sdk,false);
        new FakeGatt().reset251(sdk);new FakeGatt().moyu22(sdk);new FakeGatt().periodic(sdk);new FakeGatt().history251(sdk);

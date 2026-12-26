@@ -16,17 +16,24 @@ import static android.bluetooth.BluetoothGattCharacteristic.*;
 final class TwoPeripheral implements OutputPort {
     private final Context context;
     private final OutputPort.Listener listener;
-    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Handler dispatch;
     private final boolean legacy;
     private final long seed;
     private Link current;
     private boolean enabled=true;
     private static final int REPLY=0,BASE=1,TURN=2,POSE=3,IDLE=4;
+    // MY22 A5 carries six newest-first intervals and actions. Leave one
+    // historical slot unused by this submission. GAN 251 sends one move.
+    private static final int MY22_BATCH=5;
     private static long now(){return SystemClock.elapsedRealtime();}
     private static UUID id16(int n){return UUID.fromString(String.format(Locale.US,
         "0000%04x-0000-1000-8000-00805f9b34fb",n));}
 
     TwoPeripheral(Context c,OutputPort.Listener listener,boolean legacy){
+        this(c,listener,legacy,new Handler(Looper.getMainLooper()));
+    }
+    TwoPeripheral(Context c,OutputPort.Listener listener,boolean legacy,Handler handler){
+        this.dispatch=handler;
         context=c.getApplicationContext();this.listener=listener;this.legacy=legacy;
         SharedPreferences prefs=context.getSharedPreferences("peripheral",Context.MODE_PRIVATE);
         if(prefs.contains("local"))seed=prefs.getLong("local",0);
@@ -85,8 +92,9 @@ final class TwoPeripheral implements OutputPort {
     private static final class Frame {
         final byte[] bytes;
         final int kind,subscription,baseline;
+        final long queuedAt;
         Frame(byte[] data,int type,int sub,int base){
-            bytes=data;kind=type;subscription=sub;baseline=base;
+            bytes=data;kind=type;subscription=sub;baseline=base;queuedAt=now();
         }
     }
 
@@ -109,9 +117,11 @@ final class TwoPeripheral implements OutputPort {
         boolean started;
         int epoch,sub,base,rejections,mtu,attempts,poseErrors;
         boolean subscribed,settled,requested,paused,off,closing,retry,forceState,resetAsked;
-        Frame sending;
+        Frame sending,refresh;
+        int beforeRefresh;
+        boolean refreshAgain,single;
         Attitude latest,pending;
-        long lastTraffic;
+        long lastTraffic,lastTurn=-1,lastDelay,quietUntil,nextTurn;
 
         Link(String app,String profile,Cube cube,int level){
             id=identity(app,profile);
@@ -120,8 +130,13 @@ final class TwoPeripheral implements OutputPort {
             alias=suggestedName(app,profile);
         }
         void event(String e){listener.onEvent(e);}
+        void traffic(){listener.onTraffic(moves.size(),0,-1,-1);}
+        void clearTurns(){
+            refresh=null;beforeRefresh=0;refreshAgain=single=false;
+            if(!moves.isEmpty()){moves.clear();traffic();}
+        }
         void later(long delay,Runnable task){
-            main.postDelayed(()->{
+            dispatch.postDelayed(()->{
                 if(current!=this)return;
                 try{task.run();}catch(RuntimeException ex){fail("二阶蓝牙服务异常，请重新开启广播。");}
             },delay);
@@ -169,6 +184,7 @@ final class TwoPeripheral implements OutputPort {
             if(cb!=null)try{radio.stopAdvertising(cb);}catch(RuntimeException ignored){}
         }
         void dispose(){
+            clearTurns();
             stopRadio();
             if(server==null)return;
             if(peer!=null)try{server.cancelConnection(peer);}catch(RuntimeException ignored){}
@@ -195,7 +211,7 @@ final class TwoPeripheral implements OutputPort {
             }
             AdvertiseCallback cb=new AdvertiseCallback(){
                 public void onStartSuccess(AdvertiseSettings settings){
-                    main.post(()->{
+                    dispatch.post(()->{
                         if(current!=Link.this || advertiser!=this){
                             try{radio.stopAdvertising(this);}catch(RuntimeException ignored){}
                             return;
@@ -239,7 +255,7 @@ final class TwoPeripheral implements OutputPort {
         }
         void closePeer(String reason){
             if(peer==null || closing)return;
-            closing=true;event(reason);event("LOCAL_CLOSE");
+            closing=true;clearTurns();event(reason);event("LOCAL_CLOSE");
             int ticket=epoch;
             try{server.cancelConnection(peer);}catch(RuntimeException ignored){}
             later(3000,()->{
@@ -249,7 +265,8 @@ final class TwoPeripheral implements OutputPort {
         void clearAttitude(){pending=latest=null;}
         void clearSubscription(){
             subscribed=requested=settled=off=resetAsked=forceState=retry=false;
-            waitingState=false;sub++;base++;rejections=poseErrors=0;clearAttitude();replies.clear();moves.clear();early.clear();
+            waitingState=false;sub++;base++;rejections=poseErrors=0;clearAttitude();replies.clear();clearTurns();early.clear();
+            lastTurn=-1;lastDelay=quietUntil=nextTurn=0;
             wire.forget();
         }
         @Override public void onConnectionStateChange(BluetoothDevice d,int status,int state){
@@ -365,9 +382,10 @@ final class TwoPeripheral implements OutputPort {
             }
             switch(op){
             case 0xa1:event("MY22_INFO_QUERY");reply(wire.info());break;
-            case 0xa3:event("MY22_STATE_QUERY");baseline();break;
+            case 0xa3:event("MY22_STATE_QUERY");readMy22();break;
             case 0xa4:event("MY22_POWER_QUERY");reply(wire.power());break;
             case 0xac:
+                if(raw[1]!=0 || (raw[2]!=0 && raw[2]!=1)){event("RX_INVALID");return;}
                 off=raw[2]==0;clearAttitude();
                 event(off?"MY22_AC_OFF":"MY22_AC_ON");
                 reply(wire.switchReply(!off));break;
@@ -390,16 +408,48 @@ final class TwoPeripheral implements OutputPort {
             pump();
         }
         boolean waitingState;
+        // An ordinary polling read is a snapshot at a position in the move
+        // stream. It must neither supersede earlier turns nor restart the
+        // initial 250 ms gate. Bound repeated reads to one queued snapshot
+        // plus a request for a fresher one if the cube subsequently moved.
+        void readMy22(){
+            if(!requested){baseline();return;}
+            if(waitingState)return;
+            if(refresh!=null){
+                if(moves.size()>beforeRefresh)refreshAgain=true;
+                return;
+            }
+            markRefresh();
+            pump();
+        }
+        void markRefresh(){
+            refresh=new Frame(wire.snapshot(),REPLY,sub,base);
+            beforeRefresh=moves.size();
+        }
         void baseline(){
             base++;requested=true;settled=false;
             if(!wire.gan)event("MY22_BASE_PENDING");
-            pending=null;moves.clear();
+            pending=null;clearTurns();
+            replies.removeIf(f->f.kind==BASE);
             waitingState=paused;
             if(!paused)queue(replies,wire.snapshot(),BASE);
         }
         void turn(int face,int turn,long ms){
+            // During donor recovery only the validated readback and its
+            // subsequent replay can restart this timeline.
+            if(paused)return;
+            long t=now();
+            long interval=lastTurn<0?Long.MAX_VALUE:t-lastTurn;
+            nextTurn=interval<=140?t+interval:0;
+            long cost=sending==null?lastDelay:Math.max(lastDelay,t-sentAt);
+            if(nextTurn!=0 && (!moves.isEmpty() || 2*cost>interval)){
+                // Budget one notification for the turn, then a pose only if
+                // both can fit the observed cadence. A pause releases the gate.
+                quietUntil=t+180;pending=null;
+            }
+            lastTurn=t;
             for(byte[] bytes:wire.move(face,turn,ms)){
-                if(subscribed && requested && !paused && !closing)queue(moves,bytes,TURN);
+                if(subscribed && requested && !closing)queue(moves,bytes,TURN);
             }
         }
         void reply(byte[] data){queue(replies,data,REPLY);}
@@ -408,6 +458,7 @@ final class TwoPeripheral implements OutputPort {
             if(replies.size()+moves.size()>=192){closePeer("QUEUE_FULL");return;}
             if(moves.size()==48 && type==TURN)event("QUEUE_HIGH");
             queue.add(new Frame(data,type,sub,base));
+            if(type==TURN)traffic();
             pump();
         }
         void skipSample(){
@@ -416,12 +467,14 @@ final class TwoPeripheral implements OutputPort {
         }
         boolean reports(){
             return poseErrors<4 && !wire.gan && subscribed && settled && !closing && !off && enabled && !paused
-                    && listener.allowPocketStatus();
+                    && !listener.fastMode() && listener.allowPocketStatus();
         }
         void sample(Attitude a){
             if(a==null || !reports())return;
+            latest=a;
+            if(now()<quietUntil)return;
             if(pending!=null)event("MY22_MERGED");
-            latest=pending=a;
+            pending=a;
             pump();
         }
         void idleTimer(int ticket){
@@ -438,12 +491,36 @@ final class TwoPeripheral implements OutputPort {
             if(current!=this || sending!=null || !subscribed || closing || retry)return;
             if(!replies.isEmpty()){submit(replies.remove());return;}
             if(!settled || paused)return;
-            if(!moves.isEmpty()){submit(moves.remove());return;}
+            if(refresh!=null && beforeRefresh==0){submit(refresh);return;}
+            if(!moves.isEmpty()){
+                Frame newest=moves.peek();
+                int count=1;
+                if(!wire.gan && !single && listener.fastMode() && moves.size()>1){
+                    int limit=refresh==null?MY22_BATCH:Math.min(MY22_BATCH,beforeRefresh);
+                    // TwoWire already captured the exact action history and
+                    // times in each queued packet. Only take a continuous
+                    // prefix of this subscription and baseline. Never wait
+                    // for additional turns or combine across a snapshot.
+                    Iterator<Frame> it=moves.iterator();
+                    it.next();
+                    while(count<limit && it.hasNext()){
+                        Frame next=it.next();
+                        if(next.subscription!=sub || next.baseline!=base)break;
+                        newest=next;count++;
+                    }
+                }
+                submit(newest,count);return;
+            }
             Attitude next=pending;pending=null;
-            if(next!=null && reports())submit(new Frame(wire.attitude(next),POSE,sub,base));
+            if(next!=null && reports()){
+                long t=now();
+                if(t>=quietUntil && (t>=nextTurn || t+lastDelay<=nextTurn))
+                    submit(new Frame(wire.attitude(next),POSE,sub,base));
+            }
         }
+        void submit(Frame f){submit(f,0);}
         @SuppressWarnings("deprecation")
-        void submit(Frame f){
+        void submit(Frame f,int batch){
             boolean accepted;
             try{
                 accepted=Build.VERSION.SDK_INT>=33 ?
@@ -454,17 +531,28 @@ final class TwoPeripheral implements OutputPort {
                 event("TX_REJECT");
                 if(f.kind==POSE || f.kind==IDLE){skipSample();return;}
                 if(++rejections>=4){closePeer("TX_ERROR");return;}
-                (f.kind==TURN?moves:replies).addFirst(f);
+                // Android did not accept the packet. No turns have been
+                // removed. Retry the oldest one alone before batching again.
+                if(batch>1)single=true;
+                if(batch==0 && f!=refresh)replies.addFirst(f);
                 retry=true;
                 later(150L*rejections,()->{if(sub==f.subscription){retry=false;pump();}});
                 return;
             }
-            rejections=0;sending=f;
-            long start=now();
+            rejections=0;sending=f;sentAt=now();
+            if(batch>0){
+                long wait=sentAt-moves.peek().queuedAt;
+                for(int i=0;i<batch;i++)moves.remove();
+                if(refresh!=null)beforeRefresh-=batch;
+                single=false;
+                listener.onTraffic(moves.size(),batch,wait,-1);
+            }else if(f==refresh){
+                refresh=null;
+                if(refreshAgain){refreshAgain=false;markRefresh();}
+            }
             later(6000,()->{
                 if(sending==f)closePeer(f.subscription!=sub?"PREVIOUS_TX_TIMEOUT":f.kind>=POSE?"MY22_FEED_TIMEOUT":"TX_TIMEOUT");
             });
-            sentAt=start;
         }
         long sentAt;
         @Override public void onNotificationSent(BluetoothDevice device,int status){
@@ -472,7 +560,9 @@ final class TwoPeripheral implements OutputPort {
                 if(!device.equals(peer) || sending==null || closing)return;
                 Frame f=sending;sending=null;
                 if(f.subscription!=sub){pump();return;}
-                if(now()-sentAt>=750)event("TX_SLOW");
+                lastDelay=now()-sentAt;
+                if(f.kind==TURN)listener.onTraffic(moves.size(),0,-1,lastDelay);
+                if(lastDelay>=750)event("TX_SLOW");
                 if(status!=GATT_SUCCESS){
                     event("TX_CALLBACK_"+(status&65535));
                     // Never repeat a turn with uncertain delivery. Reconcile the absolute picture.
