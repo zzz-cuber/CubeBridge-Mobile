@@ -1,6 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // CubeBridge Mobile · z的三次方. Three-layer GAN Gen4 peripheral.
+// 2026-12-26: Android port of Gen4 sections in shared/src/protocol.rs
+// and the request dispatcher in proxy/src/server.rs, Alex-Beng/GAN
+// 25e1573b74432de084f9322a5a40cf386e2cfc5e. See docs/gan-four-port.md.
 // Packet reference: GANi4 fixture in poliva/smartcube-web-bluetooth (2077416d).
+/*
+ * MIT License
+ *
+ * Copyright (c) 2026 Alex Beng
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 package cn.cubebridge.mobile;
 
 import java.util.ArrayList;
@@ -17,7 +43,9 @@ final class GanFour extends LiveFrames {
     };
     private final Wire.Codec wire;
     private final byte[] id;
-    private final int[] history = new int[128];
+    // Store the source face and direction once. The live and history records
+    // encode a face in different ways. Encode in the appropriate writer only.
+    private final byte[] history = new byte[128];
     private int used, serial, level;
     private long stamp, previous = -1;
     private Cube cube;
@@ -29,6 +57,10 @@ final class GanFour extends LiveFrames {
         this.id = id.clone();
         cube = initial.copy();
         setBattery(battery);
+    }
+
+    GanFour withIdentity(byte[] address) {
+        return new GanFour(address, cube, level);
     }
 
     void newSession() {
@@ -59,6 +91,8 @@ final class GanFour extends LiveFrames {
         return true;
     }
 
+    // One i4 record in the fixed 20-byte envelope found in the public capture.
+    // In this envelope the length covers payload only, not padding or CRC.
     private static byte[] frame(int opcode, int length) {
         byte[] raw = new byte[20];
         raw[0] = (byte)opcode;
@@ -73,43 +107,57 @@ final class GanFour extends LiveFrames {
         return wire.encrypt(raw);
     }
 
-    private byte[] record(int opcode, int... values) {
-        byte[] raw = frame(opcode, values.length);
-        for (int i = 0; i < values.length; i++) raw[i + 2] = (byte)values[i];
+    private static void little16(byte[] raw, int offset, int n) {
+        raw[offset] = (byte)n;
+        raw[offset + 1] = (byte)(n >>> 8);
+    }
+
+    // The report index is a separate octet in build_hardware_multi and
+    // build_battery. The reference GANi4 emits index zero on each report.
+    private byte[] report(int opcode, int... values) {
+        byte[] raw = frame(opcode, 1 + values.length);
+        raw[2] = 0;
+        for (int i = 0; i < values.length; i++) raw[i + 3] = (byte)values[i];
         return seal(raw);
     }
 
-    byte[] info() { return record(0xfc, 0, 'G', 'A', 'N', 'i', '4'); }
-    byte[] power() { return record(0xef, 0, level); }
+    byte[] info() { return report(0xfc, 'G', 'A', 'N', 'i', '4'); }
+    byte[] power() { return report(0xef, level); }
     // Only Virtual's user-confirmed, verified solved readback may emit this record.
-    byte[] resetAck() { return record(0xd2, 1); }
+    byte[] resetAck() {
+        byte[] raw = frame(0xd2, 1);
+        raw[2] = 1;
+        return seal(raw);
+    }
 
     private void hardware(List<byte[]> replies) {
         // Use the virtual identity from our advertisement, never a physical cube ID.
-        replies.add(record(0xff, 0, id[5], id[4], id[3], id[2], id[1], id[0]));
+        byte[] address = frame(0xff, 7);
+        for (int i = 0; i < 6; i++) address[3+i] = id[5-i];
+        replies.add(seal(address));
         // Emulated model metadata, matching the captured i4 report order.
-        replies.add(record(0xfe, 0, 0x10));
-        replies.add(record(0xfd, 0, 0x1c));
+        replies.add(report(0xfe, 0x10));
+        replies.add(report(0xfd, 0x1c));
         replies.add(info());
-        replies.add(record(0xfa, 0, 0xe9, 7, 12, 11));
-        replies.add(record(0xf6, 0, 1, 0));
-        replies.add(record(0xf5, 0, 0xe9, 7, 12, 11, 0x12, 0x33));
+        replies.add(report(0xfa, 0xe9, 7, 12, 11));
+        replies.add(report(0xf6, 1, 0));
+        replies.add(report(0xf5, 0xe9, 7, 12, 11, 0x12, 0x33));
     }
 
     public byte[] snapshot() {
         byte[] raw = frame(0xed, 14);
-        raw[2] = (byte)serial;
-        raw[3] = (byte)(serial >>> 8);
-        // The last permutations are implicit, but all 8 twists and 12 flips are sent.
-        for (int i = 0; i < 8; i++) {
-            if (i < 7) Wire.put(raw, 32 + 3*i, 3, cube.ca[i] & 7);
-            Wire.put(raw, 53 + 2*i, 2, cube.ca[i] >>> 3);
-        }
-        for (int i = 0; i < 12; i++) {
-            if (i < 11) Wire.put(raw, 69 + 4*i, 4, cube.ea[i] >>> 1);
-            Wire.put(raw, 113 + i, 1, cube.ea[i] & 1);
-        }
+        little16(raw, 2, serial);
+        writeState(raw, 32, cube);
         return seal(raw);
+    }
+
+    // v3_write_state: 7 permutations, 8 twists, 11 permutations, 12 flips.
+    // Wire.put writes MSB first. Three alignment bits in the last byte stay zero.
+    private static void writeState(byte[] raw, int bit, Cube state) {
+        for (int i = 0; i < 7;  i++, bit += 3) Wire.put(raw, bit, 3, state.ca[i] & 7);
+        for (int i = 0; i < 8;  i++, bit += 2) Wire.put(raw, bit, 2, state.ca[i] >>> 3);
+        for (int i = 0; i < 11; i++, bit += 4) Wire.put(raw, bit, 4, state.ea[i] >>> 1);
+        for (int i = 0; i < 12; i++, bit++)     Wire.put(raw, bit, 1, state.ea[i] & 1);
     }
 
     byte[] refreshed(long now, boolean confirmReset) {
@@ -145,26 +193,35 @@ final class GanFour extends LiveFrames {
         for (int n = turn == 1 ? 2 : 1; n > 0; n--) {
             cube.move(face, direction * 2);
             serial = (serial + 1) & 65535;
-            history[serial & 127] = (HISTORY[face] << 1) | direction;
+            history[serial & 127] = (byte)((face << 1) | direction);
             used = Math.min(used + 1, history.length);
             // QiYi time can restart after a readback or coincide on a half-turn.
             long dt = previous < 0 ? 1 : Math.max(1, Math.min(0x7fffffffL, timeMs - previous));
             previous = timeMs;
             stamp = (stamp + dt) & 0xffffffffL;
-            byte[] raw = frame(1, 7);
-            for (int i = 0; i < 4; i++) raw[2+i] = (byte)(stamp >>> (8*i));
-            raw[6] = (byte)serial;
-            raw[7] = (byte)(serial >>> 8);
-            raw[8] = (byte)(FACE[face] | (direction << 6));
-            result.add(seal(raw));
+            result.add(buildMove(history[serial & 127]));
         }
         return result;
+    }
+
+    private byte[] buildMove(int move) {
+        byte[] raw = frame(1, 7);
+        little16(raw, 2, (int)stamp);
+        little16(raw, 4, (int)(stamp >>> 16));
+        little16(raw, 6, serial);
+        raw[8] = (byte)(((move & 1) << 6) | FACE[move >>> 1]);
+        return seal(raw);
+    }
+
+    private int historyCode(int index) {
+        int move = history[index & 127];
+        return (HISTORY[move >>> 1] << 1) | (move & 1);
     }
 
     private void history(List<byte[]> result, int end, int count) {
         // D1 uses low-byte serials and newest-first pairs. Never invent history
         // across a lost baseline, a subscription boundary or a correction.
-        int age = (serial - end) & 255;
+        int age = (serial - end) & (end > 255 ? 65535 : 255);
         if (age + count > used) {
             result.add(snapshot());
             return;
@@ -173,9 +230,49 @@ final class GanFour extends LiveFrames {
             int take = Math.min(30, count - offset);
             byte[] raw = frame(0xd1, 1 + take / 2);
             raw[2] = (byte)(end - offset);
-            for (int i = 0; i < take; i++)
-                Wire.put(raw, 24 + 4*i, 4, history[(end - offset - i) & 127]);
+            // build_move_history: pairs are newest first, high nibble first.
+            // i4 readers derive the pair count from length. No extra count byte.
+            for (int i = 0; i < take; i += 2) {
+                int step = end - offset - i;
+                raw[3 + i/2] = (byte)((historyCode(step) << 4) | historyCode(step - 1));
+            }
             result.add(seal(raw));
+        }
+    }
+
+    // Android adaptation of parse_command_type. The third byte of DD/DF
+    // requests is not a fixed part of their command discriminator.
+    private enum Request { HARDWARE, FACELETS, BATTERY, HISTORY, RESET, PASSIVE, UNKNOWN }
+
+    private static Request parse(byte[] raw) {
+        int command = ((raw[0] & 255) << 8) | (raw[1] & 255);
+        switch (command) {
+            case 0xdf03:
+                return Request.HARDWARE;
+            case 0xdd04:
+                switch (raw[3] & 255) {
+                    case 0xed: return Request.FACELETS;
+                    case 0xef: return Request.BATTERY;
+                    default: return Request.UNKNOWN;
+                }
+            case 0xd104:
+                int count = raw[4] & 255;
+                return raw[5] == 0 && count >= 2 && count <= 32 && (count & 1) == 0
+                        ? Request.HISTORY : Request.UNKNOWN;
+            case 0xd20d:
+                // No arbitrary facelet write and no implicit reset.
+                return Arrays.equals(raw, SOLVED_REQUEST) ? Request.RESET : Request.UNKNOWN;
+            case 0xd301:
+            case 0xd401:
+            case 0xf001:
+            case 0x1101:
+            case 0x0401:
+                // Only the single-field, zero-padded form. A passive record
+                // neither acknowledges a query nor changes any session state.
+                for (int i = 3; i < raw.length; ++i) if (raw[i] != 0) return Request.UNKNOWN;
+                return Request.PASSIVE;
+            default:
+                return Request.UNKNOWN;
         }
     }
 
@@ -186,22 +283,31 @@ final class GanFour extends LiveFrames {
             return reply;
         }
         byte[] raw = wire.decrypt(data);
-        int op = raw[0] & 255;
-        int len = raw[1] & 255;
-        if (op == 0xdf && len == 3 && raw[2] == 0) {
-            hardware(reply.data);
-        } else if (op == 0xdd && len == 4 && raw[2] == 0 && (raw[3] & 255) == 0xed) {
-            reply.query = reply.stateQuery = true;
-            reply.data.add(snapshot());
-        } else if (op == 0xdd && len == 4 && raw[2] == 0 && (raw[3] & 255) == 0xef) {
-            reply.query = true;
-            reply.data.add(power());
-        } else if (op == 0xd1 && len == 4 && ready && raw[4] >= 2 && raw[4] <= 32 && (raw[4] & 1) == 0) {
-            history(reply.data, raw[2] & 255, raw[4]);
-        } else if (ready && Arrays.equals(raw, SOLVED_REQUEST)) {
-            reply.reset = true;
-        } else {
-            reply.ignored = true;
+        switch (parse(raw)) {
+            case HARDWARE:
+                hardware(reply.data);
+                break;
+            case FACELETS:
+                reply.query = reply.stateQuery = true;
+                reply.data.add(snapshot());
+                break;
+            case BATTERY:
+                reply.query = true;
+                reply.data.add(power());
+                break;
+            case HISTORY:
+                if (ready) history(reply.data, (raw[2] & 255) | ((raw[3] & 255) << 8), raw[4] & 255);
+                else reply.ignored = true;
+                break;
+            case RESET:
+                reply.reset = ready;
+                reply.ignored = !ready;
+                break;
+            case PASSIVE:
+                reply.passive = true;
+                break;
+            default:
+                reply.ignored = true;
         }
         return reply;
     }

@@ -6,6 +6,30 @@ final class SelfCheck {
     private static final byte[] FIRST={(byte)0xc2,13,3,21,8,13};
     private static final byte[] SECOND={(byte)0xc6,6,19,2,71,21};
 
+    // Synthetic vectors never leave these temporary, isolated test encoders.
+    private static void orientation(String source,String target){
+        String src=MotionRoute.choose(source,"B","auto",true);
+        String dst=MotionRoute.choose(target,"B","auto",true);
+        LiveFrames real=Frames.output(source,src,FIRST,new Cube(),80);
+        LiveFrames sim=Frames.output(target,dst,SECOND,new Cube(),80);
+        InputCodec receive=new InputCodec(source,2,FIRST,false);
+        InputCodec display=new InputCodec(target,2,SECOND,false);
+        for(byte[] b:real.initial(0))receive.feed(b);
+        for(byte[] b:sim.initial(0))display.feed(b);
+        for(int i=0;i<4;i++){
+            byte[] frame=new byte[20];frame[0]=(byte)0xab;
+            for(int axis=0;axis<4;axis++)frame[4+axis*4]=(byte)(axis==i?-32:32);
+            Attitude ref=Attitude.moyu(frame);
+            long ms=50L*i;
+            InputCodec.Batch a=receive.feed(real.pose(ref,ms));
+            InputCodec.Batch b=display.feed(sim.pose(a.pose,ms));
+            Attitude q=b.pose;
+            if(!a.moves.isEmpty() || !b.moves.isEmpty() || a.state!=null || b.state!=null || q==null ||
+                    Math.abs(q.x*ref.x+q.y*ref.y+q.z*ref.z+q.w*ref.w)<0.99999)
+                throw new IllegalStateException("orientation");
+        }
+    }
+
     // A closed, strictly in-memory check. No advertising or physical writes.
     static String run(){
         int pairs=0;
@@ -18,21 +42,22 @@ final class SelfCheck {
                 InputCodec read=new InputCodec(a,2,FIRST,false,order);
                 Frames out=Frames.create(b,SECOND,ref,81);
                 InputCodec client=new InputCodec(b,2,SECOND,false,order);
-                LocalCheck extra="qiyi".equals(a)&&"gan".equals(b)?new LocalCheck(b,true):null;
-                if(extra!=null)extra.seed(ref,81);
+                LocalCheck[] variants=GanBridge.route(order,a,b)?
+                    new LocalCheck[]{new LocalCheck(b,GanBridge.I3),new LocalCheck(b,GanBridge.FOUR)}:new LocalCheck[0];
+                for(LocalCheck extra:variants)extra.seed(ref,81);
                 for(byte[] frame:src.initial(1000))read.feed(frame);
                 for(byte[] frame:out.initial(1000))client.feed(frame);
                 if(!read.ready()||!client.ready())throw new IllegalStateException();
                 for(int k=0;k<12;k++){
                     int face=k/2,turn=(k%2)*2;
-                    long ms=1300+100*k;
+                    long ms=1300+50*k;
                     int count=0;
                     ref.move(face,turn);
                     for(byte[] raw:src.move(face,turn,ms)){
                         for(InputCodec.Move m:read.feed(raw).moves){
-                            if(extra!=null){
+                            for(LocalCheck extra:variants){
                                 extra.verify(m.face,m.turn,m.timeMs,ref);
-                                if(extra.failed() || extra.checked()!=k+1)return "未通过  奇艺转魔方星球兼容方案";
+                                if(extra.failed() || extra.checked()!=k+1)return "未通过  "+a+" 转魔方星球兼容方案";
                             }
                             for(byte[] rep:out.move(m.face,m.turn,ms)){
                                 for(InputCodec.Move result:client.feed(rep).moves){
@@ -47,6 +72,7 @@ final class SelfCheck {
                     InputCodec.Batch snap=client.feed(out.snapshot());
                     if(snap.state==null||!snap.state.facelets().equals(ref.facelets()))throw new IllegalStateException();
                 }
+                orientation(a,b);
                 pairs++;
             } catch(RuntimeException e){return "未通过  "+order+"阶 "+a+" → "+b;}
         }
@@ -54,6 +80,6 @@ final class SelfCheck {
             com.example.cubebridge.G2mPocket.INSTANCE.verify();
             pairs+=2;
         }catch(RuntimeException invalid){return "未通过  二阶 G2M 双向转译";}
-        return pairs+" 条路径通过，三阶 72 步，二阶 12 步。奇艺转 GAN 兼容方案另验 12 步。";
+        return pairs+" 条路径离线通过。三阶 72 步、模拟姿态 24 帧，二阶 12 步。另验 GAN 方案 48 步。实机跟转请看目标 App。";
     }
 }

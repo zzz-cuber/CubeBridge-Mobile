@@ -65,7 +65,7 @@ public final class PocketTests {
         rejects(() -> new InputCodec("gan",2,MAC,false,2), "251 using Gen2");
         rejects(() -> new TwoWire("qiyi",MAC,new Cube(2),90), "QiYi 2x2 output");
         for(String brand:new String[]{"gan","moyu","qiyi"})
-            rejects(() -> new OutputCodec(brand,MAC,new Cube(2),90),"3x3 output cannot accept 2x2 "+brand);
+            rejects(() -> Frames.create(brand,MAC,new Cube(2),90),"3x3 output cannot accept 2x2 "+brand);
         for(String brand:new String[]{"gan","moyu"}){
             rejects(() -> new InputCodec(brand,4,MAC,false,2), "2x2 in three-layer reader "+brand);
             rejects(() -> Frames.create(brand,MAC,new Cube(2),90), "2x2 in three-layer output "+brand);

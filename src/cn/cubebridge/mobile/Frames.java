@@ -8,7 +8,14 @@ interface Frames {
     List<byte[]> initial(long ms);
     byte[] snapshot();
     List<byte[]> move(int face,int turn,long timeMs);
-    static Frames create(String brand,byte[] id,Cube cube,int level) {
-        return new OutputCodec(brand,id,cube,level);
+    static LiveFrames create(String brand,byte[] id,Cube cube,int level) {
+        return output(brand,"B",id,cube,level);
+    }
+    static LiveFrames output(String brand,String profile,byte[] id,Cube cube,int level){
+        if(cube==null || cube.order!=3)throw new IllegalArgumentException("3x3 output only");
+        if("gan".equals(brand))return GanBridge.make(profile,id,cube,level);
+        if("qiyi".equals(brand))return new QiyiBridge(id,cube,level);
+        if("moyu".equals(brand))return new MoyuBridge(id,cube,level);
+        throw new IllegalArgumentException("unrecognized output");
     }
 }

@@ -25,7 +25,7 @@ final class FastInput extends FakeGatt {
         g.gan2=gan&&!two;
         if(qy)g.service.wr=g.service.nt;
         id=InputProfile.fallback(brand,ad.r.name,address);
-        peripheral=new OutputCodec(brand,id,new Cube(),70);
+        peripheral=new LegacyOutput(brand,id,new Cube(),70);
         reader=new InputCodec(brand,two?4:2,id,false,size);
         g.cb.onConnectionStateChange(g,0,2);
         if(!g.discovered)g.cb.onMtuChanged(g,247,0);
@@ -96,6 +96,74 @@ final class FastInput extends FakeGatt {
         input.stop();
     }
 
+    private int poses;
+    @Override public void onPose(Attitude pose){
+        ck(pose!=null && moves==poses+1,"deliver the turn before a simultaneous pose");
+        ++poses;
+    }
+    private void mixed(int sdk){
+        gan3Start(sdk,true,4);
+        byte[] seed=new byte[16];
+        for(int i=0;i<7;i++)Wire.put(seed,16+i*3,3,i);
+        for(int i=0;i<11;i++)Wire.put(seed,53+i*4,4,i);
+        g.notify(record4(0xed,seed));
+        for(int i=1;i<=512;++i){
+            byte[] raw=new byte[24]; int time=i*55;
+            // Reverse record order on alternate packets; delivery stays turn-first.
+            int p=(i%2==0)?0:10, a=(i%2==0)?9:0;
+            raw[p]=1;raw[p+1]=7;raw[p+2]=(byte)time;raw[p+3]=(byte)(time>>>8);
+            raw[p+6]=(byte)i;raw[p+7]=(byte)(i>>>8);raw[p+8]=(byte)(32+((i%2)<<6));
+            raw[a]=(byte)0xec;raw[a+1]=8;raw[a+2]=0x7f;raw[a+3]=(byte)0xff;
+            int crc=Wire.ccitt(raw,0,22);raw[22]=(byte)crc;raw[23]=(byte)(crc>>>8);
+            g.notify(Wire.gan(id,false).encrypt(raw));Handler.tick(55);
+            ck(moves==i && poses==i && states==1 && !g.closed,"mixed gen4 "+i);
+        }
+        ck(reconnects==0 && displayed.solved(),"mixed stream wraps without drift");
+        input.stop();
+    }
+    private void priority(int sdk,boolean allow){
+        setup(sdk,"moyu",3);
+        g.denyPriority=!allow;
+        ck(!input.gyro(false,true) && input.gyro(true,true),"optional MY3 startup sensor");
+        byte[] ac=new byte[20];ac[0]=(byte)0xac;ac[2]=1;
+        ck(Arrays.equals(Wire.moyu(id).encrypt(ac),g.active),"only AC for gyro");
+        if(allow)g.done();else{
+            g.active=null;g.cb.onCharacteristicWrite(g,g.service.wr,133);
+            ck(events.contains("SENSOR_DECLINED"),"optional AC failure");
+        }
+        ck(!input.gyro(true,true),"no duplicate probes before the first turn");
+        for(int i=0;i<42;i++){
+            g.notify(peripheral.move(1,i%2==0?0:2,i*60L).get(0));
+            Handler.tick(60);
+            ck(g.active==null && g.boosted==(i<4?0:1) && moves==i+1,"one priority hint per burst");
+        }
+        for(int i=0;i<30;i++){Handler.tick(100);while(g.active!=null)answer();}
+        ck(g.balanced==(allow?1:0) && displayed.solved() && states==1 && reconnects==0,"release after idle");
+        ck(!input.gyro(true,true) && input.gyro(false),"manual only after turns");
+        g.done();input.stop();
+    }
+    private void qiyiRecover(int sdk){
+        setup(sdk,"qiyi",3);
+        int opens=BluetoothGatt.opens;
+        byte[] stale=peripheral.snapshot();
+        g.notify(peripheral.move(0,0,5).get(0));
+        ck(moves==1 && g.active==null,"first QiYi step");
+        // Lose twelve packets, then receive a truncated packet, followed by
+        // buffered responses. Only the solicited, recent op-05 may reanchor.
+        for(int i=0;i<12;i++)peripheral.move(i%6,0,50+i*50);
+        g.notify(new byte[2]);
+        ck(events.contains("RESYNC_START") && Arrays.equals(g.active,reader.stateRequest()),"read QiYi state on same GATT");
+        g.notify(stale);
+        g.notify(peripheral.move(1,0,745).get(0));
+        ck(states==1 && moves==1 && !input.reset(),"stale reply and unanchored moves ignored");
+        answer();
+        ck(states==2 && moves==1 && events.contains("RESYNC_OK"),"absolute state without invented moves");
+        g.notify(peripheral.move(3,2,850).get(0));
+        byte[] absolute=Wire.qyOpen(peripheral.snapshot());
+        ck(moves==2 && reconnects==0 && BluetoothGatt.opens==opens && !g.closed &&
+                displayed.facelets().equals(Wire.qyUnpack(absolute,7).facelets()),"QiYi continues after in-place sync");
+        input.stop();
+    }
     private void gen4(int sdk){
         gan3Start(sdk,true,4);
         byte[] payload=new byte[16];
@@ -130,6 +198,11 @@ final class FastInput extends FakeGatt {
         new FastInput().declined(sdk,3);
         new FastInput().lateAck(sdk,3);
         new FastInput().gen4(sdk);
+        new FastInput().mixed(sdk);
+        new FastInput().priority(sdk,true);
+        new FastInput().priority(sdk,false);
+        new FastInput().qiyiRecover(sdk);
+        System.out.println("API "+sdk+" priority hints, sensor startup/refusal, QiYi live reanchor, 512 aggregate Gen4 packets OK");
         System.out.println("API "+sdk+" 3x3 input profiles x 2600 moves at 20 TPS, lost finals, rejected polls OK");
     }
 }

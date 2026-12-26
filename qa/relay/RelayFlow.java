@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package cn.cubebridge.mobile;
+
+import android.bluetooth.*;
+import android.bluetooth.le.*;
+import android.os.*;
+import org.json.*;
+import java.util.*;
+
+/** One virtual clock for the application, physical GATT and peripheral GATT.
+ * Uses production RelayService, Physical, Virtual and RadioPort. All devices,
+ * addresses and events here are synthetic; no vendor app runs on this JVM. */
+final class RelayFlow {
+    final RelayService app=new RelayService();
+    final BluetoothDevice client=new BluetoothDevice();
+    final String from,to;
+    final boolean hasSensor,fast;
+    final int api;
+    BluetoothGatt physical;
+    BluetoothGattServer peripheral;
+    BluetoothGattCharacteristic writeToApp;
+    LiveFrames source;
+    InputCodec display;
+    int seen,orientations,replies,submitted,completed;
+    String override="auto";
+    boolean forceOff;
+    long ackAt=-1;
+    Cube cube=new Cube(),target=new Cube();
+    final ArrayDeque<Integer> fifo=new ArrayDeque<>();
+    static int sessions,steps,reconnects,poses,changes,realignments;
+    RelayFlow(int api,String from,String to,boolean sensor,boolean fast){
+        this.api=api;this.from=from;this.to=to;this.hasSensor=sensor;this.fast=fast;
+    }
+    void check(boolean b,String description){
+        if(!b)throw new AssertionError(api+" "+from+" -> "+to+" sensor="+hasSensor+" fast="+fast+
+            " "+description+" t="+now()+" generated="+submitted+" decoded="+completed+
+            "\n"+app.report());
+    }
+    static long now(){return SystemClock.elapsedRealtime();}
+    Object field(String key){return app.view().get(key);}
+    String str(String key){return (String)field(key);}
+    int num(String key){return ((Number)field(key)).intValue();}
+    boolean yes(String key){return Boolean.TRUE.equals(field(key));}
+    void send(byte[] request) {
+        peripheral.cb.onCharacteristicWriteRequest(client,++replies,writeToApp,false,true,0,request);
+        Handler.run(0);
+        check(peripheral.response==0,"write failed");
+    }
+    void read(byte[] bytes){
+        InputCodec.Batch b=display.feed(bytes);
+        if(b.state!=null)target=b.state.copy();
+        if(b.pose!=null){orientations++;poses++;}
+        for(InputCodec.Move m:b.moves){
+            int key=m.face*2+m.turn/2;
+            Integer want=fifo.poll();
+            check(want!=null&&want==key,"out of order "+want+" vs "+key);
+            completed++;steps++;target.move(m.face,m.turn);
+        }
+        for(byte[] reply:b.writes)send(reply);
+    }
+    void serveInput(){
+        for(int i=0;physical!=null&&!physical.closed&&physical.active!=null;i++){
+            check(i<30,"input write loop");
+            OutputCodec.Reply response=source.command(physical.active,now());
+            check(!response.reset&&!response.close,"unexpected physical operation");
+            physical.done();
+            for(byte[] f:response.data)physical.notify(f);
+            Handler.run(0);
+        }
+    }
+    // Deliver accepted packets in order, even when Android's callback is late.
+    void run(int ms){
+        long end=now()+ms;
+        do {
+            Handler.run(0);serveInput();
+            BluetoothGattServer s=peripheral;
+            if(s!=null&&!s.closed&&s.pending){
+                if(ackAt<0)ackAt=now()+(seen%31==4?82:6+seen%7);
+                if(now()>=ackAt) {
+                    check(s.packets.size()==seen+1,"overlap");
+                    byte[] frame=s.packets.get(seen++);
+                    s.ack(client,0);
+                    ackAt=-1;Handler.run(0);
+                    read(frame);continue;
+                }
+            }
+            if(now()>=end)return;
+            Handler.run(Math.min(end-now(),4));
+        }while(true);
+    }
+    void boot(){
+        Build.VERSION.SDK_INT=api;
+        app.onCreate();
+        check(num("order")==3&&yes("autoMotion")&&yes("fast"),"first launch");
+        app.choose(from,to,"B",3);app.speed(fast);
+        if(!"auto".equals(override))app.scMode(override);
+        if(forceOff)app.automaticMotion(false);
+        app.scan(false);
+        ScanResult ad=new ScanResult();
+        String model="B";
+        if(from.equals("gan")){
+            ad.r.name="GANi4_2713";ad.d.address="C1:16:17:03:27:13";model="G4";
+        }else if(from.equals("moyu")){
+            ad.r.name="WCU_MY32_2713";ad.d.address="CF:30:16:01:27:13";
+        }else{
+            ad.r.name=hasSensor?"XMD-TornadoV4-i-2713":"QY-QYSC-S-2713";
+            ad.d.address=hasSensor?"CC:A6:00:00:27:13":"CC:A3:00:00:27:13";
+        }
+        byte[] id=Wire.mac(ad.d.address);
+        source=Frames.output(from,model,id,cube.copy(),73);
+        if(source instanceof MoyuBridge)((MoyuBridge)source).sourceMotion(hasSensor);
+        source.newSession();
+        // The synthetic GAN driver arms its live stream in initial(). Real
+        // queries below still have to fetch the starting state over GATT.
+        if(from.equals("gan"))source.initial(now());
+        BluetoothLeScanner.active.onScanResult(0,ad);
+        JSONArray rows=(JSONArray)field("devices");
+        check(rows.size()==1,"scan result");
+        String token=(String)((JSONObject)rows.get(0)).get("id");
+        app.connect(token,"");
+        Handler.run(210);
+        physical=BluetoothGatt.latest;
+        check(physical!=null&&!physical.closed,"central link");
+        if(from.equals("qiyi"))physical.service.wr=physical.service.nt;
+        physical.cb.onConnectionStateChange(physical,0,2);
+        physical.cb.onMtuChanged(physical,247,0);
+        physical.cb.onServicesDiscovered(physical,0);
+        physical.cb.onDescriptorWrite(physical,physical.service.nt.d,0);
+        run(40);
+        check(yes("ready")&&"RUN".equals(str("phase")),"no initial state");
+        check(yes("detecting")==(!forceOff && "auto".equals(override)),"unexpected pose probe");
+    }
+    void pose(int i){
+        double a=i*0.025;
+        byte[] raw=new byte[20];raw[0]=(byte)0xab;
+        double[] values={Math.cos(a),Math.sin(a)*.6,Math.sin(a)*.8,0};
+        for(int k=0;k<4;k++){
+            int n=(int)Math.round(values[k]*1073741824.0);
+            for(int j=0;j<4;j++)raw[1+k*4+j]=(byte)(n>>>(8*j));
+        }
+        byte[] f=source.pose(Attitude.moyu(raw),now());
+        check(f!=null,"source not ready for sample");
+        physical.notify(f);
+    }
+    void named(){
+        check("ADVERTISING".equals(str("stage")),"broadcast inactive "+str("outDetail"));
+        String name=str("alias");
+        check(name.length()>5,"no advertised name");
+        if(!yes("namedAdv")){
+            app.borrowName(str("session"),name);run(2000);
+        }
+        check(yes("namedAdv")&&app.m.adapter.name.equals(name),"temporary name");
+        if(to.equals("gan")){
+            String window=str("ganTicket");
+            check(!window.isEmpty()&&app.checkIdentity(window)!=null,"broadcast verification unavailable");
+            check(app.setAddress(window,Wire.mac("F2:22:34:15:66:44")),"broadcast update");
+            run(10);
+            check(yes("ganBound"),"broadcast not updated");
+            check(!app.setAddress(window,Wire.mac("F2:22:34:15:66:43")),"reused expired window");
+            realignments++;
+        }
+    }
+    void attach(){
+        BluetoothLeAdvertiser adv=app.m.adapter.radio;
+        check(adv.active,"missing advertisement");
+        AdvertiseData ad=adv.data.company>=0?adv.data:adv.rsp;
+        byte[] id=InputProfile.advertised(to,ad.company,ad.payload);
+        check(id!=null,"missing display identifier");
+        InputProfile[] types=InputProfile.profiles(to);
+        InputProfile type=types[yes("scFour")?0:types.length-1];
+        peripheral=app.m.server;
+        seen=peripheral.packets.size();ackAt=-1;
+        BluetoothGattService s=peripheral.svc.get(type.service);
+        writeToApp=s.chars.get(type.write);
+        BluetoothGattDescriptor subscription=s.chars.get(type.notify).desc.get(InputProfile.CCCD);
+        display=new InputCodec(to,type.generation,id,false);
+        peripheral.cb.onConnectionStateChange(client,0,2);run(1);
+        peripheral.cb.onMtuChanged(client,185);run(1);
+        peripheral.cb.onDescriptorWriteRequest(client,1,subscription,false,true,0,new byte[]{1,0});run(2);
+        check(yes("ready")&&"SUBSCRIBED".equals(str("stage")),"subscription");
+        for(byte[] op:display.begin())send(op);
+        run(1250);
+        check(display.ready()&&cube.facelets().equals(target.facelets()),"initial pattern");
+        check(num("ganInvalid")==0,"unrecognized commands");
+        check(to.equals("gan")?yes("ganStateAsked"):num(to.equals("moyu")?"myCommands":"qyHello")>0,"initial query");
+    }
+    void burst(int n,boolean gyro){
+        int baseline=orientations;
+        for(int i=0;i<n;i++){
+            int k=(submitted*5+submitted/9)%12;
+            int face=k/2,direction=(k%2)*2;
+            cube.move(face,direction);
+            fifo.add(k);submitted++;
+            for(byte[] f:source.move(face,direction,now()))physical.notify(f);
+            if(gyro)pose(i+8);
+            run(25);
+            if(gyro)pose(i+9);
+            run(25);
+        }
+        run(1350);
+        check(yes("ready")&&!physical.closed&&!physical.disconnected,"physical lost");
+        check("SUBSCRIBED".equals(str("stage"))&&!peripheral.cancel,"target lost");
+        check(num("turns")==submitted,"local steps");
+        check(fifo.isEmpty()&&submitted==completed,"turns still missing");
+        check(cube.facelets().equals(str("faces"))&&cube.facelets().equals(target.facelets()),"pattern");
+        check(gyro?orientations>baseline:orientations==baseline,"pose delivery");
+        check(num("ganInvalid")==0,"bad target commands");
+    }
+    void exercise(){
+        boot();
+        if(hasSensor)pose(1);
+        run(1550);
+        check(yes("motionSupported")== (hasSensor||to.equals("moyu")),"selected profile");
+        named();attach();burst(330,hasSensor);
+        peripheral.cb.onConnectionStateChange(client,0,0);run(750);
+        check(yes("ready")&&num("turns")==330,"lost physical during target disconnect");
+        check(!yes("ganBound"),"old address retained");
+        named();attach();burst(35,hasSensor);reconnects++;
+        finish();
+    }
+    void finish(){
+        app.stop();run(900);
+        check(physical.closed&&peripheral.closed&&!app.m.adapter.radio.active,"radio leak");
+        check(app.m.adapter.name.equals("owner"),"name not restored");
+        app.onDestroy();Handler.clear();sessions++;
+    }
+    void lateSensor(){
+        boot();
+        // No sample arrives in the 1.4 s observation period.
+        run(1800);
+        check(yes("motionSupported")==to.equals("moyu"),"advertised unsupported pose");
+        named();attach();burst(9,false);
+        pose(5);run(350);
+        check(num("poseCount")>0,"late sample not observed");
+        String ticket=str("modelTicket");
+        if(to.equals("moyu")){
+            check(ticket.isEmpty(),"MY32 must keep profile");
+            burst(40,true);
+            send(display.requestGyro(false));run(240);
+            check(yes("targetPoseOff"),"target pose-off");
+            int before=orientations;
+            burst(15,false);pose(45);run(180);
+            check(before==orientations,"target disabled pose");
+            send(display.requestGyro(true));run(240);
+            check(!yes("targetPoseOff"),"target pose-on");
+            burst(50,true);
+            String reconnect=str("wcuTicket");
+            check(app.canRestartWcu(reconnect),"restart only target");
+            app.restartWcu(reconnect);run(1200);
+            check(!app.canRestartWcu(reconnect),"old restart ticket");
+            check(!physical.closed&&num("turns")==submitted,"restart lost input");
+            named();attach();burst(12,true);reconnects++;
+        }else{
+            check(!ticket.isEmpty()&&!yes("motionSupported")&&orientations==0,"late sensor choices");
+            String old=str("alias");
+            check(app.changeProfile(ticket),"switch on");
+            changes++;
+            check(!app.changeProfile(ticket),"stale profile ticket");
+            run(1500);
+            check(!physical.closed&&num("turns")==submitted&&peripheral.closed,"must preserve physical");
+            check(yes("motionSupported")&&!str("alias").equals(old),"updated model");
+            named();attach();burst(123,true);
+            String session=str("session");
+            app.forwardPose(session,false);run(180);
+            int before=orientations;
+            pose(9);run(160);
+            check(orientations==before&&!yes("forwardPose"),"manual pause");
+            app.forwardPose(session,true);run(180);burst(14,true);
+            check(!app.changeProfile(ticket),"old switch callback");
+            check(app.changeProfile(str("modelTicket")),"switch off");
+            changes++;
+            run(1500);
+            check(!physical.closed&&str("alias").equals(old),"ordinary profile not restored");
+            named();attach();before=orientations;
+            pose(12);run(200);burst(48,false);
+            check(orientations==before&&!yes("motionSupported"),"sent pose to non-gyro model");
+        }
+        finish();
+    }
+    void configured(String profile,boolean userOff){
+        override=profile;forceOff=userOff;
+        boot();
+        if(hasSensor)pose(1);
+        run(1600);
+        boolean g4="gen4".equals(profile), i3="i3".equals(profile);
+        check(yes("scFour")==g4 && yes("scI3")==i3,"profile changed");
+        check(yes("fast")==(!g4&&fast),"wrong speed");
+        check(yes("autoMotion")!=userOff,"forgot pose option");
+        named();attach();
+        boolean transmit=(g4||i3||to.equals("moyu"))&&hasSensor&&!userOff;
+        burst(180,transmit);
+        int before=orientations;
+        if(hasSensor)pose(2);
+        run(400);
+        if(!transmit)check(orientations==before,"unexpected pose");
+        check(str("modelTicket").isEmpty() || "auto".equals(profile),"override allows accidental model change");
+        finish();
+    }
+    void sustained(){
+        boot();
+        if(hasSensor)pose(1);
+        run(1550);named();attach();
+        burst(1801,hasSensor); // past seven 8-bit wraps, incl. the first turn after a solve
+        for(int i=0;i<6;i++){
+            run(29800);send(display.batteryRequest());run(200);
+            check(!physical.closed&&"SUBSCRIBED".equals(str("stage")),"dropped while idle");
+        }
+        check(physical.balanced>0,"boost not released");
+        burst(1201,hasSensor);
+        // New central GATT after loss. A pending notification on an old
+        // server and a stale input callback must not contaminate the new one.
+        BluetoothGatt previous=physical;
+        BluetoothGattServer old=peripheral;
+        send(display.stateRequest());
+        previous.cb.onConnectionStateChange(previous,133,0);
+        run(1200);
+        check(old.closed&&previous.closed&&!yes("ready"),"source loss not cleaned up");
+        physical=BluetoothGatt.latest;
+        check(physical!=previous&&!physical.closed,"central not reopened");
+        source.newSession();
+        if(from.equals("gan"))source.initial(now());
+        if(from.equals("qiyi"))physical.service.wr=physical.service.nt;
+        physical.cb.onConnectionStateChange(physical,0,2);
+        physical.cb.onMtuChanged(physical,247,0);
+        physical.cb.onServicesDiscovered(physical,0);
+        physical.cb.onDescriptorWrite(physical,physical.service.nt.d,0);
+        run(180);
+        if(hasSensor)pose(8);
+        run(1800);named();attach();
+        old.cb.onNotificationSent(client,5);
+        old.cb.onConnectionStateChange(client,0,0);
+        previous.cb.onConnectionStateChange(previous,133,0);
+        run(100);burst(113,hasSensor);
+        check(physical.boosted>0,"new session did not request priority");
+        finish();
+    }
+    public static void main(String[] args){
+        String[] types={"gan","qiyi","moyu"};
+        for(int api:new int[]{26,33,35})for(String from:types)for(String to:types)if(!to.equals(from))
+            for(boolean gyro:new boolean[]{false,true})for(boolean fast:new boolean[]{true,false})
+                new RelayFlow(api,from,to,gyro,fast).exercise();
+        for(int api:new int[]{26,33,35})for(String from:types)for(String to:types)if(!to.equals(from))
+            new RelayFlow(api,from,to,true,true).lateSensor();
+        for(int api:new int[]{26,33,35})for(String from:types)for(String to:types)if(!to.equals(from)){
+            new RelayFlow(api,from,to,true,true).configured("auto",true);
+            if(to.equals("gan"))for(String profile:new String[]{"gen2","i3","gen4"})
+                for(boolean sensor:new boolean[]{false,true})
+                    new RelayFlow(api,from,to,sensor,true).configured(profile,false);
+        }
+        for(String from:types)for(String to:types)if(!to.equals(from))
+            for(boolean gyro:new boolean[]{false,true})new RelayFlow(31,from,to,gyro,true).sustained();
+        System.out.printf(Locale.ROOT,"Service flow PASS: %d sessions, %d host reconnections, %d steps, %d poses, %d profile switches, %d GAN updates%n",
+                sessions,reconnects,steps,poses,changes,realignments);
+    }
+}

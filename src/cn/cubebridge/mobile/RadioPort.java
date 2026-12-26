@@ -24,6 +24,7 @@ final class RadioPort implements OutputPort {
         target=make.apply(new Listener(){
             public void onPhase(String phase,String info){publish(()->owner.onPhase(phase,info));}
             public void onEvent(String e){publish(()->owner.onEvent(e));}
+            public void onAddressWindow(long ticket){publish(()->owner.onAddressWindow(ticket));}
             public void onQuery(){publish(owner::onQuery);}
             public void onReset(){publish(owner::onReset);}
             public boolean fastMode(){return fast;}
@@ -65,7 +66,22 @@ final class RadioPort implements OutputPort {
         closed=true;
         radio.accept(this::release);
     }
-    public void pose(Attitude value){send(()->target.pose(value));}
+    public void setBroadcastIdentity(long ticket,byte[] address){
+        byte[] copy=address.clone();
+        send(()->target.setBroadcastIdentity(ticket,copy));
+    }
+    private final java.util.concurrent.atomic.AtomicLong sampleNumber=new java.util.concurrent.atomic.AtomicLong();
+    public void sourceMotion(boolean enabled){send(()->target.sourceMotion(enabled));}
+    public void pose(Attitude value){pose(value,0);}
+    public void pose(Attitude value,long queuedMs){
+        final long ticket=sampleNumber.incrementAndGet();
+        final long entered=System.nanoTime();
+        send(()->{
+            if(value!=null && sampleNumber.get()!=ticket)return;
+            long age=queuedMs+Math.max(0,(System.nanoTime()-entered)/1000000);
+            target.pose(value,age);
+        });
+    }
     public void move(int face,int turn,long ms){send(()->target.move(face,turn,ms));}
     public void state(Cube value,int battery){
         Cube snapshot=value.copy();

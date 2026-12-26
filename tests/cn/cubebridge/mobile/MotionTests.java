@@ -39,7 +39,7 @@ public class MotionTests {
         verify(gen2.feed(gw.encrypt(name)).gyroFlag==1);
         InputCodec my=new InputCodec("moyu",0,id,false,3,false);
         verify(my.requestGyro(true)==null);
-        OutputCodec myHost=new OutputCodec("moyu",id,new Cube(3),87);
+        LiveFrames myHost=Frames.create("moyu",id,new Cube(3),87);
         my.feed(myHost.snapshot());
         Wire.Codec mw=Wire.moyu(id);
         byte[] enable=my.requestGyro(true), disable=my.requestGyro(false);
@@ -48,7 +48,7 @@ public class MotionTests {
         myHost.command(disable,1);verify(myHost.pose(origin,1)==null);
         myHost.command(enable,2);verify(myHost.pose(origin,2)!=null);
         for(String a:new String[]{"moyu","gan","qiyi"}) {
-            OutputCodec output=new OutputCodec(a,id,new Cube(3),83);
+            LiveFrames output=Frames.create(a,id,new Cube(3),83);
             InputCodec reader=new InputCodec(a,2,id,false,3,false);
             verify(output.pose(origin,0)==null);
             for (byte[] packet:output.initial(0))reader.feed(packet);

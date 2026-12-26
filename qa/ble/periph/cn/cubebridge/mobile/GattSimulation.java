@@ -4,7 +4,7 @@ import android.content.*;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
 import java.util.*;
-public final class GattSimulation implements OutputPort.Listener {
+public class GattSimulation implements OutputPort.Listener {
  static int n;
  static void chk(boolean b,String note){n++;if(!b)throw new AssertionError("check "+n+" "+note);}
  static void run(){Handler.run(0);}
@@ -28,6 +28,8 @@ public final class GattSimulation implements OutputPort.Listener {
  List<String> events=new ArrayList<>();
  String phase="";
  int approvals,queries;
+ long window;
+ public void onAddressWindow(long ticket){window=ticket;}
  byte[] id;
  public void onPhase(String p,String info){phase=p;}
  public void onEvent(String e){events.add(e);}
@@ -64,6 +66,112 @@ public final class GattSimulation implements OutputPort.Listener {
  static byte[] op(Wire.Codec c,int opcode){byte[] b=new byte[20];b[0]=(byte)opcode;return c.encrypt(b);}
  void elapse(int millis){for(int i=0;i<millis;i++){if(s.pending)ack();Handler.run(1);}if(s.pending)ack();}
  void checkPace(){for(int i=1;i<s.times.size();i++)chk(s.times.get(i)-s.times.get(i-1)>=20,"separation 20ms or more "+s.times);}
+ // The optional address belongs exclusively to this running advertisement.
+ void checkWindow(String model,boolean supported){
+   radio.unsupportedSet=!supported;
+   setup("gan",model,true);
+   boolean modern="G4".equals(model);
+   chk(!"I3".equals(model)||"GANi30rb".equals(context.m.adapter.name),"i3 model");
+   byte[] own=GanBridge.localAddress(" d1-31-90-ff-b8-2A ");
+   chk(Arrays.equals(own,Wire.mac("D1:31:90:FF:B8:2A")),"parse user-supplied broadcast address");
+   for(String bad:new String[]{null,"","0123ab","AA:BB:12:34:56:GH","00:00:00:00:00:00",
+           "02:00:00:00:00:00","ff:FF:ff:FF:FF:FF"})chk(GanBridge.localAddress(bad)==null,"invalid input");
+   long ticket=window;
+   chk((ticket!=0)==supported,"no option for legacy fallback");
+   v.setBroadcastIdentity(ticket+1,own);run();
+   chk(radio.updates==0,"stale ticket");
+   if(!supported){
+      v.setBroadcastIdentity(ticket,own);run();
+      chk(radio.updates==0,"fallback unchanged");
+      link();subscribe();elapse(220);chk(num("GAN_STATE_TX")==1,"fallback startup");stop();return;
+   }
+   byte[] selected=BroadcastMatch.virtualId(context.m.adapter.name,radio.data.payload);
+   chk(Arrays.equals(selected,id),"tablet matched actual advertising payload");
+   byte[] approved=BroadcastMatch.decode(id,BroadcastMatch.encode(selected,own));
+   chk(Arrays.equals(approved,own),"tablet return for current profile");
+   radio.delayUpdate=true;
+   v.setBroadcastIdentity(ticket,approved);run();
+   chk(window==0 && phase.equals("STARTING") && radio.updates==1,"one pending update");
+   v.move(1,0,0);v.battery(57);run();
+   v.setBroadcastIdentity(ticket,id);run();
+   chk(radio.updates==1,"no repeat");
+   radio.finishUpdate();run();
+   chk(window==0 && radio.starts==1 && radio.active && radio.data.name &&
+       phase.equals("ADVERTISING") && num("GAN_ADDRESS_SET")==1 &&
+       Arrays.equals(own,InputProfile.advertised("gan",radio.data.company,radio.data.payload)),"one continuous advertisement");
+   chk(BroadcastMatch.readback(context.m.adapter.name,approved,context.m.adapter.name,own,radio.data.payload),
+       "tablet verified the updated payload emitted by the same advertising set");
+   Cube expected=new Cube();expected.move(1,0);
+   link();subscribe();
+   InputCodec app=new InputCodec("gan",modern?4:2,own,false);
+   write(app.stateRequest());elapse(220);
+   chk(num("GAN_STATE_TX")==1 && num("GAN_STATE_QUERY")==1 &&
+       app.feed(s.packets.get(0)).state.facelets().equals(expected.facelets()),"latest state across update");
+   for(int i=1;i<s.packets.size();i++)app.feed(s.packets.get(i));
+   v.move(0,2,127);run();elapse(110);
+   oneMove(app,s.packets.get(s.packets.size()-1),0,2);
+   expected.move(0,2);
+   int count=modern?28:14;
+   for(int i=1;i<count;i++){
+      int face=i%6,dir=(i/3)%2==0?0:2;
+      v.move(face,dir,131);run();elapse(110);
+      oneMove(app,s.packets.get(s.packets.size()-1),face,dir);
+      expected.move(face,dir);
+   }
+   chk(num("RX_INVALID")==0 && num("MOVE_TX")==count,"matched subscription callback count");
+   v.setBroadcastIdentity(ticket,id);run();chk(radio.updates==1,"client locked");
+   drop();chk(window!=0 && window!=ticket &&
+       Arrays.equals(id,InputProfile.advertised("gan",radio.data.company,radio.data.payload)),"restore after disconnect");
+   v.setBroadcastIdentity(ticket,own);run();chk(radio.updates==1,"never reuse previous update");
+   int next=s.packets.size();
+   app=new InputCodec("gan",modern?4:2,id,false);
+   link();subscribe();write(app.stateRequest());elapse(210);
+   chk(app.feed(s.packets.get(next)).state.facelets().equals(expected.facelets()),"reconnect with original identity");
+   stop();
+ }
+ void beforeAtt(){
+   setup("gan","I3",true);
+   long ticket=window;
+   byte[] own=Wire.mac("D1:31:90:FF:B8:2A");
+   v.setBroadcastIdentity(ticket,own);run();
+   chk(num("GAN_ADDRESS_SET")==1 && window==0,"pre-ATT binding ready");
+   link();drop();
+   chk(window!=0 && window!=ticket && Arrays.equals(id,InputProfile.advertised("gan",radio.data.company,radio.data.payload)),"expire pre-ATT binding");
+   v.setBroadcastIdentity(ticket,own);run();
+   chk(radio.updates==1,"pre-ATT stale ticket");stop();
+ }
+ void windowRace(int mode){
+   radio.failNext=mode==3?5:0;
+   setup("gan","G4",true);
+   if(mode==3){chk(radio.active && window==0 && radio.starts==2,"legacy fallback after unsupported callback");stop();return;}
+   radio.delayUpdate=true;
+   v.setBroadcastIdentity(window,Wire.mac("D1:31:90:FF:B8:2A"));run();
+   if(mode==0){radio.updateFailure=4;radio.finishUpdate();run();}
+   if(mode==1){Handler.run(4001);radio.finishUpdate();run();}
+   if(mode==2){
+       setup("gan","B",true); // start replaces the Virtual session on a live port
+       long latest=window;radio.finishUpdate();run();
+       chk(window!=0 && window==latest && radio.active && num("GAN_ADDRESS_SET")==0,"late update ignored");stop();return;
+   }
+   chk(phase.equals("ERROR") && !radio.active && window==0 && num("GAN_ADDRESS_FAILED")==1,"ambiguous update stopped");
+   stop();
+ }
+ void initialReplies(){
+   setup("gan","G4",true);link();
+   Wire.Codec codec=Wire.gan(id,false);
+   InputCodec app=new InputCodec("gan",4,id,false);
+   write(app.stateRequest());write(app.stateRequest());subscribe();
+   chk(num("GAN_STATE_TX")==0 && num("GAN_REQUEST")==2,"two early queries, no premature success");
+   ack();chk(num("GAN_STATE_TX")==1,"first reply confirmed without waiting for second");
+   elapse(220);chk(s.packets.size()==4 && num("GAN_STATE_TX")==1,"two responses, one baseline and no redundant copy");
+   byte[] passive=new byte[20];passive[0]=(byte)0xd3;passive[1]=1;passive[2]=1;
+   write(codec.encrypt(passive));
+   for(int i=0;i<16;i++)write(op(codec,0x7e));
+   elapse(350);
+   chk(num("GAN_CONTROL")==1 && num("RX_INVALID")==16 && num("GAN_REQUEST")==2 &&
+       s.packets.size()==4 && approvals==0,"unsupported traffic is not an acknowledgement or a write");
+   stop();
+ }
  void cancelInitial(){
    setup("gan","B",true);link();subscribe();Handler.run(80);
    unsubscribe();Handler.run(3000);
@@ -82,19 +190,19 @@ public final class GattSimulation implements OutputPort.Listener {
  }
  // QYSC through an Android peripheral to a cold GAN client, including
  // the first 140ms, dropped initial state, serial wrap and a new subscription.
- void scGan(boolean modern,boolean ask){
-   String profile=modern?"G4":"B";
+ void scGan(String profile,boolean ask,String brand){
+   boolean modern=profile.equals("G4");
    setup("gan",profile,true);
-   String name=modern?String.format(Locale.US,"GANi4_%02X%02X",id[4]&255,id[5]&255):"GAN356iCarry";
+   String name=modern?String.format(Locale.US,"GANi4_%02X%02X",id[4]&255,id[5]&255):"I3".equals(profile)?"GANi30rb":"GAN356iCarry";
    chk(name.equals(v.suggestedName("gan",profile)),"advertised virtual model");
    link();subscribe();
    InputCodec app=new InputCodec("gan",modern?4:2,id,false);
    InputCodec late=new InputCodec("gan",modern?4:2,id,false);
    Wire.Codec reader=Wire.gan(id,false);
    byte[] qid=Wire.mac("CC:A3:00:00:12:34");
-   InputCodec sc=new InputCodec("qiyi",0,qid,false);
-   OutputCodec physical=new OutputCodec("qiyi",qid,new Cube(),79);
-   sc.feed(physical.initial(0).get(0));
+   InputCodec sc=new InputCodec(brand,0,qid,false);
+   LegacyOutput physical=new LegacyOutput(brand,qid,new Cube(),79);
+   for(byte[] begin:physical.initial(0))sc.feed(begin);
    if(ask){
       Handler.run(8);
       write(app.stateRequest());
@@ -142,14 +250,14 @@ public final class GattSimulation implements OutputPort.Listener {
    v.move(1,1,30000);elapse(120);
    if(!modern)chk(Wire.get(reader.decrypt(s.packets.get(s.packets.size()-1)),47,16)>0,"non-zero split delta");
    chk(num("MOVE_TX")==602,"two turns in a half-turn");
-   System.out.println("SC -> "+name.split("_")[0]+" startup="+(ask?"query":"missed")+" API "+
+   System.out.println(brand+" -> "+name.split("_")[0]+" startup="+(ask?"query":"missed")+" API "+
        Build.VERSION.SDK_INT+" 20 TPS x 600 + reconnect passed");
    stop();
  }
  void gan(){
    setup("gan","B",true);link();drop();chk(num("PEER_UP")==1&&num("PEER_DOWN")==1,"pre-CCCD timeout visible");link();
    byte[] testId=Wire.mac("C0:00:00:01:02:03");
-   OutputCodec source=new OutputCodec("moyu",testId,new Cube(),79);
+   LegacyOutput source=new LegacyOutput("moyu",testId,new Cube(),79);
    InputCodec moyu=new InputCodec("moyu",0,testId,false);
    for(byte[] pkt:source.initial(0))moyu.feed(pkt);
    InputCodec app=new InputCodec("gan",2,id,false);
@@ -261,10 +369,12 @@ public final class GattSimulation implements OutputPort.Listener {
  for(int i=0;i<2;i++){byte[] part=Arrays.copyOfRange(hello,i*16,i*16+16);
  cb.onCharacteristicWriteRequest(tablet,3,input,true,true,i*16,part);run();chk(s.response==0&&Arrays.equals(s.data,part),"prepared chunk");}
  cb.onExecuteWrite(tablet,3,true);run();chk(s.response==0&&!s.pending,"small MTU held");
- if(small){Handler.run(1501);chk(s.cancel&&s.packets.isEmpty(),"no truncation");stop();return;}
+ chk(num("QY_HELLO")==1 && num("QY_STATE_QUERY")==0,"hello is not a later state request");
+ Handler.run(2350);chk(!s.cancel && !s.pending && s.packets.isEmpty(),"let delayed MTU finish");
+ if(small){Handler.run(1651);chk(s.cancel&&s.packets.isEmpty(),"no truncation");stop();return;}
  cb.onMtuChanged(tablet,99);run();chk(s.pending&&s.packets.get(0).length==48,"MTU ready");
  v.move(1,0,30);ack();chk(s.packets.get(1).length==96,"full turn");ack();
- Handler.run(1600);chk(!s.cancel&&!s.pending,"old MTU timeout cleared");
+ Handler.run(2000);chk(!s.cancel&&!s.pending && num("MTU_99")==1,"old MTU timeout cleared");
  cb.onCharacteristicWriteRequest(tablet,4,input,true,true,0,hello);run();cb.onExecuteWrite(tablet,4,false);run();chk(!s.pending,"execute cancel");
  drop();link();cb.onMtuChanged(tablet,247);run();subscribe();Handler.run(800);flush();
  chk(s.packets.size()==3&&s.packets.get(2).length==48,"reconnected fallback");
@@ -307,7 +417,7 @@ public final class GattSimulation implements OutputPort.Listener {
  void my32Hour(String mode){
    InputCodec app=wcu(mode);
    byte[] sourceId=Wire.mac("C0:00:00:01:02:03");
-   OutputCodec source=new OutputCodec("gan",sourceId,new Cube(),79);
+   LegacyOutput source=new LegacyOutput("gan",sourceId,new Cube(),79);
    InputCodec gan=new InputCodec("gan",2,sourceId,false);
    for(byte[] p:source.initial(0))gan.feed(p);
    Cube actual=new Cube();
@@ -484,7 +594,7 @@ public final class GattSimulation implements OutputPort.Listener {
  }
 
  void poseFault(String dest,boolean throwsError){
-   setup(dest,"B",true);
+   setup(dest,MotionRoute.choose(dest,"B","auto",true),true);
    link();cb.onMtuChanged(tablet,128);run();subscribe();elapse(1500);
    byte[] d=new byte[20];d[0]=(byte)0xab;d[4]=0x40;
    s.throwOnNotify=throwsError;
@@ -499,7 +609,7 @@ public final class GattSimulation implements OutputPort.Listener {
  }
  void poseTransfer(String dest,boolean busy){
    if("qiyi".equals(dest))radio.failSize=true;
-   setup(dest,"B",true);
+   setup(dest,MotionRoute.choose(dest,"B","auto",true),true);
    if("qiyi".equals(dest))chk(radio.rsp.name && num("ADV_NAME_RESPONSE")==1,"QY split name");
    link();cb.onMtuChanged(tablet,128);run();subscribe();elapse(1500);
    byte[] d=new byte[20];d[0]=(byte)0xab;d[4]=0x40;
@@ -508,7 +618,7 @@ public final class GattSimulation implements OutputPort.Listener {
    int initial=s.packets.size();
    if(busy)s.retries=1;
    v.pose(pose);run();
-   if(busy)chk(!s.pending && num("POSE_PAUSED")==1 && !s.cancel,"refused pose dropped");
+   if(busy)chk(!s.pending && num("POSE_BACKOFF")==1 && !s.cancel,"refused pose dropped");
    else{
       chk(s.pending && s.packets.size()==initial+1,"pose sent");
       byte[] raw=s.packets.get(initial);
@@ -519,15 +629,15 @@ public final class GattSimulation implements OutputPort.Listener {
    }
    for(int i=0;i<50;i++)v.pose(pose);
    v.move(1,0,40);run();flush();elapse(200);
-   chk(!s.cancel && num("MOVE_TX")==1 && num("POSE_TX")== (busy?0:1),"turn delivered once");
+   chk(!s.cancel && num("MOVE_TX")==1 && num("POSE_TX")== (busy?0:2),"turn delivered once");
    v.pose(pose);run();
    if(!busy){
       chk(s.pending,"second pose");
-      s.ack(tablet,133);run();chk(!s.cancel && num("POSE_PAUSED")==1,"failure isolates poses");
+      s.ack(tablet,133);run();chk(!s.cancel && num("POSE_BACKOFF")==1,"failure isolates poses");
    }
    v.move(1,2,250);
    elapse(800);
-   chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")== (busy?0:1),"turn unaffected by pose error");
+   chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")== (busy?0:2),"turn unaffected by pose error");
    stop();
  }
  // Observe only test sessions which opt into the transport trace.
@@ -581,7 +691,9 @@ public final class GattSimulation implements OutputPort.Listener {
       }
       Handler.run(1);
    }
-   chk(sizes.size()==s.packets.size()-first && submitted==length && waiting==0,
+   int extra=s.packets.size()-first-sizes.size();
+   chk((extra==0 || (extra==1 && "gan".equals(dest) && num("GAN_SETTLE")==1))
+       && submitted==length && waiting==0,
         "every physical turn was accepted "+dest);
    chk(completions==sizes.size() && num("MOVE_TX")==completions,"MOVE_TX counts successful notifications");
    Cube source=new Cube(),display=new Cube();
@@ -598,6 +710,12 @@ public final class GattSimulation implements OutputPort.Listener {
          ++read;
       }
    }
+   if(extra==1){
+      app.stateRequest();
+      InputCodec.Batch end=app.feed(s.packets.get(s.packets.size()-1));
+      chk(end.moves.isEmpty() && !end.mismatch && end.state!=null &&
+          source.facelets().equals(end.state.facelets()),"delayed settle follows last acknowledged turn");
+   }
    chk(read==length && sizes.get(0)==1 && waits.get(0)==0,"no lost turns or added coalescing delay");
    if(latency<1000/tps)chk(maxBatch==1 && maxDelay==0 && completions==length,
            "never wait intentionally to pack turns");
@@ -613,12 +731,12 @@ public final class GattSimulation implements OutputPort.Listener {
  void burst(String dest){
    InputCodec app=trafficStart(dest,true);
    byte[] pose=new byte[20];pose[0]=(byte)0xab;pose[4]=0x40;
-   v.pose(Attitude.moyu(pose));
-   chk(!s.pending,"fast mode omits orientation");
    int start=s.packets.size();
    s.retries=1;
    for(int i=0;i<17;i++)v.move(i%6,(i%2)*2,10*i);
-   chk(!s.pending && waiting==17 && sizes.isEmpty(),"rejected submission retained in full");
+   v.pose(Attitude.moyu(pose));
+   chk(!s.pending && waiting==17 && sizes.isEmpty(),"no pose can overtake a rejected turn");
+   v.pose(null);
    Handler.run(40);chk(s.pending && sizes.get(0)==capacity(dest) && waits.get(0)==40,
         "retry can carry live history within its safe capacity");
    elapse(200);
@@ -743,9 +861,15 @@ public final class GattSimulation implements OutputPort.Listener {
  if(args.length==1&&"my32".equals(args[0]))continue;
  profiles();
  if(args.length==0){
-    for(boolean modern:new boolean[]{false,true})for(boolean ask:new boolean[]{false,true})
-       new GattSimulation(false).scGan(modern,ask);
+    new GattSimulation(false).beforeAtt();
+    for(int mode=0;mode<4;mode++)new GattSimulation(false).windowRace(mode);
+    for(String model:new String[]{"B","I3","G4"}){
+       for(boolean supported:new boolean[]{true,false})new GattSimulation(false).checkWindow(model,supported);
+       for(String brand:new String[]{"qiyi","moyu"})for(boolean ask:new boolean[]{false,true})
+          new GattSimulation(false).scGan(model,ask,brand);
+    }
     new GattSimulation().gan();
+    new GattSimulation(false).initialReplies();
     new GattSimulation().cancelInitial();
     new GattSimulation().earlyQuery();
  }

@@ -26,13 +26,13 @@ public final class OutputTests {
         check(!reply.ignored && !reply.reset && !reply.close && reply.data.size()==1,"single reply");
         return reply.data.get(0);
     }
-    private static byte[] answer(OutputCodec out, Wire.Codec wire,int op,int serial,int count) {
+    private static byte[] answer(LegacyOutput out, Wire.Codec wire,int op,int serial,int count) {
         return wire.decrypt(single(out.command(wire.encrypt(command(op,serial,count)),1000)));
     }
     private static void gan() {
         Wire.Codec wire=Wire.gan(ID,false);
         Cube model=new Cube();
-        OutputCodec out=new OutputCodec("gan",ID,model,75);
+        LegacyOutput out=new LegacyOutput("gan",ID,model,75);
         List<byte[]> frames=out.initial(1000);
         check(frames.size()==3 && out.ready() && out.initial(1001).isEmpty(),"GAN initial only once");
         check(wire.decrypt(frames.get(0))[0]==0x50,"GAN hardware");
@@ -87,7 +87,7 @@ public final class OutputTests {
     private static void moyu() {
         Wire.Codec wire=Wire.moyu(ID);
         Cube model=new Cube();
-        OutputCodec out=new OutputCodec("moyu",ID,model,49);
+        LegacyOutput out=new LegacyOutput("moyu",ID,model,49);
         check((answer(out,wire,0xa1,0,0)[0]&255)==0xa1 && !out.ready(),"MY32 info");
         check(answer(out,wire,0xa4,0,0)[1]==49 && !out.ready(),"MY32 power");
         List<byte[]> init=out.initial(750);
@@ -138,7 +138,7 @@ public final class OutputTests {
     }
     private static void qiyi() {
         Cube model=new Cube();
-        OutputCodec out=new OutputCodec("qiyi",ID,model,86);
+        LegacyOutput out=new LegacyOutput("qiyi",ID,model,86);
         byte[] solved=qySync(model);
         check(out.command(solved,1).ignored,"QY reset before hello");
         byte[] hello=Wire.qySeal(new byte[17]);
@@ -198,7 +198,7 @@ public final class OutputTests {
     public static void main(String[] args) {
         gan(); moyu(); qiyi();
         for (String brand:new String[]{"gan","qiyi","moyu"}) {
-            OutputCodec out=new OutputCodec(brand,ID,new Cube(),-1);
+            LegacyOutput out=new LegacyOutput(brand,ID,new Cube(),-1);
             check(out.command(null,0).ignored,"null");
             for (int length=0;length<=128;length++) {
                 boolean ok=brand.equals("qiyi") ? length>=16 && length<=96 && length%16==0 : length==20;

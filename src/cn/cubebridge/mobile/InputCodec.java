@@ -87,11 +87,23 @@ final class InputCodec {
 
     // Reject snapshots predating the newest known turn, even across wrap.
     private int floor = -1;
+    private long qiyiFloor=-1;
     private void observe(int seq) {
         if (floor<0 || ((seq-floor)&255) < 128) floor=seq;
     }
     void reanchor() {
-        require(stream && !qiyi && !resetPending);
+        require(stream && !resetPending);
+        if(qiyi){
+            // QiYi has a 32-bit 1600 Hz clock, not an eight-bit turn counter.
+            // Keep the high-water mark until an explicitly requested state.
+            if(rawTime>=0)qiyiFloor=rawTime;
+            if(ahead!=null && (qiyiFloor<0 || ((aheadTime-qiyiFloor)&U32)<0x80000000L))
+                qiyiFloor=aheadTime;
+            shadow=ahead=null;
+            discarded=stateWanted=false;
+            serial=-1;
+            return;
+        }
         if (serial>=0) observe((serial+pending)&255);
         if (ahead!=null) observe(aheadSeq);
         pending=0;
@@ -402,6 +414,20 @@ final class InputCodec {
         require(d.length >= (op == 3 ? 94 : 38));
         if (op == 2 || (op == 3 && d[91] == 1))
             b.writes.add(Wire.qySeal(Arrays.copyOfRange(d,2,7)));
+        if(qiyiFloor>=0){
+            if(!stateWanted || op!=5)return;
+            long reply=ticks(d,3);
+            if(((reply-qiyiFloor)&U32)>=0x80000000L)return;
+            // This is a position read, never a reason to infer a missing turn.
+            Cube fresh=Wire.qyUnpack(d,7);
+            require(fresh!=null);
+            if(rawTime>=0)qyTicks+=(reply-rawTime)&U32;
+            rawTime=reply;
+            qiyiFloor=-1;
+            snapshot(fresh,0,b);
+            reportBattery(d[35]&255,b);
+            return;
+        }
         if (!ready() && op != 2) return;
         reportBattery(d[35]&255,b);
         Cube target = Wire.qyUnpack(d,7);

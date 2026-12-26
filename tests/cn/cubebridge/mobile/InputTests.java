@@ -49,7 +49,7 @@ public final class InputTests {
         original.move(3,2);
         Cube expected = original.copy();
         InputCodec in = new InputCodec(brand,2,MAC,false);
-        OutputCodec out = new OutputCodec(brand,MAC,original,77);
+        LegacyOutput out = new LegacyOutput(brand,MAC,original,77);
         check(in.reset() == null && !in.ready());
         ArrayDeque<byte[]> request = new ArrayDeque<>(in.begin());
         int emitted = 0;
@@ -157,7 +157,7 @@ public final class InputTests {
     }
 
     private static void checkQuery(String brand) {
-        OutputCodec out = new OutputCodec(brand,MAC,new Cube(),73);
+        LegacyOutput out = new LegacyOutput(brand,MAC,new Cube(),73);
         InputCodec in = new InputCodec(brand,2,MAC,false);
         for (byte[] data : out.initial(0)) in.feed(data);
         byte[] old = out.snapshot();

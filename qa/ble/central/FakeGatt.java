@@ -40,7 +40,7 @@ public class FakeGatt implements Physical.Listener {
     public void onEvent(String s){events.add(s);}
     void answer(){
        byte[] op = g.active;ck(op!=null,"expected request");
-       OutputCodec.Reply result=((OutputCodec)peripheral).command(op,SystemClock.elapsedRealtime());
+       OutputCodec.Reply result=((LegacyOutput)peripheral).command(op,SystemClock.elapsedRealtime());
        ck(!result.reset&&!result.close&&!result.ignored,"no mutating commands");
        g.done();
        for(byte[] data:result.data)g.notify(data);
@@ -54,7 +54,7 @@ public class FakeGatt implements Physical.Listener {
        g=BluetoothGatt.latest;g.gan2=gen==2;
        id=Wire.mac(address);
        reader=new InputCodec("gan",gen,id,false);
-       peripheral=new OutputCodec("gan",id,new Cube(),74);
+       peripheral=new LegacyOutput("gan",id,new Cube(),74);
        g.cb.onConnectionStateChange(g,0,2);
        g.cb.onMtuChanged(g,247,0);g.cb.onServicesDiscovered(g,0);
        g.cb.onDescriptorWrite(g,g.service.nt.d,0);

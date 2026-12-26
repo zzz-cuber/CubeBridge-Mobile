@@ -295,12 +295,17 @@ final class Physical {
         }
     }
 
-    // Optional MY3 stream request, sent only on an explicit idle tap.
-    boolean gyro(boolean enable) {
+    // Optional MY3 stream, never a reset. Auto only before the first turn.
+    boolean gyro(boolean enable) {return gyro(enable,false);}
+    boolean gyro(boolean enable,boolean startup) {
         Session s=current;
-        if(!"moyu".equals(brand) || order!=3 || !stable() || s.active!=null || !s.queue.isEmpty()) return false;
+        if(!"moyu".equals(brand) || order!=3 || s==null || !s.running() || s.recovering ||
+           s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn() || s.resetPacket!=null ||
+           s.active!=null || !s.queue.isEmpty())return false;
+        if(startup ? (!enable || s.turned || s.probed || now()-s.runningSince>1600) : !stable())return false;
         byte[] request=s.codec.requestGyro(enable);
         if(request==null)return false;
+        s.probed=true;s.sensorLate=false;
         s.gyroRequest=request;
         s.guarded(()->{s.enqueue(request);s.pump();});
         return current==s && s.gyroRequest!=null;
@@ -362,6 +367,7 @@ final class Physical {
             handler.removeCallbacks(this);
             queue.clear();
             if (gatt != null) {
+                priority(false);
                 try { gatt.disconnect(); } catch (RuntimeException ignored) {}
                 try { gatt.close(); } catch (RuntimeException ignored) {}
                 gatt = null;
@@ -453,7 +459,7 @@ final class Physical {
                 codec = new InputCodec(brand,p.generation,address,
                         chosen.name.regionMatches(true,0,"AiCube",0,6),order,true);
                 listener.onIdentity("gan".equals(brand)?"GAN Gen"+p.generation:
-                        "qiyi".equals(brand)?"奇艺 QYSC":"魔域 MY3",chosen.advertised!=null);
+                        "qiyi".equals(brand)?(chosen.name.regionMatches(true,0,"XMD",0,3)?"奇艺 XMD":"奇艺 QYSC"):"魔域 MY3",chosen.advertised!=null);
                 stage = SUBSCRIBE;
                 deadline = now()+7000;
                 if (!gatt.setCharacteristicNotification(notify,true)) {
@@ -488,6 +494,32 @@ final class Physical {
         }
 
         private byte[] gyroRequest;
+        private boolean turned,probed,boost,sensorLate;
+        private int recentTurns;
+        private long burstStart,nextBoost;
+        private void priority(boolean active){
+            if(boost==active || gatt==null)return;
+            try {
+                boolean ok=gatt.requestConnectionPriority(active?BluetoothGatt.CONNECTION_PRIORITY_HIGH:
+                        BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+                if(ok)boost=active;
+                if(active)listener.onEvent(ok?"PRIORITY_REQUESTED":"PRIORITY_DECLINED");
+                else boost=false;
+            } catch(RuntimeException unsupported){
+                boost=false;
+                if(active)listener.onEvent("PRIORITY_DECLINED");
+            }
+        }
+        private void observeTurn(long t){
+            turned=true;
+            if(recentTurns==0 || t-burstStart>=500){burstStart=t;recentTurns=0;}
+            // Ask for lower central latency only for sustained movement.
+            // No GATT writes or reconnections on devices declining the hint.
+            if(++recentTurns>=5 && !boost && t>=nextBoost){
+                nextBoost=t+5000;
+                priority(true);
+            }
+        }
         private void requestState() {
             lastQuery = now();
             quietRead=false;
@@ -567,7 +599,7 @@ final class Physical {
         // A hole in the move stream is not proof that the radio disconnected.
         // Keep both subscriptions; only an absolute state can resume this stream.
         private void resync(String cause) {
-            if ("qiyi".equals(brand) || !running() || resetPacket!=null || codec.verifying()) {
+            if (!running() || resetPacket!=null || codec.verifying()) {
                 fail(cause);
                 return;
             }
@@ -581,10 +613,13 @@ final class Physical {
             aheadDeadline=0;
             historyAnchor=-1;
             attempts=0;
+            if("qiyi".equals(brand) && !codec.ready() && codec.anchor()==-1 && reads==0){
+                fail(cause);return;
+            }
             codec.reanchor();
-            // Nothing except read requests can be queued here. Let the active
-            // ATT operation finish before sending another one.
-            queue.clear();
+            // Keep outstanding QiYi acknowledgements; other protocols have
+            // only redundant reads here. Never overlap ATT operations.
+            if(!"qiyi".equals(brand))queue.clear();
             guarded(this::readBaseline);
         }
 
@@ -608,15 +643,9 @@ final class Physical {
                 fail("INPUT_SLICE","检测到独立中层转动，已暂停转译，正在重连读取实体状态");
                 return;
             }
-            if (batch.mismatch) {
-                if (!"qiyi".equals(brand)) { resync("STATE_MISMATCH"); return; }
-                fail("STATE_MISMATCH","实体回读和本机状态不一致，已暂停转译，正在重连核对");
-                return;
-            }
+            if (batch.mismatch) { resync("STATE_MISMATCH"); return; }
             guarded(() -> {
                 if(batch.hardware!=null || batch.gyroFlag!=-1)listener.onHardware(batch.hardware,batch.gyroFlag);
-                if(batch.pose!=null && !recovering && batch.state==null && batch.moves.isEmpty())
-                    listener.onPose(batch.pose);
                 for (byte[] reply : batch.writes) enqueue(reply);
                 pump();
                 if (current != this) return;
@@ -647,9 +676,14 @@ final class Physical {
                 for (InputCodec.Move move : batch.moves) {
                     if (!running()) return;
                     lastMove = now();
+                    observeTurn(lastMove);
                     endCheck=true;
                     listener.onMove(move.face,move.turn,move.timeMs);
                 }
+                // A modern GAN notification may hold both movement and pose.
+                // Deliver every move first; only the newest valid pose is useful.
+                if(batch.pose!=null && current==this && !recovering && !codec.verifying() &&
+                        !codec.missing())listener.onPose(batch.pose);
                 if (!codec.missing()) historyAnchor = -1;
                 else if (running() && historyAnchor != codec.anchor()) recover();
             });
@@ -673,6 +707,7 @@ final class Physical {
 
         private void tick() {
             long time = now();
+            if(boost && time-lastMove>=2500)priority(false);
             if (aheadDeadline>0 && time>=aheadDeadline) {
                 aheadDeadline=0;
                 Cube state=codec.takeLeading();
@@ -688,7 +723,12 @@ final class Physical {
             } else if (active != null && time >= writeDeadline) {
                 // A background probe with a lost callback must not tear down
                 // an otherwise healthy notification stream or overlap writes.
-                if(active!=optional || codec.missing() || recovering || !queue.isEmpty())fail("WRITE_TIMEOUT");
+                if((active!=optional && active!=gyroRequest) || codec.missing() ||
+                    recovering || !queue.isEmpty())fail("WRITE_TIMEOUT");
+                else if(active==gyroRequest && !sensorLate){
+                    sensorLate=true;
+                    listener.onEvent("SENSOR_LATE");
+                }
             } else if (recovering) {
                 if (time>=resyncUntil) fail("RESYNC_TIMEOUT");
                 else readBaseline();

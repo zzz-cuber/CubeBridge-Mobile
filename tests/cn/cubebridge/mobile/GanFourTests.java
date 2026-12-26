@@ -87,6 +87,98 @@ public final class GanFourTests {
         check(!out.ready() && out.command(reset, 0).ignored, "no reset before initial state");
     }
 
+    private static void commandFamilies() {
+        GanFour out = new GanFour(ID, new Cube(), 63);
+        // No history can be requested before a session is established.
+        check(out.command(request(0xd1,4,1,0,2,0), 0).ignored, "pre-session history");
+        out.initial(0);
+        out.move(5, 2, 7);
+        byte[] before = out.snapshot();
+        // Synthetic non-zero field values exercise the command dispatch in
+        // Alex-Beng/GAN. They are not a capture from the tester's phone.
+        for (int field : new int[]{0, 1, 7, 128, 255}) {
+            OutputCodec.Reply hw = out.command(request(0xdf,3,field), 1);
+            check(!hw.ignored && !hw.passive && hw.data.size() == 7 &&
+                    Arrays.equals(hw.data.get(3), out.info()), "hardware field " + field);
+            OutputCodec.Reply state = out.command(request(0xdd,4,field,0xed), 2);
+            check(!state.ignored && !state.passive && state.stateQuery && state.query &&
+                    state.data.size() == 1 && Arrays.equals(state.data.get(0), before),
+                    "facelets field " + field);
+            OutputCodec.Reply power = out.command(request(0xdd,4,field,0xef), 3);
+            check(!power.ignored && !power.passive && !power.stateQuery && power.query &&
+                    power.data.size() == 1 && Arrays.equals(power.data.get(0), out.power()),
+                    "battery field " + field);
+        }
+        for (int family : new int[]{0xd3,0xd4,0xf0,0x11,0x04}) {
+            OutputCodec.Reply receipt = out.command(request(family,1,0x7b), 4);
+            check(receipt.passive && !receipt.ignored && !receipt.query && !receipt.stateQuery &&
+                    !receipt.reset && !receipt.close && receipt.data.isEmpty(), "passive " + family);
+            check(out.command(request(family,2,0x7b), 4).ignored &&
+                    out.command(request(family,1,0x7b,1), 4).ignored, "malformed passive");
+        }
+        for (byte[] packet : new byte[][] {
+            null, new byte[21], request(0xdc,4), request(0xdf,4), request(0xdd,3,1,0xed),
+            request(0xdd,4,7,0xec), request(0xd2,13), request(0xd1,4,3,0,1,0),
+            request(0xd1,4,3,0,0,0), request(0xd1,4,3,0,3,0), request(0xd1,4,3,0,34,0),
+            request(0xd1,4,3,0,2,1), request(0x66,1), request(0,0)
+        }) {
+            OutputCodec.Reply r = out.command(packet, 5);
+            check(r.ignored && !r.passive && !r.query && !r.stateQuery &&
+                    !r.reset && !r.close && r.data.isEmpty(), "unknown or malformed");
+        }
+        check(Arrays.equals(before, out.snapshot()), "reading never changes facelets or serial");
+    }
+
+    private static void identityBeforeSubscription() {
+        GanFour current = new GanFour(ID, new Cube(), 21);
+        current.move(1, 2, 0);
+        byte[] nextId = Wire.mac("C0:00:00:67:89:AB");
+        InputCodec receiver = new InputCodec("gan", 4, nextId, false);
+        List<byte[]> commands = receiver.begin();
+        GanFour next = current.withIdentity(nextId);
+        check(!next.ready(), "new identity has no subscription");
+        current.move(1, 0, 1);
+        current.setBattery(80);
+        check(current.solved() && !next.solved(), "independent position");
+        Cube expected = new Cube();
+        expected.move(1, 2);
+        List<byte[]> baseline = next.initial(2);
+        check("GANi4".equals(receiver.feed(baseline.get(0)).hardware), "identity model");
+        check(expected.facelets().equals(receiver.feed(baseline.get(1)).state.facelets()), "identity state");
+        check(receiver.feed(baseline.get(2)).battery == 21, "identity level");
+        Arrays.fill(nextId, (byte)0);
+        byte[] info = next.command(commands.get(0), 3).data.get(0);
+        Wire.Codec other = Wire.gan(Wire.mac("C0:00:00:67:89:AB"), false);
+        byte[] report = other.decrypt(info);
+        check((report[0] & 255) == 0xff && (report[3] & 255) == 0xab, "independent report ID");
+    }
+
+    private static void historyPairs() {
+        GanFour out = new GanFour(ID, new Cube(), 99);
+        out.initial(0);
+        // Even and odd sequences, all six faces and both directions.
+        int[] mask = {2,10,6,0,8,4};
+        for (int i = 0; i < 288; i++) out.move(i/2%6, (i&1)*2, i*50L);
+        List<byte[]> frames = out.command(request(0xd1,4,31,1,32,0), 0).data;
+        check(frames.size() == 2, "16-bit request starting at 287");
+        int step = 287;
+        for (byte[] data : frames) {
+            byte[] raw = open(data);
+            check((raw[0]&255) == 0xd1 && (raw[2]&255) == (step&255), "history start");
+            for (int i = 0; i < (raw[1]-1)*2; i++, step--) {
+                int expected = mask[(step-1)/2%6] | ((step-1)&1);
+                check(Wire.get(raw, 24+4*i, 4) == expected, "D1 pair order");
+            }
+        }
+        check(step == 255, "all history steps present");
+        check(Arrays.equals(out.command(request(0xd1,4,31,2,2,0),0).data.get(0), out.snapshot()),
+                "do not substitute newer low-byte collision for unknown full step");
+        out.state(new Cube(), 90);
+        out.forgetHistory();
+        check(Arrays.equals(out.command(request(0xd1,4,31,0,2,0),0).data.get(0), out.snapshot()),
+                "reset history boundary");
+    }
+
     private static void turns() {
         GanFour out = new GanFour(ID, new Cube(), 88);
         InputCodec app = new InputCodec("gan", 4, ID, false);
@@ -131,7 +223,10 @@ public final class GanFourTests {
     public static void main(String[] args) {
         capturedVectors();
         controls();
+        commandFamilies();
+        identityBeforeSubscription();
+        historyPairs();
         turns();
-        System.out.println("GAN Gen4 output PASS: i4 vectors, commands, 1200 turns at simulated 20 TPS, D1, resubscribe");
+        System.out.println("GAN Gen4 output PASS: i4 vectors, indexed queries, passive and invalid controls, identity, 1200 turns at simulated 20 TPS, D1, resubscribe");
     }
 }

@@ -34,12 +34,23 @@
  <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
 <section id="scMode" class="box" hidden>
  <div class="row"><h3>魔方星球连接</h3>
-  <div class="toggle" role="group" aria-label="奇艺转魔方星球的方案" aria-describedby="scHint">
-   <button id="scDefault" aria-pressed="true" disabled>默认</button>
-   <button id="scCompat" aria-pressed="false" disabled>兼容</button>
+  <div class="toggle" role="group" aria-label="转魔方星球的方案" aria-describedby="scHint">
+   <button id="scAuto" aria-pressed="true" disabled>自动</button>
+   <button id="scDefault" aria-pressed="false" disabled>iCarry</button>
+   <button id="scI3" aria-pressed="false" disabled>i3</button>
+   <button id="scCompat" aria-pressed="false" disabled>i4</button>
   </div>
  </div>
  <p id="scHint"></p>
+</section>
+<section id="motionChoice" class="box" hidden>
+ <div class="row">
+  <h3 id="motionTitle">自动转发陀螺仪</h3>
+  <button id="motionSwitch" type="button" role="switch" aria-checked="true" aria-labelledby="motionTitle" aria-describedby="motionHint" disabled>
+   <span id="motionState">开启</span><span class="track" aria-hidden="true"></span>
+  </button>
+ </div>
+ <p id="motionHint"></p>
 </section>
 <section id="speedChoice" class="box" hidden>
 <div class="row"><h3>转译模式</h3>
@@ -55,7 +66,7 @@
   <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
   <div id="chosen" hidden></div>
   <p id="identity" hidden></p>
-  <p id="qiNotice" hidden>当前默认同步面转动，奇艺 Smart Player Pro 无法显示魔方的陀螺仪状态。</p>
+  <p id="qiNotice" hidden>本次使用奇艺 SC 广播。Smart Player Pro 无法显示陀螺仪状态，只同步面转动。</p>
   <p id="detail"></p>
   <p id="solveFirst" hidden>请先把 GAN 251 UI 的六面复原，再点选魔方。</p>
   <div id="scanBar" class="row" hidden>
@@ -114,6 +125,7 @@
  <p id="nameHint"></p>
  <button class="light" id="tempName" data-cmd="tempName" hidden>临时改名并重新广播</button>
  <button class="link" data-cmd="settings">打开蓝牙设置</button>
+ <button class="link" id="ganAddress" data-cmd="ganAddress" hidden>核对本次广播</button>
 </section>
 <section id="nameMessage" class="box compact" hidden>
  <p id="nameStatus" role="status"></p>
@@ -128,8 +140,9 @@
  </div>
  <p id="poseHint"></p>
  <button id="sensor" class="link" data-cmd="sensor" hidden>请求魔域姿态</button>
- <button id="poseOn" class="link" data-cmd="poseOn" hidden>试发给目标 App · 实验</button>
- <button id="poseOff" class="link" data-cmd="poseOff" hidden>停止试发</button>
+ <button id="changeProfile" class="link" data-cmd="changeProfile" hidden>切换广播型号</button>
+ <button id="poseOn" class="link" data-cmd="poseOn" hidden>转发给目标 App</button>
+ <button id="poseOff" class="link" data-cmd="poseOff" hidden>停止姿态转发</button>
 </section>
 <section id="twoPanel" class="box" hidden>
  <div class="row" id="gyroRow">
@@ -158,7 +171,8 @@
 </details>
 <section class="box diagnostics">
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
- <div class="row"><span id="health">离线检查转动码，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
+ <button class="link" id="assistGan" data-cmd="assistGan" hidden>协助手机核对广播</button>
+ <div class="row"><span id="health">离线检查转动和姿态，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <div id="savedDrop" role="group" aria-labelledby="dropTitle" hidden>
   <h3 id="dropTitle">上次二阶断开摘要</h3>
   <p>本机只保留最近一条，重启后仍可查看。</p>
@@ -170,12 +184,12 @@
  </div>
  <details><summary>如何测试和排查连接问题</summary>
  <div id="helpThree">
-  <p>奇艺 SC 转魔方星球若能连接却不跟转，先看实体步数是否增加。已订阅且收到初始图案回执后，可停手两秒点「补发当前图案」，只向目标 App 发送当前图案，不改动实体。仍无反应请先复制摘要，停止后切换「兼容」，在魔方星球刷新并选 GANi4 和对应尾号。兼容方案逐步发送。</p>
-  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧或对战，遇到排队时利用转动历史合发连续步，暂停向目标 App 发送姿态和空闲补帧。若目标 App 漏步，请停止转译并切回标准。</p>
+  <p>奇艺 SC 或魔域三阶转魔方星球若能连接却不跟转，先看实体步数是否增加。已订阅且收到初始图案回执后，可停手两秒点「补发当前图案」，只向目标 App 发送当前图案，不改动实体。若提示指令未识别，先保存摘要。在魔方星球断开，保持手机带名称广播，点「核对本次广播」。安卓平板也打开本版，选三阶，在「测试与反馈」点「协助手机核对广播」。按两边的提示核对，手机显示已更新后，在平板点「手机已更新，复查广播」，复查一致再连接。回传会短时公开本次广播地址，也可以手填。</p>
+  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧，遇到排队时利用转动历史合发连续步。两种模式都优先发转动，姿态只发最新一帧。若目标 App 漏步，请停止转译并切回标准。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
   <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
-  <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶试发默认关闭，是否显示、朝向是否一致请在目标 App 中核对。</p>
-  <p>先断开魔方与其他 App 的连接，转动几下唤醒。可试魔域 WCU_MY3、奇艺 QY-QYSC、GAN Gen2 至 Gen4。按名称和地址尾号区分魔方，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。</p>
+  <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶自动姿态默认开启。连接时请整体转动魔方，若稍后才收到姿态，可在「空间姿态」切换广播型号，再用目标 App 重连。手动指定 GAN 型号时请先改选自动。请在目标 App 中核对实际方向。</p>
+  <p>先断开魔方与其他 App 的连接，转动几下唤醒。可试魔域 WCU_MY3、奇艺 QY-QYSC、XMD Tornado V4 i、GAN Gen2 至 Gen4。按名称和地址尾号区分魔方，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。</p>
   <p>需要复原同步时，请先把实物六面复原，停手两秒，点「复原同步」，查看提示再确认。确认后会尝试写回实物并回读，请等待结果。</p>
   <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。可试 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
  </div>
@@ -192,7 +206,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.14　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.17　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

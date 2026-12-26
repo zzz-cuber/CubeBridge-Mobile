@@ -33,6 +33,7 @@ final class MotionState {
         return true;
     }
     boolean fresh(long now){return last>=0 && now>=last && now-last<2500;}
+    Attitude recent(long now){return last>=0 && now>=last && now-last<=MotionRoute.MAX_AGE ? latest : null;}
     int angle(){
         if(origin==null || latest==null)return -1;
         double d=origin.w*latest.w+origin.x*latest.x+origin.y*latest.y+origin.z*latest.z;

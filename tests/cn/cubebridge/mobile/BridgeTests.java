@@ -27,7 +27,7 @@ public final class BridgeTests {
     private static final class Link {
         final String brand;
         final byte[] address;
-        final OutputCodec server;
+        final LiveFrames server;
         InputCodec client;
         Cube viewed;
         long lastMove = -1;
@@ -35,7 +35,7 @@ public final class BridgeTests {
         Link(String brand, byte[] address, Cube cube, int battery) {
             this.brand = brand;
             this.address = address;
-            server = new OutputCodec(brand, address, cube, battery);
+            server = Frames.create(brand, address, cube, battery);
             connect(cube, battery);
         }
 

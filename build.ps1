@@ -56,7 +56,7 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.14.apk'
+$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.17.apk'
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")
@@ -64,7 +64,7 @@ try {
   $assets=Join-Path $work 'assets'
   Copy-Item -LiteralPath 'assets' -Destination $assets -Recurse
   Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $assets 'GPL-3.0.txt')
-  Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt','licenses/G2M-Bridge.txt','licenses/Kotlin-Apache-2.0.txt' -Destination $assets
+  Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md','licenses/gan2x2ui.txt','licenses/smartcube-web-bluetooth.txt','licenses/G2M-Bridge.txt','licenses/Kotlin-Apache-2.0.txt','licenses/Alex-Beng-MIT.txt' -Destination $assets
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('link','-o',"$work\base.apk",'-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work\gen",'-A',$assets,"$work\res.zip")
   $sources=@(Get-ChildItem -Path 'src',"$work\gen" -Recurse -Filter *.java -File | ForEach-Object {$_.FullName})
   # Build the G2M worker independently. Java owns the UI, scanner and foreground service.

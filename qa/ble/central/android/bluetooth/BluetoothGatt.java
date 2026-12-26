@@ -14,6 +14,13 @@ public BluetoothGattService getService(UUID id){
  return (id.toString().endsWith("b0")||id.toString().startsWith("00000010")||id.toString().startsWith("0000fff0"))?service:null;}
 public void disconnect(){disconnected=true;}
 public void close(){closed=true;}
+public static final int CONNECTION_PRIORITY_HIGH=1,CONNECTION_PRIORITY_BALANCED=0;
+public int boosted,balanced;
+public boolean denyPriority;
+public boolean requestConnectionPriority(int v){
+ if(v==1)boosted++;else if(v==0)balanced++;else throw new AssertionError("priority");
+ return !denyPriority;
+}
 public boolean requestMtu(int n){return true;}
 public boolean discoverServices(){discovered=true;return true;}
 public boolean setCharacteristicNotification(BluetoothGattCharacteristic c,boolean en){return c==service.nt && en;}

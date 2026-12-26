@@ -28,7 +28,7 @@ $engineFiles=@('BridgeProtocol','G2mReverse') |
 & "$JdkBin\java.exe" -cp ($jars -join ';') org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -no-jdk -jvm-target 17 -classpath "$AndroidJar;$std;$annotations" -d "$work\engine.jar" $engineFiles
 if($LASTEXITCODE -ne 0){throw 'G2M Kotlin compile failed'}
 $cp="$work\engine.jar;$std"
-$files=@('Wire','Cube','Attitude','InputProfile','InputCodec','Frames','LiveFrames','OutputCodec','GanFour','LocalCheck') |
+$files=@('Wire','Cube','Attitude','InputProfile','InputCodec','Frames','LiveFrames','OutputCodec','QiyiBridge','MoyuBridge','GanBridge','GanTwo','GanFour','LocalCheck') |
   ForEach-Object { Join-Path $source "$_.java" }
 $fixturePath=Join-Path $PSScriptRoot '../../tests/cn/cubebridge/mobile'
 $files+=@((Join-Path $fixturePath 'Pocket.java'),(Join-Path $fixturePath 'TwoInput.java'))
@@ -68,10 +68,14 @@ try {
     # Skip the unannotated MY22 dump. A zero-gyro control must have other reference events.
     if(!$fixture.events.Count) { continue }
     if($label -eq 'QYSC-S') { $scSessions++ }
+    # GAN traces have sparse position probes, while SC/MY3 also label every turn.
+    $moveCheck=$order -eq 3 -and $fixture.events.event.type -contains 'MOVE'
+    if ($label -in 'MY32','MY33' -and !$moveCheck) { throw "Missing $label move reference" }
     $mac=$fixture.device.mac
     if($mac -notmatch '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') { throw 'Missing fixture device field' }
     $sessions++
-    $lines.Add("$label-$sessions $brand $gen $order $mac")
+    $mode=if($moveCheck){'moves'}else{'poses'}
+    $lines.Add("$label-$sessions $brand $gen $order $mac $mode")
     $notifications=0
     $connected=$false
     foreach($packet in $fixture.traffic) {
@@ -87,15 +91,18 @@ try {
     if(!$connected) { throw 'Missing capture reference boundary' }
     $lines.Add('events')
     foreach($item in $fixture.events) {
-      if($label -eq 'QYSC-S' -and $item.event.type -eq 'MOVE') {
-        if($item.event.face -notmatch '^[0-5]$' -or $item.event.direction -notmatch '^[01]$') {
-          throw 'Unexpected QiYi SC move reference'
+      if($moveCheck -and $item.event.type -eq 'MOVE') {
+        # poliva 2077416d labels inverse turns 1 for GAN and SC but 2 for MoYu.
+        $directions=if($brand -eq 'moyu'){'^[02]$'}else{'^[01]$'}
+        if($item.event.face -notmatch '^[0-5]$' -or $item.event.direction -notmatch $directions) {
+          throw "Unexpected $label move reference"
         }
-        $lines.Add("MOVE $($item.event.face) $($item.event.direction)")
+        $direction=[int]($item.event.direction -ne 0)
+        $lines.Add("MOVE $($item.event.face) $direction")
         continue
       }
-      if($label -eq 'QYSC-S' -and $item.event.type -eq 'FACELETS') {
-        if($item.event.facelets -cnotmatch '^[URFDLB]{54}$') { throw 'Unexpected QiYi SC facelet reference' }
+      if($moveCheck -and $item.event.type -eq 'FACELETS') {
+        if($item.event.facelets -cnotmatch '^[URFDLB]{54}$') { throw "Unexpected $label facelet reference" }
         $lines.Add("FACELETS $($item.event.facelets)")
         continue
       }

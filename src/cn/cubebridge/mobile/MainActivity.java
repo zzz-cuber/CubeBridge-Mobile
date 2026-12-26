@@ -19,8 +19,10 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private RelayService service;
+    private BroadcastDialog broadcast;
+    private void endCheck(){if(broadcast!=null){broadcast.close();broadcast=null;}}
     private WebView web;
-    private boolean bound,loaded,here,asking,local;
+    private boolean bound,loaded,here,asking,local,checkingOffline;
     private String suggestion="",health="",cachedCap="",cachedAlias="";
     private long nextCheck;
     private final Runnable redraw=this::render;
@@ -30,7 +32,7 @@ public final class MainActivity extends Activity {
             service.observe(redraw); render();
         }
         public void onServiceDisconnected(ComponentName n){
-            service=null;toast("转译服务已断开，请重新打开应用。");
+            endCheck();service=null;toast("转译服务已断开，请重新打开应用。");
         }
     };
 
@@ -76,9 +78,9 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();here=true;nextCheck=0;render();}
-    @Override protected void onPause(){here=false;super.onPause();}
+    @Override protected void onPause(){here=false;endCheck();super.onPause();}
     @Override protected void onDestroy(){
-        loaded=here=false;
+        endCheck();loaded=here=false;
         if(service!=null)service.unobserve(redraw);
         if(bound)unbindService(link);
         if(web!=null){
@@ -112,7 +114,7 @@ public final class MainActivity extends Activity {
                     "搜索前需允许定位权限并打开定位开关。可点右上角检查权限。";
             else if(Build.VERSION.SDK_INT>=31 && needAlias && !permitted(Manifest.permission.BLUETOOTH_ADVERTISE))
                 permissionHint="对外广播还需授予附近设备权限。可点右上角检查权限。";
-            v.put("cap",cap).put("permissionHint",permissionHint).put("health",health);
+            v.put("cap",cap).put("permissionHint",permissionHint).put("health",health).put("checkingOffline",checkingOffline);
             String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
             web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
             if(!isFinishing() && !isDestroyed() && service.claimPrompt(v.optString("session")))
@@ -128,8 +130,9 @@ public final class MainActivity extends Activity {
         boolean i4=model.matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$") ||
                 v.optString("hardware").matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$");
         String title=(i4?"GAN i4":"GAN 三阶")+" → 奇艺 Smart Player Pro";
-        String message="默认转译时，奇艺 Smart Player Pro 无法显示魔方的陀螺仪状态。各面转动仍可同步，整体转动魔方时画面不会随之转向。\n\n"+
-            "收到实体姿态数据后，可以在「空间姿态」里单独试发。奇艺是否显示仍需实测。";
+        String message=v.optBoolean("motionSupported") ?
+            "检测到实体姿态，已选择 XMD 姿态广播。请先试面转动，再整体转动魔方核对朝向。Smart Player Pro 能否显示和方向是否正确仍需实测。":
+            "本次使用奇艺 SC 广播，Smart Player Pro 无法显示魔方的陀螺仪状态。面转动仍可同步。若稍后才收到姿态，可在「空间姿态」切换到 XMD 后重连目标 App。";
         boolean offer=owner.canBorrowName(session,chosen) && !v.optBoolean("match");
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title);
         if(offer) {
@@ -175,6 +178,12 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){
         super.onRequestPermissionsResult(req,p,g);
+        if(req==92){
+            boolean pending=asking;
+            asking=false;nextCheck=0;
+            if(pending && service!=null && service.canAssist() && !isFinishing() && !isDestroyed())assist(false);
+            return;
+        }
         if(req==91){
             if(!asking||service==null){asking=false;toast("授权已返回，请再次点击原来的测试方式。");return;}
             asking=false;nextCheck=0;scan(local,false);
@@ -235,6 +244,8 @@ public final class MainActivity extends Activity {
             signer.matches("[0-9a-f]{64}")?"与原发布证书不同，可能是自行编译或第三方修改的版本":"无法核对签名";
         String value="Android 版移植与开发\nz的三次方（GitHub · zzz-cuber）\n"+
             "CubeBridge Mobile "+installedVersion()+"\n\n"+
+            "三阶转魔域参考 hjleva 的 G2M，转奇艺移植 Alex Beng 的模拟器，结合 z的三次方的 qybridge。三阶适配与界面由 z的三次方制作。\n\n"+
+            "三阶转魔方星球参考与移植\nbazingamc、douduidou、Alex Beng、CadenAlgo\n详见开源许可中的来源与修改说明。\n\n"+
             "G2M Bridge V1.1 原作者 hjleva\nhttps://github.com/hjleva/G2M-Bridge\n经授权用于二阶转译。界面集成及魔域转 GAN 反向适配由 z的三次方制作。\n\n"+
             "CubeBridge 主程序基于 CubeBridge3 项目，遵循 GNU GPL v3（GPL-3.0-only）。第三方模块见来源与许可。\n\n"+
             "欢迎魔友分享与改进。请保留原有版权、署名和许可信息。发布修改版时，请注明修改内容、日期和实际发布者，请勿冒充原作者发布。\n\n"+
@@ -249,8 +260,8 @@ public final class MainActivity extends Activity {
             .setNeutralButton("开源许可",(d,w)->licenses()).show();
     }
     private void licenses(){
-        final String[] files={"THIRD_PARTY_NOTICES.md","GPL-3.0.txt","gan2x2ui.txt","smartcube-web-bluetooth.txt","G2M-Bridge.txt","Kotlin-Apache-2.0.txt"};
-        final String[] names={"来源、署名与修改说明","GNU GPL v3","gan2x2ui · MIT","smartcube-web-bluetooth · MIT","G2M Bridge V1.1 · hjleva","Kotlin · Apache 2.0"};
+        final String[] files={"THIRD_PARTY_NOTICES.md","GPL-3.0.txt","gan2x2ui.txt","smartcube-web-bluetooth.txt","G2M-Bridge.txt","Kotlin-Apache-2.0.txt","Alex-Beng-MIT.txt"};
+        final String[] names={"来源、署名与修改说明","GNU GPL v3","gan2x2ui · MIT","smartcube-web-bluetooth · MIT","G2M Bridge V1.1 · hjleva","Kotlin · Apache 2.0","GAN · Alex Beng · MIT"};
         new AlertDialog.Builder(this).setTitle("开源许可").setItems(names,(d,i)->{
             try{
                 new AlertDialog.Builder(this).setTitle(names[i]).setMessage(asset(files[i]))
@@ -294,19 +305,73 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("复制摘要",(d,w)->copy(saved,"已复制上次二阶断开摘要。")).show();
         }
     }
+    private void assist(boolean mayAsk){
+        if(service==null || asking || !service.canAssist())return;
+        ArrayList<String> needed=new ArrayList<>();
+        if(Build.VERSION.SDK_INT>=31){
+            needed.add(Manifest.permission.BLUETOOTH_SCAN);
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+            needed.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+        }else needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        needed.removeIf(this::permitted);
+        if(!needed.isEmpty()){
+            if(!mayAsk){toast("请允许附近设备权限。旧版安卓需要定位权限。");return;}
+            asking=true;requestPermissions(needed.toArray(new String[0]),92);return;
+        }
+        if(Build.VERSION.SDK_INT<31 && Settings.Secure.getInt(getContentResolver(),Settings.Secure.LOCATION_MODE,0)==0){
+            toast("旧版安卓请打开定位开关后再试。");return;
+        }
+        endCheck();
+        broadcast=new BroadcastDialog(this,service,null,null);
+        broadcast.show();
+    }
+    private void addressDialog(String ticket){
+        if(!service.addressAllowed(ticket)){toast("广播已变化，请重新核对。");return;}
+        android.widget.EditText input=new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setHint("XX:XX:XX:XX:XX:XX");
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("核对本次广播（可选）")
+            .setMessage("仅在魔方星球已连接但不跟转时尝试。请用另一台安卓设备扫描 "+service.previewName()+"，确认是这部中转手机当前的广播。只扫描，先别连接。\n\n仅填本次扫描显示的中转手机广播地址。请勿填实体魔方、系统设置或其他设备的地址。无法确认时请跳过。\n\n只更新本次广播内容，不更改系统地址，不记入摘要。断开后失效。")
+            .setView(input).setNegativeButton("跳过",null).setPositiveButton("本次使用",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+            byte[] address=GanBridge.localAddress(input.getText().toString());
+            if(address==null){input.setError("请核对六组十六进制数及分隔符");return;}
+            if(!here || service==null || !service.setAddress(ticket,address))toast("当前广播已变化，未更新。");
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
     private void command(String action,String argument){
         if(service==null||!here||isFinishing()||isDestroyed())return;
         switch(action){
             case "g2mOn":service.gyroTwo(argument,true);break;
             case "g2mOff":service.gyroTwo(argument,false);break;
             case "clearG2m":service.clearG2m(argument);break;
+            case "assistGan":assist(true);break;
+            case "ganAddress":
+                if(service.addressAllowed(argument)){
+                    endCheck();
+                    broadcast=new BroadcastDialog(this,service,argument,()->{
+                        if(here && service!=null)addressDialog(argument);
+                    });
+                    broadcast.show();
+                }break;
             case "scMode":
-                if ("gen2".equals(argument)||"gen4".equals(argument)){
-                    service.scMode("gen4".equals(argument));nextCheck=0;render();
+                if ("gen2".equals(argument)||"gen4".equals(argument)||"i3".equals(argument)||"auto".equals(argument)){
+                    service.scMode(argument);nextCheck=0;render();
                 }
                 break;
             case "syncGan":
                 toast(service.syncGan(argument)?"已请求补发当前图案，请在魔方星球核对。":"请确认已订阅，停手两秒后再试。");
+                break;
+            case "autoMotion":
+                if("on".equals(argument)||"off".equals(argument)){
+                    service.automaticMotion("on".equals(argument));nextCheck=0;render();
+                }
                 break;
             case "speed":
                 if("fast".equals(argument)||"normal".equals(argument))service.speed("fast".equals(argument));
@@ -339,13 +404,25 @@ public final class MainActivity extends Activity {
             case "center":service.center(argument);break;
             case "sensor":service.sensor(argument);break;
             case "poseOff":service.forwardPose(argument,false);break;
+            case "changeProfile":{
+                final RelayService owner=service;
+                final String model=owner.alternateLabel(argument);
+                if(model.isEmpty())break;
+                new AlertDialog.Builder(this).setTitle("本次切换到 "+model+"？")
+                    .setMessage("请先结束本次练习并停手。将重开手机广播，目标 App 需要重新连接。实体魔方保持连接，手机步数保留。原来临时改过的名称会尝试恢复，需要时再使用新名称。")
+                    .setNegativeButton("取消",null).setPositiveButton("切换并重开广播",(d,w)->{
+                        if(here && service==owner && !owner.changeProfile(argument))
+                            toast("当前连接有变化或仍在转动。请停手两秒后再试。");
+                    }).show();
+                break;
+            }
             case "poseOn":{
                 final RelayService owner=service;
                 if(!owner.canRelayPose(argument))break;
                 final long subscribed=owner.poseSubscription();
-                new AlertDialog.Builder(this).setTitle("试发实体姿态？")
-                    .setMessage("只发本次连接中实际收到的姿态。原厂 App 可能忽略、方向不准或断开，建议只在练习页测试。重连后自动关闭。")
-                    .setNegativeButton("取消",null).setPositiveButton("开始试发",(d,w)->{
+                new AlertDialog.Builder(this).setTitle("转发实体姿态？")
+                    .setMessage("只发本次连接中实际收到的姿态。原厂 App 可能忽略、方向不准或断开，建议只在练习页测试。本次转译期间生效。")
+                    .setNegativeButton("取消",null).setPositiveButton("开始转发",(d,w)->{
                         if(here && service==owner && owner.poseSubscription()==subscribed)
                              owner.forwardPose(argument,true);
                     }).show();
@@ -377,7 +454,21 @@ public final class MainActivity extends Activity {
             case "settings":settings(false);break;
             case "permissions":settings(true);break;
             case "copy":if(!suggestion.isEmpty())copy(suggestion,"已复制建议名称。");break;
-            case "self":health=SelfCheck.run();render();break;
+            case "self":{
+                if(checkingOffline)break;
+                checkingOffline=true;health="正在离线自检…";render();
+                Thread check=new Thread(()->{
+                    String result;
+                    try{result=SelfCheck.run();}
+                    catch(RuntimeException e){result="离线自检未完成，请稍后再试。";}
+                    final String value=result;
+                    runOnUiThread(()->{
+                        if(isDestroyed() || isFinishing())return;
+                        checkingOffline=false;health=value;render();
+                    });
+                },"CubeBridge-SelfCheck");
+                check.setPriority(Thread.MIN_PRIORITY);check.start();break;
+            }
             default:break;
         }
     }

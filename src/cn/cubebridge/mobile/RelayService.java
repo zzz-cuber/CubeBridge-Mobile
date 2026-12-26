@@ -24,19 +24,41 @@ public final class RelayService extends Service {
     private HandlerThread radioThread;
     private Handler radio;
     private TurnMeter meter=new TurnMeter();
-    private boolean speedChoice,fast,qiyiFour;
+    private boolean speedChoice,fast,ganBound,ganLastBound;
+    private long ganTicket;
+    private int ganControls;
     private boolean ganStateSent,ganStateAsked;
     private int ganBadLength,ganSyncs;
     private long lastGanSync;
     private boolean scTarget(){
-        return order==3 && "qiyi".equals(brand) && "gan".equals(app);
+        return GanBridge.route(order,brand,app);
     }
-    private boolean scFour(){return scTarget() && qiyiFour;}
-    private String outputProfile(){return scFour()?"G4":profile;}
-    void scMode(boolean enabled){
-        if(running || !scTarget() || qiyiFour==enabled)return;
-        qiyiFour=enabled;
-        prefs.edit().putBoolean("scFour",enabled).apply();
+    private boolean autoMotion=true,poseWanted,targetPoseOff,detecting;
+    private String liveModel;
+    private String ganMode(){
+        if(!scTarget())return "auto";
+        String fallback="qiyi".equals(brand) && prefs.getBoolean("scFour",false)?"gen4":"auto";
+        return prefs.getString("ganMode."+brand,fallback);
+    }
+    private String outputProfile(){
+        if(order!=3 || brand.equals(app))return profile;
+        return liveModel!=null ? liveModel : MotionRoute.choose(app,profile,ganMode(),false);
+    }
+    void automaticMotion(boolean enable){
+        if(running || order!=3 || brand.equals(app))return;
+        autoMotion=enable;
+        prefs.edit().putBoolean("automaticMotion",enable).apply();
+        alias="";
+        changedNow();
+    }
+    private boolean supportsMotion(){
+        return order==3 && !solo && liveModel!=null && MotionRoute.supports(app,liveModel);
+    }
+    private boolean scFour(){return scTarget() && GanBridge.FOUR.equals(outputProfile());}
+    private boolean scI3(){return scTarget() && GanBridge.I3.equals(outputProfile());}
+    void scMode(String mode){
+        if(running || !scTarget() || !("auto".equals(mode)||"gen4".equals(mode)||"gen2".equals(mode)||"i3".equals(mode)))return;
+        prefs.edit().putString("ganMode."+brand,mode).apply();
         alias="";
         changedNow();
     }
@@ -46,7 +68,7 @@ public final class RelayService extends Service {
         long now=SystemClock.elapsedRealtime();
         if(!scTarget() || !motionAllowed(session) || solo || output==null ||
                 !"SUBSCRIBED".equals(stage) || cube==null || !ganStateSent ||
-                meter.queued!=0 || now-lastTurn<350 || now-lastGanSync<1500)return false;
+                (ganCommands==0 && ganControls==0 && ganInvalid>0) || meter.queued!=0 || now-lastTurn<350 || now-lastGanSync<1500)return false;
         lastGanSync=now;
         ++ganSyncs;
         trace("OUT_GAN_MANUAL_STATE");
@@ -85,7 +107,7 @@ public final class RelayService extends Service {
     private int level=-1,turns,tx;
     private boolean recovering;
     private int linkMoves,ganCommands,ganInvalid;
-    private int myCommands, nameEpoch;
+    private int myCommands, nameEpoch, qyQueries, qyAcks, qyHello, qyOther, currentMtu;
     private WcuLink wcu=new WcuLink();
     private boolean namedAdv,leaseActive;
     private TemporaryName tempName;
@@ -115,13 +137,17 @@ public final class RelayService extends Service {
     }
     long poseSubscription(){return motion.subscription;}
     boolean canRelayPose(String session){
-        return !fast && motionAllowed(session) && order==3 && !solo && !motion.paused && output!=null
+        return supportsMotion() && !targetPoseOff && motionAllowed(session) && !motion.paused && output!=null
                 && "SUBSCRIBED".equals(stage) && motion.fresh(SystemClock.elapsedRealtime());
     }
     void forwardPose(String session,boolean enable){
         if(!motionAllowed(session) || (enable && !canRelayPose(session)))return;
+        poseWanted=enable;
         motion.forwarding=enable;
-        trace(enable?"POSE_EXPERIMENT_ON":"POSE_EXPERIMENT_OFF");
+        if(output!=null)output.sourceMotion(enable && motion.samples>0);
+        if(!enable && output!=null)output.pose(null);
+        if(enable)sendRecentPose();
+        trace(enable?"POSE_MANUAL_ON":"POSE_MANUAL_OFF");
         changedNow();
     }
     private long nameDeadline;
@@ -150,8 +176,8 @@ public final class RelayService extends Service {
     @Override public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
-        speedChoice=prefs.getBoolean("speed",false);
-        qiyiFour=prefs.getBoolean("scFour",false);
+        speedChoice=prefs.getBoolean("speed",true);
+        autoMotion=prefs.getBoolean("automaticMotion",true);
         prepareTemporaryName();
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
         // One-time landing for clean installs and upgrades. A live service is
@@ -208,6 +234,55 @@ public final class RelayService extends Service {
     private boolean canConfigure(String session){
         return order==3 && running && ready && !solo && !brand.equals(app) && !recovering && !writing && !gate.pending &&
                 "ADVERTISING".equals(stage) && Integer.toString(generation).equals(session);
+    }
+    private String otherProfile(){
+        if(order!=3 || !running || solo || !ready || input==null || output==null || recovering ||
+           gate.pending || writing || detecting || (leaseActive && nameDeadline!=0) ||
+           !("ADVERTISING".equals(stage)||"SUBSCRIBED".equals(stage)))return null;
+        return MotionRoute.alternative(app,liveModel,ganMode(),motion.samples>0);
+    }
+    private String modelTicket(){
+        return otherProfile()==null?"":generation+"-"+revision+"-"+motion.subscription+"-"+stage;
+    }
+    String alternateLabel(String ticket){
+        if(ticket==null || ticket.isEmpty() || !ticket.equals(modelTicket()))return "";
+        return MotionRoute.label(app,otherProfile());
+    }
+    boolean changeProfile(String ticket){
+        String label=alternateLabel(ticket);
+        if(label.isEmpty() || meter.queued!=0 || SystemClock.elapsedRealtime()-lastTurn<500)return false;
+        String target=otherProfile();
+        // Discard the previous subscription's identity, permission and queued
+        // commands. Keep the physical link and its current cube, clock and steps.
+        closeOutput();
+        final int token=revision;
+        ganTicket=0;ganBound=namedAdv=nameOkay=false;alias="";
+        motion.unsubscribe();
+        liveModel=target;
+        profileOfReport=label;
+        poseWanted=MotionRoute.supports(app,target);
+        stage="STARTING";
+        outDetail="正在切换到 "+label+"，请稍候…";
+        trace(poseWanted?"OUTPUT_SENSOR_SELECTED":"OUTPUT_TURNS_SELECTED");
+        if(leaseActive){leaseActive=false;restoreName();}
+        ui.postDelayed(()->{if(token==revision)openOutput();},700);
+        notifyState();changedNow();
+        return true;
+    }
+    boolean canAssist(){return order==3 && !running;}
+    byte[] checkIdentity(String ticket){
+        return addressAllowed(ticket)?new Virtual(this,nullListener(),3).identity(app,outputProfile()):null;
+    }
+    boolean addressAllowed(String ticket){
+        return scTarget() && namedAdv && output!=null && ganTicket!=0 && Long.toString(ganTicket).equals(ticket)
+                && canConfigure(Integer.toString(generation));
+    }
+    boolean setAddress(String ticket,byte[] address){
+        if(!addressAllowed(ticket) || address==null || address.length!=6)return false;
+        output.setBroadcastIdentity(ganTicket,address);
+        ganTicket=0;
+        changedNow();
+        return true;
     }
     boolean canBorrowName(String session,String suggested){
         return canConfigure(session) && !namedAdv && !tempName.pending() && alias.equals(suggested);
@@ -310,17 +385,18 @@ public final class RelayService extends Service {
         changedNow();
     }
     private void deviceReset(){
-        meter=new TurnMeter();wcu=new WcuLink();myCommands=0;
+        meter=new TurnMeter();wcu=new WcuLink();myCommands=qyHello=qyQueries=qyAcks=qyOther=currentMtu=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
         ganStateAsked=ganStateSent=false;
-        ganBadLength=ganSyncs=0;lastGanSync=0;
+        ganBadLength=ganSyncs=ganControls=0;lastGanSync=ganTicket=0;ganBound=ganLastBound=false;
         turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();writing=recovering=false;rawCube=baseline=null;
     }
     private void prepareMode(boolean local) {
+        liveModel=null;detecting=targetPoseOff=false;poseWanted=autoMotion;
         solo=local;fast=order==3 && !local && speedChoice && !scFour();
-        verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,scFour()):null;
+        verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,outputProfile()):null;
         reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":app.equals("gan")&&!brand.equals(app)?
-                (scFour()?"GAN Gen4 (i4)":"GAN Gen2 (iCarry)"):local||!app.equals("moyu")?"":profile;
+                (scFour()?"GAN Gen4 (i4)":scI3()?"GAN Gen2 (i3)":"GAN Gen2 (iCarry)"):local||!app.equals("moyu")?"":profile;
     }
     private int pendingStops;
     private G2mSession g2m;
@@ -474,14 +550,21 @@ public final class RelayService extends Service {
                     if(!live() || a==null)return;
                     long clock=SystemClock.elapsedRealtime();
                     if(motion.observe(a,clock)){
-                        if(motion.samples==1)trace("POSE_SEEN");
+                        if(motion.samples==1){
+                            trace("POSE_SEEN");
+                            if(poseWanted && output!=null)output.sourceMotion(true);
+                        }
                         ui.removeCallbacks(stalePose);
                         ui.postDelayed(stalePose,2800);
                         changed();
                     }
-                    if(!fast && ready && !gate.pending && !recovering && !writing && output!=null &&
-                            (motion.forwarding && clock-lastTurn>=130))
+                    if(detecting && ready && !recovering)openOutput();
+                    if(ready && !gate.pending && !recovering && !writing && output!=null &&
+                       "SUBSCRIBED".equals(stage) && poseWanted && !motion.paused && !targetPoseOff &&
+                       supportsMotion()){
+                        motion.forwarding=true;
                         output.pose(a);
+                    }
                 }
                 @Override public void onFound(String addr,Nearby model,int rssi,boolean connectable){
                     if(!live()||!phase.equals("SCAN")||!BluetoothAdapter.checkBluetoothAddress(addr))return;
@@ -523,7 +606,7 @@ public final class RelayService extends Service {
                     }
                     if(verifier!=null)verifier.seed(cube,level);
                     if(!solo){
-                        if((first || resumed) && output==null)openOutput();
+                        if((first || resumed) && output==null)prepareOutput();
                         else if(output!=null)output.state(cube.copy(),level);
                     }
                     if(first || resumed)notifyState();changed();
@@ -563,6 +646,9 @@ public final class RelayService extends Service {
                         // One request at a time. A failed stop keeps the stop button available.
                         motion.requested=!motion.requested;
                         motion.status=motion.requested?"已请求姿态，转动整个魔方试试。":"已请求停止姿态上报。";
+                    }
+                    if("SENSOR_LATE".equals(code)){
+                        motion.status="姿态请求回调超时，继续接收面转动。";
                     }
                     if("SENSOR_DECLINED".equals(code)){
                         motion.status="未能发送姿态请求，面转动仍可使用。";
@@ -637,16 +723,63 @@ public final class RelayService extends Service {
         if(alias.isEmpty())alias=order==2?twoName():port(nullListener()).suggestedName(app,outputProfile());
         return alias;
     }
+    private void sendRecentPose(){
+        if(!motion.forwarding || output==null || !supportsMotion() || targetPoseOff ||
+           !ready || recovering || gate.pending || writing || !"SUBSCRIBED".equals(stage))return;
+        long t=SystemClock.elapsedRealtime();
+        Attitude sample=motion.recent(t);
+        if(sample!=null)output.pose(sample,t-motion.last);
+    }
+    // Choose once before the first advertisement. Never change a live name,
+    // service layout or identifier as a result of a late sensor notification.
+    private void prepareOutput(){
+        if(order!=3 || solo || !ready || !running || recovering || output!=null)return;
+        final int token=revision, life=generation;
+        boolean select=liveModel==null && poseWanted && motion.samples==0 &&
+                MotionRoute.needsSamples(app,ganMode());
+        if(select){
+            detecting=true;
+            stage="STARTING";
+            outDetail="请整体转动魔方，正在检测陀螺仪…";
+            alias="";nameOkay=false;
+            ui.postDelayed(()->{
+                if(life==generation && token==revision && detecting)openOutput();
+            },MotionRoute.SAMPLE_WINDOW);
+        }else openOutput();
+        if("moyu".equals(brand) && poseWanted && motion.samples==0 &&
+           (select || supportsMotion()))requestInitialSensor(life,input,0);
+    }
+    private void requestInitialSensor(int life,Physical source,int attempt){
+        ui.postDelayed(()->{
+            if(life!=generation || input!=source || !running || order!=3 || solo || !ready ||
+               !poseWanted || recovering || writing || gate.pending || motion.samples>0 ||
+               motion.requested || source==null || !"moyu".equals(brand))return;
+            if(source.gyro(true,true)){
+                trace("SENSOR_AUTO");
+                motion.status="已请求魔域上报真实姿态。";
+                changed();
+            }else if(attempt<2)requestInitialSensor(life,source,attempt+1);
+        },250);
+    }
     private void openOutput(){
         if(order!=3||solo||!ready||!running||recovering||output!=null)return;
+        detecting=false;
+        if(liveModel==null){
+            liveModel=MotionRoute.choose(app,profile,ganMode(),poseWanted && motion.samples>0);
+            profileOfReport=MotionRoute.label(app,liveModel);
+            trace(MotionRoute.supports(app,liveModel)?"OUTPUT_POSE_CAPABLE":"OUTPUT_TURNS_ONLY");
+        }
         final int token=++revision;
-        namedAdv=false;
+        namedAdv=ganBound=false;ganTicket=0;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
             output=livePort(new OutputPort.Listener(){
                 private boolean closeStuck;
                 private boolean live(){return token==revision&&running&&ready;}
                 @Override public boolean fastMode(){return fast;}
+                @Override public void onAddressWindow(long ticket){
+                    if(live()){ganTicket=ticket;changed();}
+                }
                 @Override public void onTraffic(int pendingTurns,int batch,long wait,long ack){
                     if(!live())return;
                     meter.output(pendingTurns,batch,wait,ack);
@@ -661,8 +794,12 @@ public final class RelayService extends Service {
                     if(!live())return;
                     if(!p.equals(stage))trace("OUT_"+p);
                     stage=p;outDetail=info==null?"":info;
-                    if("SUBSCRIBED".equals(p))seenPhone=true;
-                    else motion.forwarding=false;
+                    if("SUBSCRIBED".equals(p)){
+                        seenPhone=true;
+                        motion.forwarding=poseWanted && supportsMotion() && !motion.paused &&
+                                !targetPoseOff && motion.samples>0;
+                        sendRecentPose();
+                    }else motion.forwarding=false;
                     if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&gate.pending&&!gate.phone)
                         cancelReset("平板已断开，未发送同步。");
                     if(closeStuck && "ERROR".equals(p)) {
@@ -674,9 +811,16 @@ public final class RelayService extends Service {
                 @Override public void onEvent(String e){
                     if(!live())return;
                     count("OUT_"+e);
-                    if("SUBSCRIBE".equals(e)){motion.unsubscribe();meter.subscribe();}
+                    if("SUBSCRIBE".equals(e)){motion.unsubscribe();targetPoseOff=false;meter.subscribe();}
+                    if("TARGET_POSE_OFF".equals(e) || "TARGET_POSE_ON".equals(e)){
+                        targetPoseOff=e.endsWith("OFF");
+                        motion.forwarding=!targetPoseOff && poseWanted && supportsMotion() &&
+                                !motion.paused && motion.samples>0;
+                        trace("OUT_"+e);
+                        if(!targetPoseOff)sendRecentPose();
+                    }
                     if("POSE_TX".equals(e)){
-                        motion.sent++;
+                        if(++motion.sent==1){trace("OUT_FIRST_POSE");changed();}
                         if(wcuTarget())wcu.event(e,SystemClock.elapsedRealtime(),turns,linkMoves);
                         return;
                     }
@@ -699,16 +843,27 @@ public final class RelayService extends Service {
                     }
                     if("TX".equals(e))tx++;
                     if("ADV_OK".equals(e)||"ADV_NO_NAME".equals(e)){
+                        ganBound=false;
                         namedAdv="ADV_OK".equals(e);
                         trace("OUT_"+e);
                     }
-                    if("SUBSCRIBE".equals(e)){myCommands=0;if(wcuTarget())trace("OUT_SUBSCRIBE");}
+                    if(e.startsWith("MTU_") && e.length()>4 && Character.isDigit(e.charAt(4))){
+                        currentMtu=Integer.parseInt(e.substring(4));
+                    }
+                    if("QY_HELLO".equals(e) && ++qyHello==1)trace("OUT_QY_FIRST_HELLO");
+                    if("QY_STATE_QUERY".equals(e) && ++qyQueries==1)trace("OUT_QY_FIRST_QUERY");
+                    if("QY_ACK".equals(e) && ++qyAcks==1)trace("OUT_QY_FIRST_ACK");
+                    if("QY_REQUEST".equals(e) || "QY_SYNC_REQUEST".equals(e))qyOther++;
+                    if("SUBSCRIBE".equals(e)){myCommands=qyHello=qyQueries=qyAcks=qyOther=0;if(wcuTarget())trace("OUT_SUBSCRIBE");}
                     if("SUBSCRIBE".equals(e)){
-                        linkMoves=ganCommands=ganInvalid=0;
+                        linkMoves=ganCommands=ganInvalid=ganBadLength=0;
                         ganStateSent=ganStateAsked=false;
-                        ganSyncs=0;
+                        ganSyncs=ganControls=0;ganLastBound=ganBound;
                         if("gan".equals(app))trace("OUT_GAN_SUBSCRIBE");
                     }
+                    if("GAN_ADDRESS_SET".equals(e)){ganBound=true;trace("OUT_GAN_ADDRESS_SET");}
+                    if("GAN_ADDRESS_FAILED".equals(e))trace("OUT_GAN_ADDRESS_FAILED");
+                    if("GAN_CONTROL".equals(e) && ++ganControls==1)trace("OUT_GAN_CONTROL");
                     if("GAN_STATE_TX".equals(e)){ganStateSent=true;trace("OUT_GAN_STATE_TX");}
                     if("GAN_STATE_QUERY".equals(e) && !ganStateAsked){ganStateAsked=true;trace("OUT_GAN_STATE_QUERY");}
                     if("GAN_BAD_LENGTH".equals(e) && ++ganBadLength==1)trace("OUT_GAN_BAD_LENGTH");
@@ -737,6 +892,7 @@ public final class RelayService extends Service {
             alias=output.suggestedName(app,outputProfile());
             nameOkay=alias.equals(getSystemService(BluetoothManager.class).getAdapter().getName());
             output.start(app,outputProfile(),cube.copy(),level);
+            output.sourceMotion(poseWanted && motion.samples>0);
         }catch(RuntimeException e){closeOutput();stage="ERROR";outDetail="广播未能启动，请核对权限与手机支持情况。";}
         changed();
     }
@@ -806,7 +962,7 @@ public final class RelayService extends Service {
         if(output!=null)output.cancelReset();changedNow();
     }
     private void closeOutput(){
-        motion.forwarding=false;revision++;OutputPort old=output;output=null;
+        detecting=targetPoseOff=motion.forwarding=false;revision++;OutputPort old=output;output=null;
         if(old!=null){
             try{old.stop();}catch(RuntimeException ignored){}
             // RadioPort.stop() is asynchronous. Do not hand the radio to G2M
@@ -828,7 +984,7 @@ public final class RelayService extends Service {
             pendingStops++;
             if(!radio.post(()->ui.post(()->pendingStops--)))pendingStops--;
         }
-        closeOutput();Physical previous=input;input=null;
+        closeOutput();liveModel=null;Physical previous=input;input=null;
         if(previous!=null)try{previous.stop();}catch(RuntimeException ignored){}
         if(leaseActive || tempName.pending())restoreName();
         devices.clear();selected="";level=-1;cube=null;alias="";resetMessage="";
@@ -876,7 +1032,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.14 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.17 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -890,6 +1046,16 @@ public final class RelayService extends Service {
             return s.toString();
         }
         s.append(meter.report(fast,targetOfReport.startsWith("local"),SystemClock.elapsedRealtime()));
+        if(!targetOfReport.startsWith("local")){
+            s.append("姿态模式 ").append(autoMotion?"自动":"面转动优先，自动姿态关")
+             .append("，本次选择 ").append(poseWanted?"转发":"仅面转动")
+             .append("，目标端关闭 ").append(targetPoseOff?"是":"否")
+             .append("，姿态退避 ").append(counts.getOrDefault("OUT_POSE_BACKOFF",0)).append(" 次\n");
+            if(seenPhone)s.append("最近订阅 MTU ").append(currentMtu).append('\n');
+            if("qiyi".equals(targetOfReport))s.append("最近订阅奇艺初始化 ").append(qyHello).append("，图案查询 ").append(qyQueries)
+             .append("，确认 ").append(qyAcks).append("，其他请求 ").append(qyOther)
+             .append("，未识别 ").append(ganInvalid).append("\n");
+        }
         if(!motion.protocol.isEmpty())s.append("实体协议 ").append(motion.protocol)
           .append("，标识来源 ").append(motion.advertised?"广播":"协议回退").append("，").append(motion.description())
           .append("，收到姿态 ").append(motion.samples).append(" 帧")
@@ -904,8 +1070,13 @@ public final class RelayService extends Service {
             s.append("GAN 订阅 ").append(counts.getOrDefault("OUT_SUBSCRIBE",0))
              .append(" 次  长度异常 ").append(ganBadLength).append(" 次");
             if(seenPhone)s.append("  最近订阅收到图案查询 ").append(ganStateAsked?"是":"否")
+             .append("  控制帧 ").append(ganControls)
+             .append("  广播标识 ").append(ganLastBound?"本次核对":"默认")
              .append("  初始图案回执 ").append(ganStateSent?"有":"无")
              .append("  手动补发请求 ").append(ganSyncs).append(" 次");
+            if(seenPhone && ganCommands==0 && ganControls==0 && ganInvalid>0)
+                s.append(ganLastBound?"\n本次已核对广播，仍未识别目标端指令。":"\n目标端有写入，但未识别指令。建议先核对本次广播。");
+            if(seenPhone && linkMoves>0)s.append("\n系统回执仅表示手机发送结果，请在魔方星球核对实际跟转。");
             s.append('\n');
         }
         if("moyu".equals(targetOfReport)){
@@ -924,7 +1095,15 @@ public final class RelayService extends Service {
         JSONObject data=new JSONObject();
         try{
             data.put("g2mGyro",g2mGyro).put("g2mLog",order==2 && brand.equals(sourceOfReport)?String.join("\n",g2mLog):"");
-            data.put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
+            data.put("autoMotion",autoMotion).put("motionSupported",supportsMotion())
+              .put("targetPoseOff",targetPoseOff).put("detecting",detecting)
+              .put("poseWanted",poseWanted).put("scAuto",scTarget() && "auto".equals(ganMode()))
+              .put("poseModel",liveModel==null?"":MotionRoute.label(app,liveModel));
+            String switchTicket=modelTicket();
+            data.put("modelTicket",switchTicket).put("modelNext",alternateLabel(switchTicket));
+            data.put("scI3",scI3()).put("ganControls",ganControls).put("ganBound",ganBound)
+              .put("ganTicket",ganTicket!=0 && addressAllowed(Long.toString(ganTicket))?Long.toString(ganTicket):"")
+              .put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
               .put("ganBadLength",ganBadLength)
               .put("fast",order==3 && !scFour() && (running?fast:speedChoice))
               .put("tps",meter.tps(SystemClock.elapsedRealtime())).put("peakTps",meter.peakTps)
@@ -936,6 +1115,7 @@ public final class RelayService extends Service {
               .put("phase",phase).put("stage",stage).put("detail",detail).put("outDetail",outDetail)
               .put("alias",alias).put("nameOkay",nameOkay).put("ready",ready).put("battery",level)
               .put("namedAdv",namedAdv).put("myCommands",myCommands)
+              .put("qyHello",qyHello).put("qyQueries",qyQueries).put("qyAcks",qyAcks).put("qyOther",qyOther).put("outputMtu",currentMtu)
               .put("hasDrop",prefs.contains(LAST_DROP))
               .put("wcuTicket",wcuTarget()?wcu.ticket(generation,revision):"")
               .put("wcuBusy",wcuTarget() && wcu.busy).put("wcuDown",wcuTarget() && wcu.interrupted())

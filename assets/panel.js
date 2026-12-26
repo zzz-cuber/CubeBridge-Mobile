@@ -62,9 +62,9 @@ for(let id of Object.keys(defs)){
 for(let n of [2,3])$('order'+n).onclick=()=>pick(current.brand,current.app,current.profile,n);
 $('a').onclick=()=>pick(current.brand,current.app,'A');
 $('b').onclick=()=>pick(current.brand,current.app,'B');
-for(const [id,value] of [['scDefault','gen2'],['scCompat','gen4']]){
+for(const [id,value] of [['scAuto','auto'],['scDefault','gen2'],['scI3','i3'],['scCompat','gen4']]){
  $(id).onclick=()=>{
-  if(!current||current.order!==3||current.running||current.brand!=='qiyi'||current.app!=='gan'||$(id).disabled)return;
+  if(!current||current.order!==3||current.running||!['qiyi','moyu'].includes(current.brand)||current.app!=='gan'||$(id).disabled)return;
   send('scMode',value);
  };
 }
@@ -74,6 +74,10 @@ if(!current||current.order===2||current.running||current.brand===current.app||$(
 send('speed',value);
 };
 }
+$('motionSwitch').onclick=()=>{
+ if(!current||current.order!==3||current.running||current.brand===current.app||$('motionSwitch').disabled)return;
+ send('autoMotion',current.autoMotion===false?'on':'off');
+};
 $('gyroSwitch').onclick=()=>{
  if(!current||current.order!==2||current.running&&current.solo||$('gyroSwitch').disabled)return;
  send(current.g2mGyro===false?'g2mOn':'g2mOff',String(current.session||''));
@@ -96,8 +100,16 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
  }else if(['viewDrop','copyDrop','clearDrop'].includes(cmd)){
   if(current&&current.hasDrop&&!b.disabled)send(cmd);
+ }else if(cmd==='assistGan'){
+   if(current&&current.order===3&&!current.running&&!b.hidden&&!b.disabled)send(cmd);
+ }else if(cmd==='ganAddress'){
+   if(current&&current.order===3&&current.ganTicket&&current.stage==='ADVERTISING'&&!b.hidden&&!b.disabled)
+      send(cmd,String(current.ganTicket));
  }else if(cmd==='syncGan'){
-   if(current&&current.order===3&&current.brand==='qiyi'&&current.app==='gan'&&current.stage==='SUBSCRIBED'&&!b.disabled&&!b.hidden)send(cmd,String(current.session));
+   if(current&&current.order===3&&['qiyi','moyu'].includes(current.brand)&&current.app==='gan'&&current.stage==='SUBSCRIBED'&&!b.disabled&&!b.hidden)send(cmd,String(current.session));
+ }else if(cmd==='changeProfile'){
+   if(current&&current.order===3&&current.running&&current.modelTicket&&!b.hidden&&!b.disabled)
+     send(cmd,String(current.modelTicket));
  }else if(cmd==='restartWcu'){
    if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
    send(cmd,current.wcuTicket);
@@ -219,21 +231,33 @@ function syncPanel(v){
 }
 $('ble').onclick=()=>send(!current||current.cap==='PERMISSION'||current.permissionHint?'permissions':'settings');
 function speedControls(v,fast,two){
-const sc=!two&&v.brand==='qiyi'&&v.app==='gan';
+const sc=!two&&['qiyi','moyu'].includes(v.brand)&&v.app==='gan';
 const selectable=!two&&!v.running&&v.brand!==v.app&&!(sc&&v.scFour);
 const scOpen=sc&&!v.running;
 show('scMode',scOpen);
-$('scDefault').disabled=$('scCompat').disabled=!scOpen;
-$('scDefault').setAttribute('aria-pressed',String(!v.scFour));
+const chooseMotion=!two&&!v.running&&v.brand!==v.app;
+const auto=v.autoMotion!==false,carry=sc&&!v.scAuto&&!v.scI3&&!v.scFour;
+show('motionChoice',chooseMotion);
+$('motionSwitch').disabled=!chooseMotion||carry;
+$('motionSwitch').setAttribute('aria-checked',String(auto&&!carry));
+txt('motionState',auto&&!carry?'开启':'关闭');
+txt('motionHint',carry?'iCarry 只发面转动。要同步朝向，请选自动、i3 或 i4。':
+ !auto?'仅转译面转动。不会自动请求或转发姿态。':
+ (v.brand==='moyu'?'连接时会请求魔域上报姿态。':'')+
+ (v.app==='qiyi'?'连接时整体转动魔方。检测到姿态采用 XMD，未检测到用奇艺 SC。':'连接时整体转动魔方。只转发实物上报的姿态。'));
+$('scAuto').disabled=$('scDefault').disabled=$('scI3').disabled=$('scCompat').disabled=!scOpen;
+$('scAuto').setAttribute('aria-pressed',String(!!v.scAuto));
+$('scDefault').setAttribute('aria-pressed',String(carry));
+$('scI3').setAttribute('aria-pressed',String(!!v.scI3));
 $('scCompat').setAttribute('aria-pressed',String(!!v.scFour));
-txt('scHint',v.scFour?'兼容方案模拟 GANi4，逐步发送。请在魔方星球刷新设备列表，核对下方名称和尾号。':'先用默认方案连接 GAN356iCarry。若能连上却不跟转，请停止后切换到兼容方案。');
+txt('scHint',v.scAuto?(auto?'检测到姿态时选 i3，否则选 iCarry。以连接后显示的名称为准。':'当前只转译面转动，使用 iCarry。'):v.scI3?'请在魔方星球刷新设备列表，选择 GANi30rb。':v.scFour?'模拟 GANi4，逐步发送。请在魔方星球刷新设备列表，核对下方名称和尾号。':'请连接 GAN356iCarry。若之前能连上却不跟转，建议在连接魔方星球前核对本次广播。');
 show('speedChoice',selectable);
 $('speedFast').disabled=$('speedNormal').disabled=!selectable;
 $('speedNormal').setAttribute('aria-pressed',String(!fast));
 $('speedFast').setAttribute('aria-pressed',String(fast));
 const advice='若目标 App 漏步，请停止转译并切回标准。';
 txt('speedHint',fast?
-'排队时合发连续步，暂停向目标 App 发送姿态和空闲补帧。'+advice:
+'排队时合发连续步。转动优先，姿态只发最新一帧。'+advice:
 '标准逐步发送。快速连拧或对战可试极速。手机会记住选择。');
 txt('speedStatus',fast?'极速':'标准');
 $('speedStatus').classList.toggle('fast',fast);
@@ -296,7 +320,11 @@ twoPanel(v,first,third,alone);
 const fast=!two&&!!v.fast&&!alone&&!direct;
 meter(v,!two&&r&&first&&!alone&&!direct,third);
 // Keep route controls and the hero unchanged while only counters or the net change.
-const route=[c,a,v.order,v.profile,r,alone,first,second,third,fast,!!v.scFour].join('|');
+const scInvalid=!two&&third&&a==='gan'&&!v.ganCommands&&!v.ganControls&&!!(v.ganInvalid||v.ganBadLength);
+const qiSmall=!two&&third&&a==='qiyi'&&v.outputMtu>0&&v.outputMtu<99;
+const invalid=scInvalid||(!two&&third&&!!v.ganInvalid&&
+  ((a==='qiyi'&&!v.qyHello&&!v.qyQueries&&!v.qyAcks&&!v.qyOther)||(a==='moyu'&&!v.myCommands)));
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,fast,!!v.scFour,!!v.scI3].join('|');
 if(route!==lastRoute){
 lastRoute=route;
 speedControls(v,fast,two);
@@ -329,7 +357,9 @@ speedControls(v,fast,two);
  txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':two?'连接时会询问是否临时改名，停止后尝试恢复。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
  txt('rateNote',!two?'按手机收步统计，含补步，不作为官方 TPS。':alone?'步速按手机收到的转动统计。':'已转发按手机蓝牙回执统计，请在目标 App 核对跟转。');
  const lastStep=document.querySelector('#steps span:last-child');
- lastStep.textContent=two?'目标 App':'平板订阅';
+ lastStep.textContent=two?'目标 App':invalid?'核对指令':qiSmall?'协商中':'平板订阅';
+ if(invalid||qiSmall)lastStep.className='busy';
+ $('stage').classList.toggle('pending',invalid||!!qiSmall);
  for(let id of Object.keys(defs))for(let k of ['brands','apps']){
     let b=$(k+id);b.hidden=two&&(id==='qiyi'||k==='apps');b.disabled=r||b.hidden;
     if(k==='brands'){
@@ -386,17 +416,20 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
    txt('stage',stages[v.stage]||v.stage);
    txt('outInfo',v.outDetail||'');
  }
- const sc=!two&&c==='qiyi'&&a==='gan'&&r&&first&&!alone;
- const scCanSend=sc&&third&&v.ganStateSent&&!v.recovering&&!v.approval&&!v.writing;
+ const sc=!two&&['qiyi','moyu'].includes(c)&&a==='gan'&&r&&first&&!alone;
+ const scCanSend=sc&&third&&!scInvalid&&v.ganStateSent&&!v.recovering&&!v.approval&&!v.writing;
  show('scStatus',sc&&['CONNECTED','SUBSCRIBED'].includes(v.stage));
  show('syncGan',!!scCanSend);
  $('syncGan').disabled=!scCanSend||!!v.queued;
  if(sc){
-    const name=v.scFour?'兼容 · GANi4':'默认 · GAN356iCarry';
-    const sw=v.scFour?'默认':'兼容';
+    const name=v.scFour?'GANi4':v.scI3?'GANi30rb':'GAN356iCarry';
+    const sw=v.scFour?'「iCarry」':v.scI3?'「i4」':'「i3」';
     const tip=!third?'已建立蓝牙连接，尚未订阅转动。请在魔方星球刷新并重新连接。':
       !v.ganStateSent?'正在发送初始图案，请稍候。':
-      !v.ganCommands&&(v.ganInvalid||v.ganBadLength)?'指令未识别。请先保存连接摘要，再停止并切换到'+sw+'方案。':
+      !v.ganCommands&&!v.ganControls&&(v.ganInvalid||v.ganBadLength)?(v.ganBound?
+        '已核对广播，指令未识别。请保存摘要和魔方星球版本，暂时无需再次核对。':
+        '指令未识别。请保存摘要，在魔方星球断开，保持手机广播，点「核对本次广播」。'):
+      v.ganStateAsked&&v.linkMoves>0?'已收到魔方星球的图案查询。请核对练习页是否跟转，必要时停手两秒补发图案。':
       !(v.linkMoves>0)?'初始图案已有系统回执。请进入练习页慢拧 R、U、U′、R′。':
       '若画面不动，停手两秒后补发当前图案。仍无反应请保存摘要，停止后试'+sw+'方案。';
     txt('scStatus',name+' · '+tip);
@@ -410,7 +443,8 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
     txt('how','请短暂停手，正在原连接上重新读取状态。');
     txt('solved','等待核对');txt('moves','图案暂未更新');txt('outInfo','等待实体状态，暂缓转译。');
  }else if(wcu&&third){
-    txt('stage',v.wcuBusy?'WCU 通知等待中':'WCU 已订阅');
+    txt('stage',v.wcuBusy?'WCU 通知等待中':invalid?'WCU 已订阅 · 指令未识别':'WCU 已订阅');
+    if(invalid)txt('how','请保存摘要，断开 WCU 后核对名称和方案。');
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+(v.myCommands||0)+' 条有效指令。'+
        (v.wcuBusy?'请短暂停手，等待蓝牙发送。':'若 WCU 已掉线，先保存连接摘要。'));
  }else if(wcu&&v.wcuDown&&v.stage==='ADVERTISING'){
@@ -418,28 +452,43 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
     txt('outInfo','WCU 连接已断开，手机广播已恢复。若仍找不到设备，退出 WCU 设备列表再进入，或点下方「重新开启广播」。');
  }else if(wcu&&v.wcuDown&&v.stage==='CONNECTED'){
     txt('how','WCU 尚未恢复订阅，请稍候。');
+ }else if(third&&a==='qiyi'&&!alone&&!direct){
+    const qiTip=qiSmall?'正在等待较大的蓝牙数据包。若重复断开，请保存摘要。':
+      invalid?'请在奇艺 App 断开后按名称重连。仍不跟转请保存摘要。':
+      v.qyHello||v.qyQueries||v.qyAcks?'已收到奇艺指令，请转动实物核对画面。':'已订阅，请到奇艺练习页核对跟转。';
+    txt('stage',qiSmall?'奇艺 · 等待协商':invalid?'奇艺已订阅 · 指令未识别':'奇艺已订阅');
+    txt('how',qiTip);
+    txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+(v.qyHello||0)+' 次初始化、'+(v.qyQueries||0)+' 次图案查询、'+(v.qyAcks||0)+' 次确认。'+
+      (v.ganInvalid?'未识别指令 '+v.ganInvalid+' 条。':'')+(v.outputMtu?'蓝牙 MTU '+v.outputMtu+'。':''));
  }else if(third&&a==='gan'&&!alone&&!direct){
     const commands=v.ganCommands||0;
     if(sc){
-      txt('stage',v.ganStateSent?'魔方星球已订阅':'已订阅 · 发送初始图案中');
-      txt('how',!v.ganStateSent?'请稍候，正在同步初始图案。':'在魔方星球的练习页核对每一步。');
+      txt('stage',scInvalid?'蓝牙已订阅 · 指令未识别':v.ganStateSent?'魔方星球已订阅':'已订阅 · 发送初始图案中');
+      txt('how',scInvalid?(v.ganBound?'指令仍未识别，请保存摘要。':'指令未识别，请断开魔方星球后核对本次广播。'):!v.ganStateSent?'请稍候，正在同步初始图案。':'在魔方星球的练习页核对每一步。');
     }
     txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+commands+' 条有效指令。'+
-      (sc?('图案查询'+(v.ganStateAsked?'已收到。':'尚未收到。')):!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
+      (v.ganInvalid?'未识别指令 '+v.ganInvalid+' 条。':'')+
+      (v.ganControls?'控制帧 '+v.ganControls+' 条。':'')+
+      (sc?('图案查询'+(v.ganStateAsked?'已收到。':'尚未收到。')):'请在魔方星球的练习页核对图案。'));
  }
  const mayChange=!two&&!alone&&!direct&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
  show('retry',!two&&!third&&!v.recovering&&!v.writing&&!v.approval&&!v.naming&&v.stage!=='STARTING');
  syncPanel(v);
  show('outInfo',!two||$('outInfo').textContent!=='');
  const supplied=two?v.alias:v.alias||v.suggestion;
- const showName=!direct&&!alone&&!!supplied&&(two?r&&first:(!r||first)&&!third);
+ const showName=!direct&&!alone&&!v.detecting&&!!supplied&&(two?r&&first:(!r||first)&&!third);
  show('aliasCard',showName);
+ show('assistGan',!two&&!r);
+ show('ganAddress',!!(sc&&showName&&mayChange&&v.namedAdv&&v.ganTicket&&!v.ganBound));
  txt('alias',supplied||'');
  document.querySelector('[data-cmd=copy]').hidden=!showName;
  $('aliasCard').querySelector('[data-cmd=settings]').hidden=two;
  const named=r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  const embeddedName=two&&showName&&!v.restorable;
- txt('nameHint',two?(v.nameStatus||'本次连接的广播名称。'):
+ txt('nameHint',!two&&!r&&v.autoMotion!==false&&(v.scAuto||a==='qiyi')?'建议名可能随姿态检测结果变化，请在连接实物后核对。':two?(v.nameStatus||'本次连接的广播名称。'):
+  sc&&v.ganBound&&mayChange?'手机已更新广播。可在安卓平板复查，再打开魔方星球。':
+  sc&&mayChange&&v.namedAdv&&v.ganTicket?'请在魔方星球选择上方名称。之前能连接却不跟转？先在下方核对本次广播。':
+  sc&&mayChange&&v.namedAdv&&!v.ganTicket?'当前广播未提供核对入口。请先直接连接，若不跟转再保存摘要。':
   named?'广播名称已匹配。请在另一台设备中搜索上方名称。':
    v.match?'名称已匹配，广播未带名称。请尝试重新开启广播。':
    v.naming?'正在等待系统确认…':mayChange?'能搜到就无需改名。若搜不到，请点下方按钮在应用内临时改名。':'连接实体后可在这里临时使用目标蓝牙名。');
@@ -448,11 +497,11 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  const availableMotion=liveMotion&&!v.recovering&&!v.writing&&!v.approval;
  show('identity',liveMotion);
  txt('identity',liveMotion?'实测协议 · '+v.protocol+(v.hardware?'　设备报告 · '+v.hardware:''):'');
- show('qiNotice',!two&&r&&first&&!alone&&a==='qiyi'&&c==='gan'&&(fast||!v.forwardPose));
+ show('qiNotice',liveMotion&&!alone&&a==='qiyi'&&!v.detecting&&!v.motionSupported);
  show('motion',liveMotion);
  txt('poseLabel',activeMotion?'正在接收':v.poseCount?'最近未更新':v.poseDescription||'尚未检测到姿态');
  $('poseLabel').classList.toggle('detected',!!activeMotion);
- txt('poseInfo',v.poseCount?'本次连接收到 '+v.poseCount+' 帧姿态数据'+(!fast&&(v.forwardPose||v.poseSent)?' · 已发 '+v.poseSent+' 帧':''):'请整体转动魔方。未收到数据不能确定硬件是否支持。');
+ txt('poseInfo',v.poseCount?'实物上报 '+v.poseCount+' 帧'+(!alone&&(v.forwardPose||v.poseSent)?' · 已发 '+(v.poseSent||0)+' 帧':''):'请整体转动魔方。未收到数据不能确定硬件是否支持。');
  show('angleMeter',!!activeMotion);
  txt('angleText','相对朝向 '+(v.poseAngle||0)+'°');
  $('angleFill').style.width=(Math.max(0,Math.min(180,v.poseAngle||0))/1.8)+'%';
@@ -460,18 +509,29 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  show('sensor',liveMotion&&c==='moyu'&&!two&&(!v.poseCount||v.sensorOn||!activeMotion));
  $('sensor').disabled=!availableMotion;
  txt('sensor',v.sensorOn?'请求关闭姿态':'请求魔域姿态');
- show('poseOn',!fast&&activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused);
- show('poseOff',!fast&&liveMotion&&v.forwardPose);
+ show('poseOn',activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused&&v.motionSupported&&!v.targetPoseOff);
+ show('poseOff',liveMotion&&third&&v.forwardPose);
  $('poseOn').disabled=$('poseOff').disabled=!availableMotion;
- txt('poseHint',fast?'极速模式下可在本机查看姿态，暂停向目标 App 发送姿态与空闲补帧。':v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
-   v.forwardPose?'试发中。发送成功不代表目标 App 能显示，请检查方向。':
-   activeMotion?(alone?'仅在本机检测，角度不计入步数。':'默认只转译面转动。姿态试发需要目标 App 支持。'):
-   v.sensorNote||(c==='moyu'&&!two?'停手两秒后可请求姿态数据。':''));
+ const canSwitch=availableMotion&&!alone&&!v.naming&&!v.detecting&&!!v.poseCount&&
+   !!v.modelTicket&&!!v.modelNext&&['ADVERTISING','SUBSCRIBED'].includes(v.stage);
+ show('changeProfile',canSwitch);
+ txt('changeProfile',canSwitch?(v.motionSupported?'仅发面转动，切换到 ':'转发姿态，切换到 ')+v.modelNext:'');
+ const motionTip=v.detecting?'正在检测姿态，请把整个魔方转一转。':
+   v.posePaused?'连续三次姿态通知失败，暂时只发转动。可在目标 App 重新连接。':
+   v.targetPoseOff?'目标 App 已关闭姿态，仍会同步面转动。':
+   alone?(v.sensorNote||'仅在本机检测，整体转动不计入步数。'):
+   canSwitch&&!v.motionSupported?'已收到实物姿态。可切换广播型号后在目标 App 重连，手机步数保留。':
+   !v.motionSupported&&v.poseModel?(v.poseCount?'本次型号只发面转动。如需姿态，请选自动型号并在连接时整体转动魔方。':'当前只转译面转动。'):
+   !activeMotion?(v.sensorNote||(c==='moyu'?'停手两秒后可请求姿态数据。':'等待实物上报，不会补发旧朝向。')):
+   !third?'目标 App 连接后可同步姿态。':
+   v.forwardPose?'转动优先。已发表示手机系统回执，请在目标 App 核对朝向。':'未转发姿态。整体转动不计入步数。';
+ txt('poseHint',(v.poseModel&&!alone?v.poseModel+' · ':'')+motionTip);
  show('nameMessage',!embeddedName&&(!!v.nameStatus||!!v.restorable));
  txt('nameStatus',v.nameStatus||'请检查系统蓝牙名称。');
  show('restoreName',!!v.restorable);
  const notice=[v.note,v.permissionHint].filter(Boolean).join(' ');
  txt('msg',v.phase==='ERROR'&&v.detail&&!r?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机验转。':''));
  show('savedDrop',!!v.hasDrop);
- txt('health',v.health||'离线检查转动码，无需魔方');$('report').disabled=!v.lastTest&&!v.health;
+ document.querySelector('[data-cmd=self]').disabled=!!v.checkingOffline;
+ txt('health',v.health||'离线检查转动和姿态，无需魔方');$('report').disabled=!v.lastTest&&!v.health;
 };
