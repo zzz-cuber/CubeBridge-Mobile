@@ -19,7 +19,8 @@ final class TemporaryName {
         return value!=null && !value.isEmpty();
     }
     private static boolean supported(String value) {
-        return value!=null && value.matches("WCU_MY22_[0-9A-F]{4}");
+        return value!=null && (value.equals(OutputCodec.GAN_NAME) ||
+                value.matches("(?:WCU_MY(?:22|32)_|QY-QYSC-S-|GAN251Ui_)[0-9A-F]{4}"));
     }
 
     boolean pending() {

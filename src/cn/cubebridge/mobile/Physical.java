@@ -44,6 +44,9 @@ final class Physical {
         void onMove(int face, int turn, long timeMs);
         void onBattery(int level);
         void onEvent(String code);
+        default void onPose(Attitude pose) {}
+        default void onHardware(String model,int flag) {}
+        default void onIdentity(String protocol,boolean advertised) {}
     }
 
     private static final class Candidate {
@@ -292,6 +295,16 @@ final class Physical {
         }
     }
 
+    // Optional MY3 stream request, sent only on an explicit idle tap.
+    boolean gyro(boolean enable) {
+        Session s=current;
+        if(!"moyu".equals(brand) || order!=3 || !stable() || s.active!=null || !s.queue.isEmpty()) return false;
+        byte[] request=s.codec.requestGyro(enable);
+        if(request==null)return false;
+        s.gyroRequest=request;
+        s.guarded(()->{s.enqueue(request);s.pump();});
+        return current==s && s.gyroRequest!=null;
+    }
     boolean stable() {
         Session s=current;
         return s!=null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
@@ -448,6 +461,8 @@ final class Physical {
                 if (address == null) { error("无法识别魔方，请重新搜索"); return; }
                 codec = new InputCodec(brand,p.generation,address,
                         chosen.name.regionMatches(true,0,"AiCube",0,6),order,ganToWcu);
+                listener.onIdentity("gan".equals(brand)?"GAN Gen"+p.generation:
+                        "qiyi".equals(brand)?"奇艺 QYSC":order==2?"魔域 MY22":"魔域 MY3",chosen.advertised!=null);
                 stage = SUBSCRIBE;
                 deadline = now()+7000;
                 if (!gatt.setCharacteristicNotification(notify,true)) {
@@ -481,6 +496,7 @@ final class Physical {
             pump();
         }
 
+        private byte[] gyroRequest;
         private boolean quietCheck;
         private void requestState() { requestState(false); }
         private void requestState(boolean background) {
@@ -506,11 +522,20 @@ final class Physical {
                 write.setWriteType(writeType);
                 ok = write.setValue(active) && gatt.writeCharacteristic(write);
             }
-            if (!ok) fail("WRITE_FAILED");
+            if (!ok) {
+                if(active==gyroRequest) {active=gyroRequest=null;listener.onEvent("SENSOR_DECLINED");pump();}
+                else fail("WRITE_FAILED");
+            }
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status) {
             if (!live(g) || c != write || active == null) return;
+            if (active==gyroRequest) {
+                active=gyroRequest=null;
+                if(status!=BluetoothGatt.GATT_SUCCESS)listener.onEvent("SENSOR_DECLINED");
+                else listener.onEvent("SENSOR_REQUEST_SENT");
+                guarded(this::pump);return;
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) { fail("WRITE_FAILED"); return; }
             if (active == resetPacket) {
                 verifying = true;
@@ -577,6 +602,9 @@ final class Physical {
                 return;
             }
             guarded(() -> {
+                if(batch.hardware!=null || batch.gyroFlag!=-1)listener.onHardware(batch.hardware,batch.gyroFlag);
+                if(batch.pose!=null && !recovering && batch.state==null && batch.moves.isEmpty())
+                    listener.onPose(batch.pose);
                 for (byte[] reply : batch.writes) enqueue(reply);
                 pump();
                 if (current != this) return;

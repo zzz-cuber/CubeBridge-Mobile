@@ -156,8 +156,29 @@ async function run(){
   assert.match(await page.locator('#markerText').innerText(),/有效指令 3 条/);
   assert.equal(await page.locator('#marker').isVisible(),false);
   assert.equal(await page.locator('#tempName').isVisible(),false);
-  await paint({...my22,order:3});assert.equal(await page.locator('#myInfo').isVisible(),false);
-  assert.equal(await page.locator('#tempName').isVisible(),false);
+  await paint({...my22,order:3,alias:'WCU_MY32_6743'});assert.equal(await page.locator('#myInfo').isVisible(),false);
+  assert.equal(await page.locator('#tempName').isVisible(),true);
+  const ganMotion={...live,brand:'gan',order:3,app:'qiyi',running:true,ready:true,solo:false,stage:'ADVERTISING',session:'29',
+    protocol:'GAN Gen4',hardware:'GANi4',selected:{name:'GANi4_3141',tail:'3141'},alias:'QY-QYSC-S-5108',match:false,namedAdv:false,
+    poseOnline:true,poseCount:165,poseAngle:65,poseDescription:'已收到姿态',poseSent:0,tx:0,turns:8,outDetail:'请在另一台设备上搜索虚拟魔方。'};
+  await paint(ganMotion);assert(await page.locator('#qiNotice').isVisible());
+  assert(await page.locator('#tempName').isVisible());await page.locator('#tempName').tap();
+  assert.deepEqual(await lastCommand(),['tempName','29']);
+  await snap('gyro-gan');
+  await paint({...ganMotion,stage:'SUBSCRIBED',tx:9,namedAdv:true,match:true});
+  assert(!await page.locator('#tempName').isVisible());assert(await page.locator('#poseOn').isVisible());
+  await page.locator('#poseOn').tap();assert.deepEqual(await lastCommand(),['poseOn','29']);
+  await paint({...ganMotion,stage:'SUBSCRIBED',forwardPose:true,poseSent:22,tx:9});
+  assert(!await page.locator('#qiNotice').isVisible());await page.locator('#poseOff').tap();
+  assert.deepEqual(await lastCommand(),['poseOff','29']);
+  await paint({...ganMotion,poseOnline:false,poseCount:0,poseDescription:'尚未检测到姿态',stage:'SUBSCRIBED'});
+  assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#angleMeter').isVisible());
+  await paint({...ganMotion,brand:'moyu',app:'gan',solo:true,stage:'OFF',poseOnline:false,poseCount:0,hardware:'WCU_MY32',protocol:'魔域 MY3'});
+  assert(!await page.locator('#tempName').isVisible());await page.locator('#sensor').tap();
+  assert.deepEqual(await lastCommand(),['sensor','29']);
+  await paint({...ganMotion,order:2,app:'moyu',stage:'SUBSCRIBED'});
+  assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#qiNotice').isVisible());
+  await page.locator('#center').tap();assert.deepEqual(await lastCommand(),['center','29']);
   const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
      turns:365,tx:379,linkMoves:361,myCommands:8,wcuTicket:'9-3-1'};
   await paint(my32);await snap('my32');

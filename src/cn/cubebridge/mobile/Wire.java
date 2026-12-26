@@ -194,10 +194,19 @@ final class Wire {
         return aes(QY_KEY, true, raw);
     }
 
-    static byte[] qyOpen(byte[] frame) {
+    // Keep the 16-byte sensor packet separate from ordinary FE state and commands.
+    static byte[] qySensor(byte[] plain) {
+        if (Attitude.qiyi(plain)==null) throw new IllegalArgumentException("QYSC attitude");
+        return aes(QY_KEY,true,plain);
+    }
+    static byte[] qyOpen(byte[] frame) { return qyOpen(frame,false); }
+    static byte[] qyInput(byte[] frame) { return qyOpen(frame,true); }
+    private static byte[] qyOpen(byte[] frame,boolean sensor) {
         if (frame == null || frame.length < 16 || frame.length > QY_MAX
                 || (frame.length & 15) != 0) return null;
         byte[] raw = aes(QY_KEY, false, frame);
+        if (sensor && raw.length==16 && (raw[0]&255)==0xcc && raw[1]==16)
+            return crc16(raw,0,16)==0 ? raw : null;
         int length = raw[1] & 255;
         if ((raw[0] & 255) != 0xfe || length < 9 || length > raw.length
                 || crc16(raw, 0, length) != 0) return null;

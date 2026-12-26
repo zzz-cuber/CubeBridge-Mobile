@@ -63,7 +63,7 @@ public final class BridgeTests {
                 lastMove = m.timeMs;
                 viewed.move(m.face, m.turn);
             }
-            // QiYi acknowledgements and MoYu gyro disable travel in reverse.
+            // Responses to control messages travel in reverse.
             for (byte[] write : b.writes) {
                 OutputCodec.Reply ack = server.command(write, now);
                 check(!ack.reset && !ack.close, "unexpected reverse command");

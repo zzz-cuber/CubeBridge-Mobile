@@ -33,6 +33,41 @@ public final class RelayService extends Service {
     private WcuLink wcu=new WcuLink();
     private boolean oldMarker,namedAdv,leaseActive;
     private TemporaryName tempName;
+    private final MotionState motion=new MotionState();
+    private int promptGeneration=-1;
+    private final Runnable stalePose=()->{if(ready)changed();};
+    boolean claimPrompt(String session){
+        if(!running || solo || !ready || order!=3 || !"gan".equals(brand) || !"qiyi".equals(app)
+                || promptGeneration==generation || !session.equals(Integer.toString(generation))
+                || gate.pending || writing || recovering || "STARTING".equals(stage) || "OFF".equals(stage))
+            return false;
+        promptGeneration=generation;
+        return true;
+    }
+    boolean motionAllowed(String session) {
+        return running && ready && !recovering && !writing && !gate.pending && input!=null
+             && session.equals(Integer.toString(generation));
+    }
+    void center(String session) {
+        if(motionAllowed(session)&&motion.fresh(SystemClock.elapsedRealtime())){motion.center();changed();}
+    }
+    void sensor(String session) {
+        if(!motionAllowed(session)||!"moyu".equals(brand)||order!=3)return;
+        if(input.gyro(!motion.requested))motion.status="正在发送姿态请求…";
+        else motion.status="暂时无法发送请求，请停手两秒再试。";
+        changed();
+    }
+    long poseSubscription(){return motion.subscription;}
+    boolean canRelayPose(String session){
+        return motionAllowed(session) && order==3 && !solo && !motion.paused && output!=null
+                && "SUBSCRIBED".equals(stage) && motion.fresh(SystemClock.elapsedRealtime());
+    }
+    void forwardPose(String session,boolean enable){
+        if(!motionAllowed(session) || (enable && !canRelayPose(session)))return;
+        motion.forwarding=enable;
+        trace(enable?"POSE_EXPERIMENT_ON":"POSE_EXPERIMENT_OFF");
+        changedNow();
+    }
     private long nameDeadline;
     private String nameStatus="";
     private Cube cube,rawCube,baseline;
@@ -95,11 +130,11 @@ public final class RelayService extends Service {
     private boolean my22(){return order==2 && "moyu".equals(app) && !solo;}
     private boolean wcuTarget(){return "moyu".equals(app) && !solo;}
     private boolean canConfigure(String session){
-        return running && ready && my22() && !recovering && !writing && !gate.pending &&
+        return running && ready && !solo && !brand.equals(app) && !recovering && !writing && !gate.pending &&
                 "ADVERTISING".equals(stage) && Integer.toString(generation).equals(session);
     }
     void switchMarker(String session){
-        if(!canConfigure(session) || (leaseActive && !tempName.applied()))return;
+        if(!my22() || !canConfigure(session) || (leaseActive && !tempName.applied()))return;
         oldMarker=!oldMarker;
         trace(oldMarker?"MY22_CONTROL":"MY22_EXPERIMENT");
         retryOutput();
@@ -109,7 +144,13 @@ public final class RelayService extends Service {
     }
     void borrowName(String session,String suggested){
         if(!canBorrowName(session,suggested))return;
+        try{
+            if(suggested.equals(getSystemService(BluetoothManager.class).getAdapter().getName())){
+                retryOutput();return;
+            }
+        }catch(RuntimeException unavailable){ /* The lease also checks permission. */ }
         if(!tempName.begin(alias)){
+            trace("NAME_UNAVAILABLE");
             nameStatus="未能临时改名，请检查蓝牙设置。若名称已匹配，点重新开启广播。";
             if(tempName.pending())restoreName();
             changedNow();return;
@@ -125,8 +166,9 @@ public final class RelayService extends Service {
         if(token!=nameEpoch || !leaseActive)return;
         if(tempName.applied()){
             nameDeadline=0;
-            nameStatus="正在临时使用二阶建议名，停止转译时会尝试恢复原名。";
+            nameStatus="已临时使用目标蓝牙名。停止转译时会尝试恢复原名。";
             if(canConfigure(session))retryOutput();
+            trace("NAME_CONFIRMED");
             changedNow();
         }else if(SystemClock.elapsedRealtime()<nameDeadline){
             ui.postDelayed(()->confirmName(token,session),300);
@@ -149,7 +191,7 @@ public final class RelayService extends Service {
             nameStatus="正在等待系统完成蓝牙改名，随后将恢复原名。";
             ui.postDelayed(()->restoreAttempt(token,attempt),400);
         }else if(tempName.restore()){
-            nameStatus="临时改名已结束，请核对系统蓝牙名。";
+            nameStatus="临时改名已结束，已恢复原名或保留你另设的名称。";
             nameDeadline=0;
         }else if(attempt<3){
             nameStatus="正在恢复原蓝牙名…";
@@ -205,7 +247,7 @@ public final class RelayService extends Service {
     }
     void scan(boolean local){
         if(running || (!local && brand.equals(app)))return;
-        deviceReset();counts.clear();phases.clear();seenPhone=oldMarker=namedAdv=false;
+        deviceReset();motion.entered("",false);counts.clear();phases.clear();seenPhone=oldMarker=namedAdv=false;
         if(!tempName.pending())nameStatus="";
         prepareMode(local);
         started=SystemClock.elapsedRealtime();lastTurn=lastQuery=0;
@@ -216,6 +258,28 @@ public final class RelayService extends Service {
             if(!local)proposeName();
             input=new Physical(this,new Physical.Listener(){
                 private boolean live(){return generation==session&&running;}
+                @Override public void onIdentity(String protocol,boolean ad) {
+                    if(!live())return;
+                    motion.entered(protocol,ad);
+                    trace(ad?"INPUT_ADV_ID":"INPUT_FALLBACK_ID");
+                    changed();
+                }
+                @Override public void onHardware(String text,int flag){
+                    if(!live())return;
+                    motion.hardware(text,flag);changed();
+                }
+                @Override public void onPose(Attitude a){
+                    if(!live() || a==null)return;
+                    long clock=SystemClock.elapsedRealtime();
+                    if(motion.observe(a,clock)){
+                        if(motion.samples==1)trace("POSE_SEEN");
+                        ui.removeCallbacks(stalePose);
+                        ui.postDelayed(stalePose,2800);
+                        changed();
+                    }
+                    if(motion.forwarding && ready && !gate.pending && !recovering && !writing &&
+                            output!=null && clock-lastTurn>=130)output.pose(a);
+                }
                 @Override public void onFound(String addr,Nearby model,int rssi,boolean connectable){
                     if(!live()||!phase.equals("SCAN")||!BluetoothAdapter.checkBluetoothAddress(addr))return;
                     devices.update(addr,model,rssi,connectable);changed();
@@ -290,6 +354,14 @@ public final class RelayService extends Service {
                         if(output!=null)output.pauseForState();
                         notice="正在原连接上重新读取"+(order==2?"二阶":"三阶")+"图案，请短暂停手。";
                         notifyState();
+                    }
+                    if("SENSOR_REQUEST_SENT".equals(code)){
+                        // One request at a time. A failed stop keeps the stop button available.
+                        motion.requested=!motion.requested;
+                        motion.status=motion.requested?"已请求姿态，转动整个魔方试试。":"已请求停止姿态上报。";
+                    }
+                    if("SENSOR_DECLINED".equals(code)){
+                        motion.status="未能发送姿态请求，面转动仍可使用。";
                     }
                     if("INPUT_SLICE".equals(code))notice="遇到未支持的中层动作，已暂停并尝试重新同步。";
                     if("STATE_MISMATCH".equals(code))notice="状态有差异，已暂停并尝试重新读取实体。";
@@ -369,6 +441,7 @@ public final class RelayService extends Service {
                     if(!p.equals(stage))trace("OUT_"+p);
                     stage=p;outDetail=info==null?"":info;
                     if("SUBSCRIBED".equals(p))seenPhone=true;
+                    else motion.forwarding=false;
                     if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&gate.pending&&!gate.phone)
                         cancelReset("平板已断开，未发送同步。");
                     if(closeStuck && "ERROR".equals(p)) {
@@ -380,6 +453,11 @@ public final class RelayService extends Service {
                 @Override public void onEvent(String e){
                     if(!live())return;
                     count("OUT_"+e);
+                    if("SUBSCRIBE".equals(e))motion.unsubscribe();
+                    if("POSE_TX".equals(e)){motion.sent++;return;}
+                    if("POSE_PAUSED".equals(e)){
+                        motion.forwarding=false;motion.paused=true;trace("POSE_PAUSED");
+                    }
                     if(wcuTarget()){
                         wcu.event(e,SystemClock.elapsedRealtime(),turns,linkMoves);
                         if("MY32_REQUEST".equals(e))myCommands++;
@@ -396,7 +474,7 @@ public final class RelayService extends Service {
                     if("TX".equals(e))tx++;
                     if("ADV_OK".equals(e)||"ADV_NO_NAME".equals(e)){
                         namedAdv="ADV_OK".equals(e);
-                        if(my22())trace("OUT_"+e);
+                        trace("OUT_"+e);
                     }
                     if(e.startsWith("MY22_AD_"))trace("OUT_"+e);
                     if("MY22_REQUEST".equals(e) && ++myCommands==1)trace("OUT_MY22_FIRST_REQUEST");
@@ -496,11 +574,12 @@ public final class RelayService extends Service {
         if(output!=null)output.cancelReset();changedNow();
     }
     private void closeOutput(){
-        revision++;Virtual old=output;output=null;
+        motion.forwarding=false;revision++;Virtual old=output;output=null;
         if(old!=null)try{old.stop();}catch(RuntimeException ignored){}
         stage="OFF";outDetail="";
     }
     private void end(){
+        ui.removeCallbacks(stalePose);
         generation++;gate.invalidate();rawCube=baseline=null;
         running=ready=writing=recovering=false;
         closeOutput();Physical previous=input;input=null;
@@ -539,11 +618,15 @@ public final class RelayService extends Service {
         }catch(RuntimeException e){return "PERMISSION";}
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.6 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.7 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
         s.append("收取步数 ").append(turns).append("  通知次数 ").append(tx).append("  曾订阅 ").append(seenPhone?"是":"否").append('\n');
+        if(!motion.protocol.isEmpty())s.append("实体协议 ").append(motion.protocol)
+          .append("，标识来源 ").append(motion.advertised?"广播":"协议回退").append("，").append(motion.description())
+          .append("，收到姿态 ").append(motion.samples).append(" 帧，最近订阅已发 ").append(motion.sent).append(" 帧\n");
+        if(!targetOfReport.startsWith("local"))s.append("最近广播带建议名 ").append(namedAdv?"是":"否").append('\n');
         if(seenPhone){
             s.append("最近一次订阅，转动通知发送成功 ").append(linkMoves).append(" 次（手机系统回调）\n");
             if(reportOrder==3 && "gan".equals(targetOfReport))s.append("GAN 有效指令 ").append(ganCommands)
@@ -588,6 +671,11 @@ public final class RelayService extends Service {
               .put("solved",cube!=null&&cube.solved()).put("lastTest",sourceOfReport!=null);
             JSONArray list=new JSONArray();
             data.put("session",String.valueOf(generation));
+            data.put("protocol",motion.protocol).put("hardware",motion.model)
+              .put("poseDescription",motion.description()).put("poseCount",motion.samples)
+              .put("poseOnline",motion.fresh(SystemClock.elapsedRealtime())).put("poseAngle",motion.angle())
+              .put("sensorOn",motion.requested).put("sensorNote",motion.status).put("forwardPose",motion.forwarding)
+              .put("poseSent",motion.sent).put("posePaused",motion.paused);
             if(phase.equals("SCAN")){
                 for(Nearby.Row row:devices.rows.values()){
                     Nearby d=row.model;

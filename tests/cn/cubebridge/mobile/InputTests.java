@@ -133,7 +133,7 @@ public final class InputTests {
         d[0] = (byte)0xa4;
         d[1] = 67;
         InputCodec.Batch power = in.feed(wire.encrypt(d));
-        check(power.battery==67 && power.writes.size()==1 && (wire.decrypt(power.writes.get(0))[0]&255)==0xac);
+        check(power.battery==67 && power.writes.isEmpty());
         check(in.feed(wire.encrypt(d)).writes.isEmpty());
         check(in.feed(wire.encrypt(Wire.moyuState(new Cube(),254))).state.solved());
         // A delayed or ahead-of-moves snapshot cannot advance the serial counter.

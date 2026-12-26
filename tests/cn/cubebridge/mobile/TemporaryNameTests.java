@@ -25,7 +25,7 @@ public final class TemporaryNameTests {
         public String original() { return old; }
         public String leased() { return lease; }
         public boolean save(String original,String leased) {
-            assert original.equals(name) && NAME.equals(leased);
+            assert original.equals(name) && leased!=null;
             if (failSave) return false;
             old=original; lease=leased;
             if (editedDuringSave) name="新名称";
@@ -41,9 +41,15 @@ public final class TemporaryNameTests {
         Phone p=new Phone();
         TemporaryName t=new TemporaryName(p);
         assert !t.pending() && !t.applied() && t.restore();
-        for (String bad:new String[]{null,"","WCU_MY32_AB09","WCU_MY22_123",
+        for (String bad:new String[]{null,"","WCU_MY33_AB09","QY-QYSC-S-123","GAN251Ui_FFFFx","WCU_MY22_123",
                 "WCU_MY22_G123","WCU_MY22_12345","WCU_MY22_1234\n"," WCU_MY22_1234"})
             assert !t.begin(bad);
+        for(String n:new String[]{"QY-QYSC-S-123F","WCU_MY32_AB09","GAN251Ui_AB09","GAN356iCarry"}){
+            Phone phone=new Phone();
+            TemporaryName lease=new TemporaryName(phone);
+            assert lease.begin(n) && lease.applied() && n.equals(phone.name);
+            assert !lease.begin(NAME) && new TemporaryName(phone).restore() && OLD.equals(phone.name);
+        }
         p.name=NAME;
         assert !t.begin(NAME) && !t.pending();
         p.name="";

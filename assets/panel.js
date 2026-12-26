@@ -68,6 +68,8 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
  }else if(cmd==='restartWcu'){
    if(!current||!current.wcuTicket||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden)return;
    send(cmd,current.wcuTicket);
+ }else if(['sensor','poseOn','poseOff','center'].includes(cmd)){
+   if(current&&current.running&&current.ready&&!b.hidden&&!b.disabled)send(cmd,String(current.session));
  }else if(cmd==='marker'||cmd==='tempName'){
    if(!current||!current.running||current.stage!=='ADVERTISING'||b.disabled||b.hidden)return;
    send(cmd,String(current.session));
@@ -235,11 +237,11 @@ window.update=function(v){
       (!commands&&v.ganInvalid?'有未识别指令，请保存连接摘要。':'请在魔方星球的练习页核对图案。'));
  }
  const my22=two&&a==='moyu'&&!direct&&!alone;
- const mayChange=my22&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
+ const mayChange=!alone&&!direct&&r&&first&&v.stage==='ADVERTISING'&&!v.recovering&&!v.writing&&!v.approval&&!v.naming;
  show('myInfo',my22&&first&&!v.recovering&&(v.stage==='ADVERTISING'||third));
  txt('markerText',(v.oldMarker?'旧版对照':'二阶识别实验')+' · '+(v.namedAdv?'已带建议名':'未附带名称')+
      (third?'。WCU 有效指令 '+(v.myCommands||0)+' 条。':v.wcuDown?'。重连时请先保持原方案和尾号。':'。若 WCU 标为三阶，可切换对照后再刷新列表。'));
- show('marker',mayChange);
+ show('marker',my22&&mayChange);
  txt('marker',v.oldMarker?'切回二阶识别实验':'切换到旧版对照');
  show('retry',!third&&!v.recovering&&!v.writing&&!v.approval&&!v.naming&&v.stage!=='STARTING');
  syncPanel(v);
@@ -251,8 +253,33 @@ window.update=function(v){
  const named=r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  txt('nameHint',!supplied?'上方仅为示例，请等待实际建议名。':
   my22?(named?'能搜到就无需改名。请核对本次尾号。':v.match?'本机名称匹配，但本次广播未带名称。请先刷新 WCU，仍搜不到可重新开启广播。':'先用原名搜索。能搜到就无需改名，显示三阶请试广播对照。'):
-  named?'名称已匹配。手动改名后请重新开启广播。':'先保持原名搜索。搜不到时可临时改用建议名，测完请恢复。');
+  named?'广播名称已匹配。请在另一台设备中搜索上方名称。':
+   v.match?'名称已匹配，广播未带名称。请尝试重新开启广播。':
+   v.naming?'正在等待系统确认…':mayChange?'能搜到就无需改名。若搜不到，请点下方按钮在应用内临时改名。':'连接实体后可在这里临时使用目标蓝牙名。');
  show('tempName',mayChange&&!!supplied&&!named&&!v.match&&!v.leased&&!v.restorable);
+ const liveMotion=r&&first&&!!v.protocol, activeMotion=liveMotion&&v.poseOnline;
+ const availableMotion=liveMotion&&!v.recovering&&!v.writing&&!v.approval;
+ show('identity',liveMotion);
+ txt('identity',liveMotion?'实测协议 · '+v.protocol+(v.hardware?'　设备报告 · '+v.hardware:''):'');
+ show('qiNotice',r&&first&&!alone&&a==='qiyi'&&c==='gan'&&!v.forwardPose);
+ show('motion',liveMotion);
+ txt('poseLabel',activeMotion?'正在接收':v.poseCount?'最近未更新':v.poseDescription||'尚未检测到姿态');
+ $('poseLabel').classList.toggle('detected',!!activeMotion);
+ txt('poseInfo',v.poseCount?'本次连接收到 '+v.poseCount+' 帧姿态数据'+(v.forwardPose||v.poseSent?' · 已发 '+v.poseSent+' 帧':''):'请整体转动魔方。未收到数据不能确定硬件是否支持。');
+ show('angleMeter',!!activeMotion);
+ txt('angleText','相对朝向 '+(v.poseAngle||0)+'°');
+ $('angleFill').style.width=(Math.max(0,Math.min(180,v.poseAngle||0))/1.8)+'%';
+ $('center').disabled=!availableMotion;
+ show('sensor',liveMotion&&c==='moyu'&&!two&&(!v.poseCount||v.sensorOn||!activeMotion));
+ $('sensor').disabled=!availableMotion;
+ txt('sensor',v.sensorOn?'请求关闭姿态':'请求魔域姿态');
+ show('poseOn',activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused);
+ show('poseOff',liveMotion&&v.forwardPose);
+ $('poseOn').disabled=$('poseOff').disabled=!availableMotion;
+ txt('poseHint',v.posePaused?'姿态通知未成功，本次订阅已暂停试发。':
+   v.forwardPose?'试发中。发送成功不代表目标 App 能显示，请检查方向。':
+   activeMotion?(two||alone?'仅在本机检测，角度不计入步数。':'默认只转译面转动。姿态试发需要目标 App 支持。'):
+   v.sensorNote||(c==='moyu'&&!two?'停手两秒后可请求姿态数据。':''));
  show('nameMessage',!!v.nameStatus||!!v.restorable);
  txt('nameStatus',v.nameStatus||'请检查系统蓝牙名称。');
  show('restoreName',!!v.restorable);

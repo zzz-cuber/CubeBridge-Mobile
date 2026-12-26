@@ -115,7 +115,30 @@ public final class MainActivity extends Activity {
             v.put("cap",cap).put("permissionHint",permissionHint).put("health",health);
             String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
             web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
+            if(!isFinishing() && !isDestroyed() && service.claimPrompt(v.optString("session")))
+                compatibility(v);
         }catch(Exception e){toast("暂时无法更新画面，请回到应用重试。");}
+    }
+    private void compatibility(JSONObject v) {
+        final RelayService owner=service;
+        final String session=v.optString("session"),chosen=suggestion;
+        JSONObject device=v.optJSONObject("selected");
+        String model=device==null?"":device.optString("name");
+        // The identification affects only wording. Capability comes from live packets.
+        boolean i4=model.matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$") ||
+                v.optString("hardware").matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$");
+        String title=(i4?"GAN i4":"GAN 三阶")+" → 奇艺 Smart Player Pro";
+        String message="默认转译时，奇艺 Smart Player Pro 无法显示魔方的陀螺仪状态。各面转动仍可同步，整体转动魔方时画面不会随之转向。\n\n"+
+            "收到实体姿态数据后，可以在「空间姿态」里单独试发。奇艺是否显示仍需实测。";
+        boolean offer=owner.canBorrowName(session,chosen) && !v.optBoolean("match");
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title);
+        if(offer) {
+            message+="\n\n搜不到设备时，可在此临时将手机蓝牙名改为 "+chosen+" 并重新广播。附近设备可见，部分系统也会更改手机设备名。原名仅保存在本机，停止转译时尝试恢复。";
+            dialog.setNegativeButton("保持原名",null).setPositiveButton("临时改名并广播",(d,w)->{
+                if(here && service==owner) {nextCheck=0;owner.borrowName(session,chosen);}
+            });
+        } else dialog.setPositiveButton("知道了",null);
+        dialog.setMessage(message).show();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private boolean permitted(String p){return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED;}
@@ -258,6 +281,21 @@ public final class MainActivity extends Activity {
                     }).show();
                 break;
             }
+            case "center":service.center(argument);break;
+            case "sensor":service.sensor(argument);break;
+            case "poseOff":service.forwardPose(argument,false);break;
+            case "poseOn":{
+                final RelayService owner=service;
+                if(!owner.canRelayPose(argument))break;
+                final long subscribed=owner.poseSubscription();
+                new AlertDialog.Builder(this).setTitle("试发实体姿态？")
+                    .setMessage("只发本次连接中实际收到的姿态。原厂 App 可能忽略、方向不准或断开，建议只在练习页测试。重连后自动关闭。")
+                    .setNegativeButton("取消",null).setPositiveButton("开始试发",(d,w)->{
+                        if(here && service==owner && owner.poseSubscription()==subscribed)
+                             owner.forwardPose(argument,true);
+                    }).show();
+                break;
+            }
             case "marker":service.switchMarker(argument);break;
             case "restoreName":service.restoreName();nextCheck=0;render();break;
             case "tempName":{
@@ -265,10 +303,10 @@ public final class MainActivity extends Activity {
                 final String chosen=suggestion;
                 if(!owner.canBorrowName(argument,chosen))break;
                 new AlertDialog.Builder(this).setTitle("临时更改这部手机的蓝牙名？")
-                    .setMessage("仅在 WCU 找不到设备时使用。将系统蓝牙名临时改为 "+chosen+
-                        "，附近设备可见。部分系统也会修改手机设备名。\n\n原名仅保存在本机，停止转译时尝试恢复。若系统中断应用，重开后请核对原名。")
+                    .setMessage("将系统蓝牙名临时改为 "+chosen+
+                        " 并自动重开广播，附近设备可见。部分系统也会修改手机设备名。\n\n原名仅保存在本机，停止转译时尝试恢复。若系统中断应用，重开后请核对原名。")
                     .setNegativeButton("取消",null)
-                    .setPositiveButton("临时使用",(dialog,which)->{
+                    .setPositiveButton("临时改名并广播",(dialog,which)->{
                         if(here && service==owner){nextCheck=0;owner.borrowName(argument,chosen);}
                     }).show();
                 break;

@@ -26,6 +26,9 @@ final class InputCodec {
 
     static final class Batch {
         Cube state;
+        Attitude pose;
+        String hardware;
+        int gyroFlag=-1;
         int battery = -1;
         boolean resetConfirmed, unsupportedSlice, mismatch;
         final List<Move> moves = new ArrayList<>();
@@ -45,7 +48,7 @@ final class InputCodec {
     private final int gen;
     private final byte[] mac;
     private final Wire.Codec wire;
-    private boolean gyroOff, stateWanted, resetPending, readAfterReset, discarded;
+    private boolean stateWanted, resetPending, readAfterReset, discarded;
     private int serial = -1, battery = -1;
     private Cube shadow;
     private long ms, qyTicks, rawTime = -1;
@@ -173,6 +176,15 @@ final class InputCodec {
         return pending == 0 || resetPending ? null : ganCommand(HISTORY);
     }
 
+    // MoYu's AC command only changes the stream, not the cube's facelets.
+    byte[] requestGyro(boolean enable) {
+        if(!moyu || pocket || !ready() || resetPending) return null;
+        byte[] request=new byte[20];
+        request[0]=(byte)0xac;
+        request[2]=(byte)(enable?1:0);
+        return wire.encrypt(request);
+    }
+
     private byte[] myCommand(int opcode) {
         byte[] out = new byte[20];
         out[0] = (byte)opcode;
@@ -206,9 +218,9 @@ final class InputCodec {
         require(!discarded && packet != null && packet.length >= 16 && packet.length <= 96);
         Batch out = new Batch();
         if (qiyi) {
-            byte[] frame = Wire.qyOpen(packet);
-            // Optional gyro packets and invalid CRCs are never interpreted as state.
-            if (frame != null) qiyiFrame(frame, out);
+            byte[] frame = Wire.qyInput(packet);
+            if (frame != null && (frame[0]&255)==0xcc) out.pose=Attitude.qiyi(frame);
+            else if (frame != null) qiyiFrame(frame, out);
         } else {
             if (moyu || gen == 2) require(packet.length == 20);
             byte[] frame = wire.decrypt(packet);
@@ -278,8 +290,20 @@ final class InputCodec {
         return false; // older packets cannot roll the counter back
     }
 
+    // Bounded printable device-reported model for the local screen only.
+    private static String model(byte[] d,int start,int length){
+        int limit=start+Math.min(24,length),end=start;
+        while(end<limit && d[end]!=0) {
+            if(d[end]<32 || d[end]>126)return null;
+            end++;
+        }
+        String text=new String(d,start,end-start,java.nio.charset.StandardCharsets.US_ASCII).trim();
+        return text.isEmpty()?null:text;
+    }
     private void moyuFrame(byte[] d, Batch b) {
         switch (d[0] & 255) {
+            case 0xa1: b.hardware=model(d,1,8);break;
+            case 0xab: b.pose=Attitude.moyu(d);break;
             case 0xa3:
                 if (pocket) {
                     int seq=d[10]&255;
@@ -302,10 +326,7 @@ final class InputCodec {
                 break;
             case 0xa4:
                 reportBattery(d[1]&255,b);
-                if (!pocket && !gyroOff) {
-                    b.writes.add(myCommand(0xac));
-                    gyroOff = true;
-                }
+                // A battery read must not turn off a stream the user already enabled.
                 break;
             case 0xa5:
                 if (pocket) pocketMoves(d,b);
@@ -341,6 +362,8 @@ final class InputCodec {
     private void gan2Frame(byte[] d, Batch b) {
         int count = Wire.get(d,4,8);
         switch ((d[0]&255) >> 4) {
+            case 1: b.pose=Attitude.gan(d,4);break;
+            case 5: b.hardware=model(d,5,8);b.gyroFlag=Wire.get(d,104,1);break;
             case 4:
                 if (staleGan(count)) return;
                 if (ganToWcu && ready() && !resetPending && stateWanted && count!=serial) {
@@ -473,6 +496,12 @@ final class InputCodec {
     }
 
     private void record(int op, byte[] d, int pos, int len, Batch b) {
+        if(gen==4 && op==0xec) {
+            if(len>=8)b.pose=Attitude.gan(d,pos*8);
+            return;
+        }
+        if(gen==4 && op==0xfc) { if(len>1)b.hardware=model(d,pos+1,len-1);return; }
+        if(gen==3 && op==7) { if(len>=6)b.hardware=model(d,pos+1,5);return; }
         if (pocket) { gan251Record(op,d,pos,len,b);return; }
         boolean v3 = gen == 3;
         if (op == (v3 ? 2 : 0xed)) {

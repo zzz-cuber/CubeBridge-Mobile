@@ -649,9 +649,60 @@ public final class GattSimulation implements Virtual.Listener {
        " passed: simulated 60 min, 3600 quarter turns, idle, wrap, congestion, rediscovery and reconnect");
    }
  }
+ void poseFault(String dest,boolean throwsError){
+   setup(dest,"B",true);
+   link();cb.onMtuChanged(tablet,128);run();subscribe();elapse(1500);
+   byte[] d=new byte[20];d[0]=(byte)0xab;d[4]=0x40;
+   s.throwOnNotify=throwsError;
+   v.pose(Attitude.moyu(d));run();
+   if(throwsError)chk(s.closed && phase.equals("ERROR") && num("SERVER_ERROR")==1,"notify exception confined to output");
+   else{
+      chk(s.pending,"pose in flight");v.move(1,0,40);run();
+      Handler.run("moyu".equals(dest)?6001:2501);
+      chk(s.cancel && num("POSE_TIMEOUT")==1 && num("MOVE_TX")==0,"timeout never acknowledges a queued turn");
+   }
+   stop();
+ }
+ void poseTransfer(String dest,boolean busy){
+   if("qiyi".equals(dest))radio.failSize=true;
+   setup(dest,"B",true);
+   if("qiyi".equals(dest))chk(radio.rsp.name && num("ADV_NAME_RESPONSE")==1,"QY split name");
+   link();cb.onMtuChanged(tablet,128);run();subscribe();elapse(1500);
+   byte[] d=new byte[20];d[0]=(byte)0xab;d[4]=0x40;
+   Attitude pose=Attitude.moyu(d);
+   chk(pose!=null && !s.pending,"ready");
+   int initial=s.packets.size();
+   if(busy)s.retries=1;
+   v.pose(pose);run();
+   if(busy)chk(!s.pending && num("POSE_PAUSED")==1 && !s.cancel,"refused pose dropped");
+   else{
+      chk(s.pending && s.packets.size()==initial+1,"pose sent");
+      byte[] raw=s.packets.get(initial);
+      Attitude observed="qiyi".equals(dest)?Attitude.qiyi(Wire.qyInput(raw)):
+           "gan".equals(dest)?Attitude.gan(Wire.gan(id,false).decrypt(raw),4):
+             Attitude.moyu(Wire.moyu(id).decrypt(raw));
+      chk(observed!=null && observed.w==1,"re-read attitude at destination");
+   }
+   for(int i=0;i<50;i++)v.pose(pose);
+   v.move(1,0,40);run();flush();elapse(200);
+   chk(!s.cancel && num("MOVE_TX")==1 && num("POSE_TX")== (busy?0:1),"turn delivered once");
+   v.pose(pose);run();
+   if(!busy){
+      chk(s.pending,"second pose");
+      s.ack(tablet,133);run();chk(!s.cancel && num("POSE_PAUSED")==1,"failure isolates poses");
+   }
+   v.move(1,2,250);
+   elapse(800);
+   chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")== (busy?0:1),"turn unaffected by pose error");
+   stop();
+ }
  public static void main(String[] args){
  for(int api:new int[]{26,33,35}){
  Build.VERSION.SDK_INT=api;
+ for(String dest:new String[]{"qiyi","gan","moyu"})for(boolean busy:new boolean[]{true,false}){
+    new GattSimulation().poseTransfer(dest,busy);
+    new GattSimulation().poseFault(dest,busy);
+ }
  if(args.length==1&&"my22".equals(args[0])){my22();continue;}
  my32();
  if(args.length==1&&"my32".equals(args[0]))continue;

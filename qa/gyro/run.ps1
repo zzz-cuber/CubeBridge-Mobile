@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Run with a local ZIP of poliva/smartcube-web-bluetooth, e.g. commit
+# 2077416d6c828ec926dee424cf1bbfe4c0f25a47. No network access or capture extraction.
+param(
+  [Parameter(Mandatory=$true)][string]$Zip,
+  [string]$JdkBin="$env:JAVA_HOME\bin"
+)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$source=Join-Path $PSScriptRoot '../../src/cn/cubebridge/mobile'
+$work=Join-Path ([IO.Path]::GetTempPath()) ('cb-gyro-'+[guid]::NewGuid().ToString('N'))
+$files=@('Wire','Cube','Pocket','Attitude','InputProfile','InputCodec') |
+  ForEach-Object { Join-Path $source "$_.java" }
+& "$JdkBin/javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -d $work $files (Join-Path $PSScriptRoot 'Replay.java')
+if ($LASTEXITCODE) { throw 'Replay compilation failed' }
+
+$archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Zip).Path)
+try {
+  $lines=[Collections.Generic.List[string]]::new()
+  $sessions=0
+  foreach($entry in $archive.Entries) {
+    if($entry.FullName -notmatch '(^|/)captures/fixture_[^/]+\.json$') { continue }
+    if($entry.Length -gt 16MB) { throw 'Unexpected fixture size' }
+    $reader=[IO.StreamReader]::new($entry.Open())
+    try { $fixture=ConvertFrom-Json -InputObject $reader.ReadToEnd() }
+    finally { $reader.Dispose() }
+    if($fixture.format -ne 'smartcube-fixture' -or $fixture.version -ne 1) { continue }
+    $protocol=$fixture.protocol.id
+    $name=$fixture.device.name
+    $order=3
+    $gen=0
+    if($protocol -in 'gan-gen2','gan-gen4') {
+      $brand='gan'
+      $gen=$protocol.Substring(7)
+      $label='GAN-Gen'+$gen
+      if($name -match '^(GANi4|GAN12uiFp|GAN12ui|GAN16ui|GANic)') { $label=$Matches[1] }
+    } elseif($protocol -eq 'moyu32') {
+      $brand='moyu'
+      $label='WCU'
+      if($name -match '^WCU_(MY[0-9]{2})') { $label=$Matches[1] }
+      if($label -eq 'MY22') { $order=2 }
+    } elseif($protocol -eq 'qiyi') {
+      $brand='qiyi'
+      $label=if($name -like 'XMD-*') {'XMD'} else {'QYSC'}
+    } else { continue }
+    # Skip the unannotated MY22 dump. A zero-gyro control must have other reference events.
+    if(!$fixture.events.Count) { continue }
+    $mac=$fixture.device.mac
+    if($mac -notmatch '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') { throw 'Missing fixture device field' }
+    $sessions++
+    $lines.Add("$label-$sessions $brand $gen $order $mac")
+    $notifications=0
+    $connected=$false
+    foreach($packet in $fixture.traffic) {
+      if($packet.op -eq 'marker' -and $packet.data -eq 'connected') {
+        $lines.Add('connected')
+        $connected=$true
+      }
+      if($packet.op -ne 'notify') { continue }
+      $lines.Add($packet.data)
+      $notifications++
+    }
+    if(!$notifications) { throw 'Empty notification stream' }
+    if(!$connected) { throw 'Missing capture reference boundary' }
+    $lines.Add('events')
+    foreach($item in $fixture.events) {
+      if($item.event.type -ne 'GYRO') { continue }
+      $q=$item.event.quaternion
+      $lines.Add([String]::Format([Globalization.CultureInfo]::InvariantCulture,
+        '{0:R} {1:R} {2:R} {3:R}',[double]$q.x,[double]$q.y,[double]$q.z,[double]$q.w))
+    }
+    $lines.Add('end')
+  }
+  $lines | & "$JdkBin/java.exe" -ea -cp $work cn.cubebridge.mobile.Replay
+  if ($LASTEXITCODE) { throw 'Gyro replay failed' }
+} finally {
+  $archive.Dispose()
+}

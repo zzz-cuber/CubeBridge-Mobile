@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package cn.cubebridge.mobile;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Offline replay of poliva/smartcube-web-bluetooth fixture notifications via InputCodec. */
+public final class Replay {
+    private static byte[] frame(String line) {
+        int n = line.length();
+        if (n < 32 || n > 192 || (n & 1) != 0) throw new AssertionError("invalid frame size");
+        byte[] bytes = new byte[n/2];
+        for (int i = 0; i < n; i += 2) {
+            int hi = Character.digit(line.charAt(i), 16), lo = Character.digit(line.charAt(i+1), 16);
+            if (hi < 0 || lo < 0) throw new AssertionError("invalid frame data");
+            bytes[i/2] = (byte)((hi << 4) | lo);
+        }
+        return bytes;
+    }
+
+    private static double error(String expected, Attitude sample) {
+        String[] values = expected.split(" ");
+        if (values.length != 4) throw new AssertionError("reference quaternion");
+        double[] q = new double[4];
+        double sq = 0;
+        for (int i = 0; i < q.length; ++i) {
+            q[i] = Double.parseDouble(values[i]);
+            sq += q[i]*q[i];
+        }
+        double norm = Math.sqrt(sq);
+        if (!(norm >= 0.85 && norm <= 1.15)) throw new AssertionError("reference norm");
+        double[] actual = {sample.x, sample.y, sample.z, sample.w};
+        double max = 0;
+        for (int i = 0; i < q.length; ++i)
+            max = Math.max(max, Math.abs(actual[i] - q[i]/norm));
+        return max;
+    }
+
+    public static void main(String[] args) throws Exception {
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+        int sessions = 0, controls = 0, notifications = 0, events = 0, failures = 0, before = 0;
+        double peak = 0;
+        for (String header; (header = in.readLine()) != null; ) {
+            String[] id = header.split(" ");
+            if (id.length != 5) throw new AssertionError("fixture header");
+            String label = id[0];
+            InputCodec codec = new InputCodec(id[1], Integer.parseInt(id[2]), Wire.mac(id[4]),
+                    false, Integer.parseInt(id[3]));
+            codec.begin();
+            List<Attitude> samples = new ArrayList<>();
+            int received = 0, rejected = 0, startup = 0;
+            boolean connected = false;
+            String row;
+            while (!"events".equals(row = in.readLine())) {
+                // Raw notifications include connection setup, reference events begin at the marker.
+                if ("connected".equals(row)) { connected = true; continue; }
+                ++received;
+                try {
+                    InputCodec.Batch b = codec.feed(frame(row));
+                    if (b.pose != null) {
+                        if (connected) samples.add(b.pose);
+                        else ++startup;
+                    }
+                    if (b.unsupportedSlice || b.mismatch) throw new IllegalStateException("state mismatch");
+                } catch (RuntimeException e) {
+                    if (rejected++ == 0) System.err.println(label+" first rejected notification "
+                            +received+" ("+e.getClass().getSimpleName()+")");
+                }
+            }
+            int expected = 0;
+            double worst = 0;
+            while (!"end".equals(row = in.readLine())) {
+                if (expected < samples.size()) worst = Math.max(worst, error(row, samples.get(expected)));
+                ++expected;
+            }
+            boolean ok = rejected == 0 && expected == samples.size() && worst <= 1e-7;
+            System.out.printf(Locale.ROOT,"%s %s packets=%d rejected=%d startup=%d poses=%d/%d peak=%.3g%n",
+                    ok ? "PASS" : "FAIL", label, received, rejected, startup, samples.size(), expected, worst);
+            if (!ok) ++failures;
+            if (expected == 0) ++controls;
+            ++sessions;
+            before += startup;
+            notifications += received;
+            events += expected;
+            peak = Math.max(peak, worst);
+        }
+        if (sessions == 0 || events == 0 || failures > 0) throw new AssertionError("failed sessions: "+failures);
+        System.out.printf(Locale.ROOT,"Replay PASS: %d sessions, %d zero-pose controls, %d notifications, "
+                +"%d normalized poses, %d unlabelled startup poses, max absolute component error %.3g%n",
+                sessions, controls, notifications, events, before, peak);
+    }
+}

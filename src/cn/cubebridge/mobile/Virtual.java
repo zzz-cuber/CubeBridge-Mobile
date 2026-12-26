@@ -119,10 +119,29 @@ final class Virtual {
         if (old!=null) old.release();
     }
 
+    // Orientation must never sit in the turn queue. Drop it if a turn, initialization,
+    // resync or a command response is pending. At most ten idle samples per second.
+    void pose(Attitude value) {
+        Session s=active;
+        // A vendor BLE exception here belongs to the output session, never the
+        // physical callback that happened to deliver the sample.
+        if(s==null)return;
+        s.run(()->{
+            if(order!=3 || value==null || !s.streaming() || s.warming || s.waitReset ||
+               s.sensorPaused || s.retryWait || s.paced || s.inFlight!=null || !s.queue.isEmpty() ||
+               now()<s.sensorAfter || now()<s.sendAfter || s.callbackErrors!=0)return;
+            byte[] f=s.out.pose(value,now());
+            if(f==null || f.length+3>s.mtu)return;
+            s.sensorAfter=now()+100;
+            s.sensor=f;
+            s.emit(f);
+        });
+    }
     public void move(int face,int turn,long timeMs) {
         Session s=active;
         if (s==null || face<0 || face>5 || turn<0 || turn>2) return;
         s.run(() -> {
+            s.sensorAfter=now()+130;
             List<byte[]> frames=s.out.move(face,turn,timeMs);
             if (s.streaming()) {
                 for (byte[] frame:frames) {
@@ -253,7 +272,9 @@ final class Virtual {
         AdvertiseCallback advert;
         boolean subscribed, auxSubscribed, waitReset, resetReadback, closing, namedBroadcast;
         boolean warming, paced, hold, queried, retryWait;
-        long sendAfter;
+        long sendAfter,sensorAfter;
+        byte[] sensor;
+        boolean sensorPaused;
         int burst;
         int epoch, mtu=23;
         long lastQuery=-1000;
@@ -383,6 +404,7 @@ final class Virtual {
             byte[] payload=new byte[qiyi ? 6 : 9];
             for (int i=0;i<6;i++) payload[payload.length-1-i]=id[i];
             if (qiyi) {
+                if(named && split) response.setIncludeDeviceName(true);
                 data.addServiceUuid(new ParcelUuid(layout.service));
                 response.addManufacturerData(0x0504,payload);
             } else if (my22() && split && named) {
@@ -421,7 +443,7 @@ final class Virtual {
                         if (advert!=this) return;
                         advert=null;
                         if (code==ADVERTISE_FAILED_DATA_TOO_LARGE && named) {
-                            if (my22() && !split) advertise(true,true);
+                            if (!split && (my22() || qiyi)) advertise(true,true);
                             else advertise(false);
                             return;
                         }
@@ -483,6 +505,8 @@ final class Virtual {
             subscribed=waitReset=resetReadback=false;
             warming=paced=queried=retryWait=false;
             callbackErrors=0;
+            sensorPaused=false;
+            if(disconnect)sensor=null;
             sendAfter=0;
             burst=0;
             turns.clear();
@@ -684,6 +708,7 @@ final class Virtual {
 
         void subscribe() {
             subscribed=true;
+            sensorAfter=now()+1200;
             listener.onEvent("SUBSCRIBE");
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
@@ -834,6 +859,10 @@ final class Virtual {
             } else {
                 ok=notifyChar.setValue(f) && server.notifyCharacteristicChanged(peer,notifyChar,false);
             }
+            if (!ok && f==sensor) {
+                queue.remove();sensor=null;sensorPaused=true;listener.onEvent("POSE_PAUSED");
+                pump();return;
+            }
             if (!ok) {
                 if (retrying!=f) { retrying=f; retries=0; }
                 listener.onEvent("TX_REJECT");
@@ -850,7 +879,7 @@ final class Virtual {
                 return;
             }
             retrying=null;
-            if (gan3()) sendAfter=now()+20;
+            if (gan3() && f!=sensor) sendAfter=now()+20;
             inFlight=queue.remove();
             flightEpoch=epoch;
             if (wcu()) later(2500,() -> {
@@ -858,6 +887,9 @@ final class Virtual {
             });
             later(wcu()?6000:2500,() -> {
                 if (inFlight!=f || closing) return;
+                // Clearing inFlight here would risk acknowledging a later move
+                // with the missing callback. Close only the destination link.
+                if(f==sensor)listener.onEvent("POSE_TIMEOUT");
                 listener.onEvent("TX_TIMEOUT");
                 txFailure();
             });
@@ -870,9 +902,16 @@ final class Virtual {
         @Override public void onNotificationSent(BluetoothDevice d,int status) {
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
+                boolean orientation=inFlight==sensor;
+                if(orientation)sensor=null;
                 boolean turn=turns.remove(inFlight)!=null;
                 inFlight=null;
                 if (flightEpoch!=epoch) { pump(); return; }
+                if(orientation) {
+                    if(status!=GATT_SUCCESS) {sensorPaused=true;listener.onEvent("POSE_PAUSED");}
+                    else listener.onEvent("POSE_TX");
+                    pump();return;
+                }
                 if (status!=GATT_SUCCESS) {
                     listener.onEvent("TX_CALLBACK_"+(status&65535));
                     if (!wcu() || ++callbackErrors>=3) { txFailure(); return; }

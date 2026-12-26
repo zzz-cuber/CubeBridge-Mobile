@@ -23,7 +23,21 @@ final class OutputCodec {
     private boolean sentInfo, sentPower, ready;
     private String qyEcho;
     private long qySent;
-    private boolean moved;
+    private boolean moved,poseBlocked;
+    private int poseSeq;
+    private long poseStart=-1;
+    // Best-effort orientation only. Never advance the move serial or alter move history.
+    byte[] pose(Attitude a,long now) {
+        if (a==null || pocket || !ready || poseBlocked) return null;
+        if (qiyi) {
+            if (poseStart<0) poseStart=now;
+            long ticks=Math.max(0,now-poseStart)*8/5;
+            byte[] sample=Wire.qySensor(a.qiyiFrame(poseSeq,ticks,level));
+            poseSeq=(poseSeq+1)%100;
+            return sample;
+        }
+        return codec.encrypt(gan ? a.ganFrame() : a.moyuFrame());
+    }
 
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
@@ -43,7 +57,8 @@ final class OutputCodec {
 
     // A reconnect starts its own history. No stale notifications are replayed.
     void newSession() {
-        sentInfo = sentPower = ready = moved = false;
+        sentInfo = sentPower = ready = moved = poseBlocked = false;
+        poseSeq=0;poseStart=-1;
         forgetHistory();
     }
 
@@ -366,6 +381,7 @@ final class OutputCodec {
                     r.historyFallback=pocket;
                     r.data.add(moyuMoves((serial-end)&255, 6)); break;
                 case 0xac:
+                    if(!pocket)poseBlocked=count!=1;
                     byte[] gyro = new byte[20]; gyro[0] = (byte)op;
                     r.data.add(codec.encrypt(gyro)); break;
                 default: r.ignored = true;
