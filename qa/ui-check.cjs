@@ -44,7 +44,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.19/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.20/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -91,7 +91,10 @@ assert.equal(await fast.getAttribute('aria-pressed'),'false');
 assert(!await perf.isVisible());
 await fast.tap();assert.deepEqual(await lastCommand(),['speed','fast']);
 await paint({fast:true});assert.equal(await fast.getAttribute('aria-pressed'),'true');
-assert.match(await page.locator('#speedHint').innerText(),/排队.*合发.*转动优先.*姿态.*最新.*漏步/);
+assert.match(await page.locator('#speedHint').innerText(),/魔方星球.*每 90° 单独发送.*优先.*姿态.*最新/);
+await paint({brand:'gan',app:'moyu',fast:true});
+assert.match(await page.locator('#speedHint').innerText(),/排队.*合发.*最多 3 步.*转动优先.*姿态.*最新.*漏步/);
+await paint({fast:true});
 await snap('speed-choice');
 await paint({app:'moyu',fast:true});assert(!await fast.isVisible());assert(await fast.isDisabled());
 await page.evaluate(()=>document.getElementById('speedNormal').click());
@@ -221,6 +224,40 @@ await g2mBlocked();
   assert.match(await page.locator('#outInfo').innerText(),/8 条转动通知.*0 条有效指令.*3 条/);
   assert(!await syncSc.isVisible());
   await snap('sc-check');
+  const rescue=page.locator('#rescueGan');
+  assert(!await rescue.isVisible());
+  const unrecognized={...carryCheck,rescueTicket:'9-2-1',namedAdv:true,queued:0};
+  for(const brand of ['qiyi','moyu']){
+    const source=brand==='moyu'?{protocol:'魔域 MY32',selected:{name:'WCU_MY32_1234',tail:'1234'}}:{};
+    await paint({...unrecognized,brand,...source});
+    assert(await rescue.isVisible());assert(await rescue.isEnabled());
+    assert((await rescue.boundingBox()).height>=44);
+    assert.match(await page.locator('#how').innerText(),/重开并核对/);
+    assert.doesNotMatch(await page.locator('#packetTotals').innerText(),/合并/);
+    assert.match(await page.locator('#packetTotals').innerText(),/单独发送/);
+    await rescue.tap();assert.deepEqual(await lastCommand(),['rescueGan','9-2-1']);
+    await snap('gan-retry-'+brand);
+  }
+  await paint({...unrecognized,queued:1});assert(await rescue.isDisabled());
+  for(const diff of [{order:2},{stage:'ADVERTISING'},{rescueTicket:''},{app:'moyu'},{namedAdv:false},{ganBound:true},
+    {ganCommands:1},{ganControls:1},{recovering:true},{approval:true},{writing:true},{solo:true}]){
+    await paint({...unrecognized,...diff});assert(!await rescue.isVisible(),JSON.stringify(diff));
+    assert(await page.evaluate(()=>{const n=commands.length;document.getElementById('rescueGan').click();return n===commands.length;}));
+  }
+  await paint({...scActive,exchange:true});
+  assert.match(await page.locator('#stage').innerText(),/已识别请求/);
+  assert.match(await page.locator('#outInfo').innerText(),/初始图案有系统回执/);
+  await snap('gan-exchange');
+  for(const app of ['gan','moyu']){
+    const slow={...scActive,app,brand:'qiyi',queued:4,ganInvalid:0,myCommands:1};
+    await paint(slow);
+    assert.match(await page.locator('#stage').innerText(),/4 步待发/);
+    assert.match(await page.locator('#how').innerText(),/发送落后/);
+    await paint({...slow,queued:0});
+    assert.doesNotMatch(await page.locator('#how').innerText(),/发送落后/);
+  }
+  await paint({...unrecognized,queued:5});
+  assert.match(await page.locator('#stage').innerText(),/未识别/);
   await paint(scActive);await snap('sc-live');
   assert(!await mode4.isVisible());assert(await syncSc.isEnabled());
   await syncSc.tap();assert.deepEqual(await lastCommand(),['syncGan','9']);

@@ -45,6 +45,7 @@ final class Physical {
         void onBattery(int level);
         void onEvent(String code);
         default void onPose(Attitude pose) {}
+        default void onHistory(int additional) {}
         default boolean checkBeforeResync(){return false;}
         default void onHardware(String model,int flag) {}
         default void onIdentity(String protocol,boolean advertised) {}
@@ -366,6 +367,7 @@ final class Physical {
             if (current != this) return;
             current = null;
             handler.removeCallbacks(this);
+            clearOrder();
             queue.clear();
             if (gatt != null) {
                 priority(false);
@@ -532,8 +534,8 @@ final class Physical {
                 lastQuery=now();
                 endCheck=false;
                 quietRead=true;
-                // Ignore one conflicting same-counter reply on the timing
-                // route, then verify again at rest without dropping turns.
+                // Verify one conflicting advisory read again at rest. Never
+                // accept a conflicting snapshot as the current position.
                 optional=codec.stateRequest(!rechecking && listener.checkBeforeResync());
             }else optional=codec.batteryRequest();
             enqueue(optional);
@@ -599,9 +601,31 @@ final class Physical {
         }
 
         private long aheadDeadline;
+        private boolean awaitingOrder;
+        private final Runnable reorderTimeout=()->{
+            awaitingOrder=false;
+            if(running() && !recovering && codec.reordering())resync("REORDER_TIMEOUT");
+        };
+        private void updateOrder(){
+            if(codec.reordering()){
+                if(!awaitingOrder){
+                    awaitingOrder=true;
+                    listener.onEvent("REORDER_WAIT");
+                    handler.postDelayed(reorderTimeout,InputWindow.WAIT_MS);
+                }
+            }else if(awaitingOrder){
+                clearOrder();
+                listener.onEvent("REORDER_OK");
+            }
+        }
+        private void clearOrder(){
+            if(awaitingOrder)handler.removeCallbacks(reorderTimeout);
+            awaitingOrder=false;
+        }
         // A hole in the move stream is not proof that the radio disconnected.
         // Keep both subscriptions; only an absolute state can resume this stream.
         private void resync(String cause) {
+            clearOrder();
             if (!running() || resetPacket!=null || codec.verifying()) {
                 fail(cause);
                 return;
@@ -648,6 +672,7 @@ final class Physical {
                 return;
             }
             if (batch.mismatch) { resync("STATE_MISMATCH"); return; }
+            updateOrder();
             if (batch.recheck) {
                 rechecking=endCheck=true;
                 listener.onEvent("SNAPSHOT_RECHECK");
@@ -682,6 +707,7 @@ final class Physical {
                     else if (running()) listener.onState(batch.state,codec.battery());
                 }
                 if (running() && batch.battery >= 0) listener.onBattery(batch.battery);
+                if(running() && batch.moves.size()>1) listener.onHistory(batch.moves.size()-1);
                 for (InputCodec.Move move : batch.moves) {
                     if (!running()) return;
                     lastMove = now();
@@ -699,7 +725,7 @@ final class Physical {
         }
 
         private void recover() {
-            if(active!=null || !queue.isEmpty())return;
+            if(codec.reordering() || active!=null || !queue.isEmpty())return;
             if (historyAnchor != codec.anchor()) {
                 historyAnchor = codec.anchor();
                 attempts = 0;

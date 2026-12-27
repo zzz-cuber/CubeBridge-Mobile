@@ -82,7 +82,8 @@ final class GanTwo extends LiveFrames {
         return true;
     }
 
-    void sourceMotion(boolean enabled){realMotion=enabled;}
+    @Override byte[] motionInfo(){return i3?info():null;}
+    @Override void sourceMotion(boolean enabled){realMotion=enabled;}
     byte[] info() {
         // Keep 05 hardware replies distinct from 01 live orientation for both profiles.
         byte[] raw = new byte[20];
@@ -200,6 +201,7 @@ final class GanTwo extends LiveFrames {
                 r.data.add(snapshot());
                 break;
             case 5:
+                r.info=true;
                 r.data.add(info());
                 break;
             case 9:
@@ -210,7 +212,7 @@ final class GanTwo extends LiveFrames {
             case 7:
                 int count = raw[2] & 255;
                 if (count == 0 || count > (op == 6 ? MAX_TIMES : MAX_MOVES)) r.ignored = true;
-                else r.data.add(history(op, raw[1] & 255, count));
+                else {r.history=true;r.data.add(history(op, raw[1] & 255, count));}
                 break;
             case 10:
                 // Request only. Virtual and RelayService require explicit confirmation

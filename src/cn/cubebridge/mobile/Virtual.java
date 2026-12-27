@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+import static cn.cubebridge.mobile.RelayOutbox.Kind;
 import static android.bluetooth.BluetoothGatt.*;
 import static android.bluetooth.BluetoothGattCharacteristic.*;
 
@@ -128,9 +129,11 @@ final class Virtual implements OutputPort {
     public void sourceMotion(boolean enabled){
         Session s=active;
         if(s!=null)s.run(()->{
-            if(s.out instanceof MoyuBridge)((MoyuBridge)s.out).sourceMotion(enabled);
-            if(s.out instanceof GanTwo)((GanTwo)s.out).sourceMotion(enabled);
+            if(s.handshake.hasStartup())s.startGan();
+            s.out.sourceMotion(enabled);
+            s.handshake.sourceMotion(enabled);
             if(!enabled)s.poses.clear();
+            else if(s.streaming() && !s.moving())s.pump();
         });
     }
     public void pose(Attitude value){pose(value,0);}
@@ -139,7 +142,7 @@ final class Virtual implements OutputPort {
         if(s==null)return;
         s.run(()->{
             if(value==null){s.poses.clear();return;}
-            if(!s.hasPose || !s.streaming() || s.warming || s.waitReset ||
+            if(!s.hasPose || !s.subscribed || s.closing || s.hold || s.waitReset ||
                queuedMs<0 || queuedMs>MotionRoute.MAX_AGE)return;
             s.poses.offer(value,now()-queuedMs);
             s.pump();
@@ -152,22 +155,22 @@ final class Virtual implements OutputPort {
         s.run(() -> {
             long received=now();
             // Seal the baseline before the first subscribed move changes it.
-            if(s.gan && s.warming) s.startGan();
-            // A QiYi turn can beat both the client's hello and our 800 ms
-            // fallback. Queue the PRE-turn position first, then the action.
-            if(s.qiyi && s.subscribed && !s.closing && !s.hold && !s.out.ready()){
-                listener.onEvent("QY_EARLY_TURN");
-                s.emit(s.out.initial(received));
+            if(s.subscribed && !s.closing && !s.hold && (!s.out.ready() || s.handshake.hasStartup())){
+                if(s.gan)s.startGan();
+                else {
+                    listener.onEvent(s.qiyi?"QY_EARLY_TURN":"MY32_EARLY_TURN");
+                    s.startPassive();
+                }
             }
             List<byte[]> frames=s.out.move(face,turn,timeMs);
             if (s.streaming()) {
                 s.quietAfter=received+350;
                 s.settled=false;
                 for (int i=0;i<frames.size();i++) {
-                    s.enqueue(frames.get(i),received);
+                    s.enqueue(frames.get(i),Kind.TURN,received);
                     // Preserve a possible solved marker between the two parts
                     // of a half turn. Never hide the end of a solve in history.
-                    if (s.fast && (i+1<frames.size() || s.out.solved())) ++s.group;
+                    if (s.fast && (i+1<frames.size() || s.out.solved())) s.queue.barrier();
                 }
                 s.out.movePublished(now());
                 if (s.gan) s.settle();
@@ -185,7 +188,10 @@ final class Virtual implements OutputPort {
         s.poses.clear();
         s.settleAt=0;
         // The outstanding operation must complete before the new baseline.
+        if(s.queue.pending()>0)listener.onEvent("TURN_QUEUE_RESET");
         s.discardQueue();
+        s.handshake.pause();
+        ++s.baselineRevision;
         s.deferState=s.deferPower=false;
         s.mtuBlocked=s.retrying=null;
         s.retryWait=false;
@@ -196,15 +202,16 @@ final class Virtual implements OutputPort {
         Session s=active;
         if (s==null || value==null) return;
         s.run(() -> {
-            ++s.group;
+            s.queue.barrier();
+            if(s.handshake.hasStartup())s.startGan();
             boolean changed=s.out.state(value,level);
             if (s.hold) {
                 s.hold=false;
                 if (s.subscribed && !s.closing) {
-                    if (s.gan && s.warming) s.startGan();
+                    if (s.handshake.warming) s.startGan();
                     else {
-                        if (!s.out.ready()) s.emit(s.out.initial(now()));
-                        else s.emit(s.out.snapshot());
+                        if (!s.out.ready()) s.startPassive();
+                        else s.enqueue(s.out.snapshot(),Kind.BASE,-1);
                         s.drainEarly();
                     }
                 }
@@ -252,8 +259,9 @@ final class Virtual implements OutputPort {
             // QiYi already gets the current level on each move and read.
             // Do not inject a synthetic position in a timed solve for a
             // battery poll alone, including while a move is in flight.
+            if(s.handshake.hasStartup())s.startGan();
             if (!s.out.setBattery(level) || !s.streaming() || s.qiyiTiming) return;
-            ++s.group;
+            s.queue.barrier();
             if (s.moving()) {
                 s.deferPower=true;
                 s.deferExtras();
@@ -294,23 +302,10 @@ final class Virtual implements OutputPort {
         return c;
     }
 
-    // A negative queuedAt marks a response or status. Only consecutive
-    // turns in the same group may be represented by the newest packet.
-    private static final class Queued {
-        final byte[] bytes;
-        final int group;
-        final long queuedAt;
-        Queued(byte[] bytes,int group,long queuedAt) {
-            this.bytes=bytes;
-            this.group=group;
-            this.queuedAt=queuedAt;
-        }
-    }
-
     private final class Session extends BluetoothGattServerCallback {
         final boolean qiyi, qiyiTiming, gan, gan4, compact;
         LiveFrames out;
-        final GanBridge bridge=new GanBridge();
+        final ThreeHandshake handshake;
         AdvertisingSetCallback setCallback;
         AdvertisingSet currentSet;
         byte[] updating;
@@ -323,10 +318,9 @@ final class Virtual implements OutputPort {
         final Map<UUID,byte[]> readValues=new HashMap<>(), descriptions=new HashMap<>();
         final Map<BluetoothDevice,Integer> mtus=new HashMap<>();
         final ArrayDeque<byte[]> beforeSubscribe=new ArrayDeque<>();
-        final ArrayDeque<Queued> queue=new ArrayDeque<>();
+        final RelayOutbox queue;
         final boolean fast=listener.fastMode();
-        final int batchLimit;
-        int group,pendingTurns;
+        RelayOutbox.Send flight;
         long sentTurnAt=-1,quietAfter;
         boolean deferState,deferPower,extraTimer,settled;
         BluetoothGattServer server;
@@ -336,8 +330,10 @@ final class Virtual implements OutputPort {
         BluetoothGattCharacteristic notifyChar;
         AdvertiseCallback advert;
         boolean subscribed, auxSubscribed, waitReset, resetReadback, closing, namedBroadcast;
-        boolean warming, paced, hold, queried, retryWait;
+        boolean paced, hold, retryWait;
         long sendAfter,sensorAfter,submittedAt;
+        boolean watching,slowReported;
+        int baselineRevision,inFlightRevision;
         byte[] sensor;
         final PoseLane poses=new PoseLane();
         final boolean hasPose;
@@ -358,11 +354,8 @@ final class Virtual implements OutputPort {
             hasPose=MotionRoute.supports(app,profile);
             poses.reset();
             compact=!(gan || qiyi || "A".equals(profile));
-            // GAN Gen2 has 7 slots incl. live, MY32 has 5. Keep a spare.
-            // Timing clients can count only the current QiYi action. Preserve
-            // every quarter turn even when the previous Android callback is late.
-            // Earlier actions are optional and never substitute for this FIFO.
-            batchLimit=fast && !gan4 && !qiyi ? (gan ? 6 : 4) : 1;
+            handshake=new ThreeHandshake(gan,wcu(),listener);
+            queue=new RelayOutbox(wcu(),fast);
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
             out=Frames.output(app,profile,id,initial,battery,qiyi && !qiyiTiming);
@@ -641,12 +634,12 @@ final class Virtual implements OutputPort {
         void resetLink(boolean disconnect) {
             ++epoch;
             subscribed=waitReset=resetReadback=false;
-            warming=paced=queried=retryWait=false;
-            bridge.reset();
+            paced=retryWait=false;
+            handshake.reset();
             callbackErrors=0;
             poses.reset();
             if(disconnect)sensor=null;
-            sendAfter=0;
+            sensorAfter=sendAfter=0;
             settleAt=0;settleTimer=false;
             sentTurnAt=-1;
             quietAfter=0;
@@ -660,7 +653,7 @@ final class Virtual implements OutputPort {
                 if(bound){out=GanBridge.withIdentity(out,id);bound=false;}
                 peer=prospective=null;
                 mtu=23;
-                inFlight=null;
+                inFlight=null;flight=null;
                 auxSubscribed=closing=false;
             }
         }
@@ -761,7 +754,7 @@ final class Virtual implements OutputPort {
                 UUID u=c.getUuid();
                 byte[] data=(gan || compact) && u.equals(layout.notify) ?
                         (hold ? null : out.snapshot()) : readValues.get(u);
-                if (data!=null && d.equals(peer)) ++group;
+                if (data!=null && d.equals(peer)) queue.barrier();
                 read(d,req,off,data);
             });
         }
@@ -841,6 +834,7 @@ final class Virtual implements OutputPort {
 
         void subscribe() {
             subscribed=true;
+            handshake.subscribe();
             sensorAfter=now()+180;
             listener.onEvent("MTU_"+mtu);
             listener.onEvent("SUBSCRIBE");
@@ -848,40 +842,54 @@ final class Virtual implements OutputPort {
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
             if (gan) {
                 // Wake on a query or a turn. The timer only serves passive clients.
-                warming=true;
-                if (!beforeSubscribe.isEmpty()) startGan();
-                laterEpoch(140,this::startGan);
+                if (!beforeSubscribe.isEmpty()) openGan();
+                laterEpoch(ThreeHandshake.GAN_GRACE_MS,this::startGan);
                 laterEpoch(1090,() -> repeatGanState(3));
                 return;
             }
             if (hold) return;
             drainEarly();
             if (!closing) laterEpoch(qiyi?800:750,() -> {
-                if (subscribed && !out.ready() && !closing && !hold) emit(out.initial(now()));
+                if (subscribed && !out.ready() && !closing && !hold) startPassive();
             });
         }
 
         // The first valid query must be answered before unsolicited startup
         // traffic. Reuse identical replies instead of sending each one twice.
-        void startGan() {
-            if (!warming || !subscribed || closing || hold) return;
-            warming=false;
-            bridge.begin(out,now());
+        void openGan() {
+            if (!handshake.warming || !subscribed || closing || hold) return;
+            handshake.beginGan(out,now());
             drainEarly();
-            List<byte[]> remaining=bridge.remaining();
+        }
+
+        // Reply to each command as it arrives. Leave unsolicited packets
+        // unqueued until the very short grace expires or the first mutation.
+        // This also deduplicates a burst AFTER the CCCD write, even on a busy
+        // GATT channel where the first response is still in flight.
+        void startGan() {
+            openGan();
+            if(!subscribed || closing || hold)return;
+            List<byte[]> remaining=handshake.remaining();
             if(!closing && remaining!=null)emit(remaining);
         }
 
+        void startPassive() {
+            boolean info=wcu() && ((MoyuBridge)out).needsInfo();
+            List<byte[]> frames=out.initial(now());
+            handshake.startupFrames(frames,info);
+            emit(frames);
+        }
+
         void repeatGanState(int tries) {
-            if (!streaming() || queried || settled || waitReset) return;
-            if (!bridge.sent || pendingTurns>2 || queue.size()>3 || retryWait) {
+            if (!streaming() || handshake.queried || settled || waitReset) return;
+            if (!handshake.baseline || queue.pending()>2 || queue.size()>3 || retryWait) {
                 if (tries>0) laterEpoch(200,() -> repeatGanState(tries-1));
                 return;
             }
             // A client that missed the initial snapshot cannot consume a
             // continuous burst. Never replay turns. Queue one current state.
             listener.onEvent("GAN_BASELINE");
-            ++group;
+            queue.barrier();
             emit(out.snapshot());
         }
 
@@ -892,7 +900,7 @@ final class Virtual implements OutputPort {
         // Only redundant snapshots and unsolicited battery changes can wait.
         // Requests from the peer, a changed state, and reset readbacks remain FIFO.
         boolean moving() {
-            return (fast || qiyi) && (now()<quietAfter || pendingTurns!=0 || sentTurnAt>=0);
+            return ((fast || qiyi) && now()<quietAfter) || queue.pending()!=0 || sentTurnAt>=0;
         }
         void deferExtras() {
             if(extraTimer)return;
@@ -946,7 +954,7 @@ final class Virtual implements OutputPort {
             listener.onEvent(poses.paused()?"POSE_PAUSED":"POSE_BACKOFF");
         }
         void sendPoseIfDue(){
-            if(!hasPose || !streaming() || warming || waitReset || callbackErrors!=0)return;
+            if(!hasPose || !streaming() || handshake.warming || waitReset || callbackErrors!=0)return;
             long t=now();
             long wait=poses.delay(t,Math.max(sensorAfter,sendAfter));
             if(wait<0)return;
@@ -962,7 +970,7 @@ final class Virtual implements OutputPort {
             sensor=f;
             // Queue is empty and the characteristic is free. The sender below
             // submits now or drops this optional sample on Android rejection.
-            emit(f);
+            enqueue(f,Kind.POSE,-1);
         }
 
         void receive(byte[] frame) {
@@ -973,18 +981,18 @@ final class Virtual implements OutputPort {
                 for (byte[] old : beforeSubscribe) if (Arrays.equals(old,frame)) return;
                 if (beforeSubscribe.size()>=16) { listener.onEvent("HOLD_FULL"); return; }
             }
-            if (subscribed && warming && !hold) {
+            if (subscribed && handshake.warming && !hold) {
                 beforeSubscribe.add(frame);
-                startGan();
+                openGan();
             } else if (subscribed && !hold) process(frame,false);
             else if (beforeSubscribe.size()<16) beforeSubscribe.add(frame);
             else { listener.onEvent("QUEUE_FULL"); disconnect("订阅前指令过多，请重新连接"); }
         }
 
         void process(byte[] frame,boolean early) {
-            ++group; // A command can also be ACK-only, with no reply in the FIFO.
+            queue.barrier(); // A command can also be ACK-only, with no reply in the FIFO.
             OutputCodec.Reply reply=out.command(frame,now());
-            if (reply.ignored) { listener.onEvent("RX_INVALID"); return; }
+            if (reply.ignored) { listener.onEvent("RX_INVALID");handshake.unknown();return; }
             if (reply.passive) {
                 listener.onEvent(gan?"GAN_CONTROL":"QY_ACK");
                 if (qiyi && reply.turnAck) listener.onEvent("QY_TURN_ACK");
@@ -995,18 +1003,7 @@ final class Virtual implements OutputPort {
                 poses.enable(reply.sensor!=0);
                 listener.onEvent(reply.sensor==0?"TARGET_POSE_OFF":"TARGET_POSE_ON");
             }
-            if (wcu()) {
-                listener.onEvent("MY32_REQUEST");
-                if (reply.stateQuery) listener.onEvent("MY32_STATE_QUERY");
-                else if (reply.query) listener.onEvent("MY32_POWER_QUERY");
-            }
-            if (gan) {
-                listener.onEvent("GAN_REQUEST");
-                if (reply.stateQuery) {
-                    queried=true;
-                    listener.onEvent("GAN_STATE_QUERY");
-                }
-            }
+            handshake.reply(reply);
             if (reply.close) {
                 listener.onEvent("PEER_REQUEST_CLOSE");
                 disconnect("平板请求断开");
@@ -1016,8 +1013,7 @@ final class Virtual implements OutputPort {
                 if(reply.stateQuery || qiyi)deferState=false;
                 if(!reply.stateQuery)deferPower=false;
             }
-            if(gan)bridge.answer(reply);
-            emit(reply.data);
+            for(byte[] data:reply.data)enqueue(data,handshake.kind(data,reply),-1);
             if (closing) return;
             if (reply.reset) {
                 if (early || !out.ready()) { listener.onEvent("RX_INVALID"); return; }
@@ -1038,29 +1034,34 @@ final class Virtual implements OutputPort {
             for (byte[] f:frames) emit(f);
         }
         void discardQueue() {
+            boolean queued=queue.pending()!=0;
             queue.clear();
-            ++group;
-            if(pendingTurns>0) {
-                pendingTurns=0;
-                listener.onTraffic(0,0,-1,-1);
-            }
+            if(queued)listener.onTraffic(0,0,-1,-1);
         }
-        void emit(byte[] f) { enqueue(f,-1); }
-        void enqueue(byte[] f,long queuedAt) {
+        void emit(byte[] frame){enqueue(frame,handshake.kind(frame,null),-1);}
+        void enqueue(byte[] frame,Kind kind,long queuedAt) {
             if (!subscribed || closing) return;
             if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
-            // Allow a bounded burst of separate QiYi actions without relaxing
-            // the 48-frame limit for control traffic. A slow link stays visible.
-            if (qiyi && queuedAt>=0 && pendingTurns==3)listener.onEvent("QY_BACKLOG");
-            int limit=wcu()?128:qiyi?256:48;
-            if (queue.size()>=limit || (qiyi && queuedAt<0 && queue.size()-pendingTurns>=48)) {
+            if (kind==Kind.TURN && queue.pending()==3)listener.onEvent(qiyi?"QY_BACKLOG":gan?"GAN_BACKLOG":"MY32_BACKLOG");
+            if ((wcu() && queue.size()>=128) || !queue.add(frame,kind,queuedAt)) {
                 listener.onEvent("QUEUE_FULL");
                 disconnect("平板接收速度不足，重新连接后同步当前状态");
                 return;
             }
-            queue.add(new Queued(f,group,queuedAt));
-            if(queuedAt>=0)listener.onTraffic(++pendingTurns,0,-1,-1);
+            if(kind==Kind.INFO || kind==Kind.CAPABILITY)handshake.infoQueued();
+            if(kind==Kind.TURN)listener.onTraffic(queue.pending(),0,-1,-1);
             pump();
+        }
+        // The source may send its first orientation long after the device-info
+        // exchange. Advertise that change ONCE, in order, before forwarding a
+        // fresh sample. Never send an unsolicited state as a gyro update.
+        boolean refreshMotionInfo(){
+            if(!hasPose || waitReset || !streaming() || handshake.hasStartup() || !handshake.needsMotionInfo())return false;
+            byte[] info=out.motionInfo();
+            if(info==null)return false;
+            listener.onEvent("MOTION_INFO_UPDATE");
+            enqueue(info,Kind.CAPABILITY,-1);
+            return true;
         }
 
         // Only one outstanding notification. Android's onNotificationSent is
@@ -1071,7 +1072,7 @@ final class Virtual implements OutputPort {
             if(queue.isEmpty()){
                 // A delayed final baseline belongs ahead of any optional sample.
                 if(settleAt!=0 && now()>=settleAt && finishBurst())return;
-                sendPoseIfDue();
+                if(!refreshMotionInfo())sendPoseIfDue();
                 return;
             }
             long delay=sendAfter-now();
@@ -1082,31 +1083,20 @@ final class Virtual implements OutputPort {
                 }
                 return;
             }
-            final Queued head=queue.peek();
-            int size=head.queuedAt<0 ? 0 : 1;
-            byte[] candidate=head.bytes;
-            if(size==1 && batchLimit>1 && callbackErrors==0 && pendingTurns>1) {
-                // No coalescing delay. Never take anything out of the FIFO until
-                // Android accepts this exact window. A retry keeps the same head.
-                int n=0;
-                for(Queued item:queue) {
-                    if(item.queuedAt<0 || item.group!=head.group)break;
-                    candidate=item.bytes;
-                    if(++n==batchLimit)break;
-                }
-                size=n;
-            }
-            final byte[] f=candidate;
+            RelayOutbox.Send submission=queue.peek(callbackErrors==0);
+            RelayOutbox.Item head=submission.head;
+            int size=submission.turns;
+            final byte[] f=submission.last.data;
             if (mtu<f.length+3) {
                 // QiYi has no application-level fragments. Never truncate a 48-
                 // or 96-byte packet to the ATT default payload of 20 bytes.
-                if (mtuBlocked!=head.bytes) {
-                    mtuBlocked=head.bytes;
+                if (mtuBlocked!=head.data) {
+                    mtuBlocked=head.data;
                     listener.onEvent("MTU_SMALL");
                     // Slow scanners sometimes subscribe before negotiation finishes.
                     // Wait for a full-size window without truncating any value.
                     laterEpoch(qiyi?4000:1500,() -> {
-                        if (mtuBlocked==head.bytes && mtu<f.length+3)
+                        if (mtuBlocked==head.data && mtu<f.length+3)
                             disconnect("平板协商的 MTU 不足，本帧至少需要 "+(f.length+3));
                     });
                 }
@@ -1123,12 +1113,12 @@ final class Virtual implements OutputPort {
                 ok=notifyChar.setValue(f) && server.notifyCharacteristicChanged(peer,notifyChar,false);
             }
             if (!ok && f==sensor) {
-                queue.remove();sensor=null;
+                queue.commit(submission);sensor=null;
                 poseFailed();
                 pump();return;
             }
             if (!ok) {
-                if (retrying!=head.bytes) { retrying=head.bytes; retries=0; }
+                if (retrying!=head.data) { retrying=head.data; retries=0; }
                 listener.onEvent("TX_REJECT");
                 if (++retries>(wcu()?11:5)) { txFailure(); return; }
                 // Enqueuing more turns or a new MTU must not advance this retry.
@@ -1136,35 +1126,54 @@ final class Virtual implements OutputPort {
                 retryWait=true;
                 int backoff=wcu()?Math.min(240,40 << Math.min(3,retries-1)):40;
                 laterEpoch(backoff,() -> {
-                    if (retrying!=head.bytes) return;
+                    if (retrying!=head.data) return;
                     retryWait=false;
                     pump();
                 });
                 return;
             }
             retrying=null;
-            if (gan && f!=sensor) sendAfter=now()+20;
-            for(int i=0;i<Math.max(1,size);i++)queue.remove();
+            if (gan && f!=sensor) sendAfter=now()+(size>0 && fast ? 8 : 20);
+            queue.commit(submission);
+            flight=submission;
             inFlight=f;
             submittedAt=submit;
             flightEpoch=epoch;
+            inFlightRevision=baselineRevision;
             sentTurnAt=size>0 ? submit : -1;
             if(size>0){
-                pendingTurns-=size;
-                listener.onTraffic(pendingTurns,size,submit-head.queuedAt,-1);
+                listener.onTraffic(queue.pending(),size,submit-head.at,-1);
             }
-            if (wcu()) later(2500,() -> {
-                if (inFlight==f && !closing) listener.onEvent("TX_SLOW");
-            });
-            later(wcu()?6000:2500,() -> {
-                if (inFlight!=f || closing) return;
-                // Clearing inFlight here would risk acknowledging a later move
-                // with the missing callback. Close only the destination link.
-                if(flightEpoch!=epoch)listener.onEvent("PREVIOUS_TX_TIMEOUT");
-                else if(f==sensor)listener.onEvent("POSE_TIMEOUT");
-                listener.onEvent("TX_TIMEOUT");
-                txFailure();
-            });
+            slowReported=false;
+            if(!watching){
+                watching=true;
+                later(2500,this::watchReply);
+            }
+        }
+
+        // One timer per active session. In a long solve this used to retain
+        // several seconds' worth of completed sends and payloads on the looper.
+        // A later submit can only move the deadline forward. Re-read the live
+        // slot each time (including a new subscription on the same server).
+        void watchReply(){
+            if(flight==null || closing){watching=false;return;}
+            long elapsed=now()-submittedAt;
+            if(wcu() && elapsed>=2500 && !slowReported){
+                slowReported=true;
+                listener.onEvent("TX_SLOW");
+            }
+            long limit=wcu() && slowReported?6000:2500;
+            if(elapsed<limit){
+                later(limit-elapsed,this::watchReply);
+                return;
+            }
+            watching=false;
+            // Do not free the outstanding operation while its callback could
+            // still acknowledge a later turn. Close only the destination link.
+            if(flightEpoch!=epoch)listener.onEvent("PREVIOUS_TX_TIMEOUT");
+            else if(inFlight==sensor)listener.onEvent("POSE_TIMEOUT");
+            listener.onEvent("TX_TIMEOUT");
+            txFailure();
         }
 
         void txFailure() {
@@ -1175,7 +1184,8 @@ final class Virtual implements OutputPort {
             final long callback=now();
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
-                byte[] completed=inFlight;
+                Kind completed=flight.last.kind;
+                flight=null;
                 boolean orientation=inFlight==sensor;
                 if(orientation)sensor=null;
                 long submitted=sentTurnAt;
@@ -1183,8 +1193,8 @@ final class Virtual implements OutputPort {
                 boolean turn=submitted>=0;
                 inFlight=null;
                 if (flightEpoch!=epoch) { pump(); return; }
-                if (turn) listener.onTraffic(pendingTurns,0,-1,Math.max(0,callback-submitted));
-                poses.timing(Math.max(0,callback-submittedAt),pendingTurns>=2 || status!=GATT_SUCCESS);
+                if (turn) listener.onTraffic(queue.pending(),0,-1,Math.max(0,callback-submitted));
+                poses.timing(Math.max(0,callback-submittedAt),queue.pending()>=2 || status!=GATT_SUCCESS);
                 if(orientation) {
                     if(status!=GATT_SUCCESS)poseFailed();
                     else {poses.success();listener.onEvent("POSE_TX");}
@@ -1200,12 +1210,12 @@ final class Virtual implements OutputPort {
                     // Correct the state AFTER all already queued turns, in FIFO order.
                     if (streaming()) {
                         listener.onEvent("TX_CORRECTION");
-                        emit(out.snapshot());
+                        enqueue(out.snapshot(),Kind.BASE,-1);
                     } else pump();
                     return;
                 }
                 callbackErrors=0;
-                if(gan && bridge.delivered(completed))listener.onEvent("GAN_STATE_TX");
+                if(inFlightRevision==baselineRevision)handshake.delivered(completed);
                 listener.onEvent("TX");
                 if (turn) listener.onEvent("MOVE_TX");
                 pump();

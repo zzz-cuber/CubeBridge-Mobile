@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.19 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.20 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.18)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.20)核对版本和附件。
+
+## beta.20 · 三阶收发与连接重构
+
+z的三次方将三阶的实体转动整理、订阅初始化、发送排队、姿态调度与分阶段诊断分开实现，新增广播复查、只重开魔方星球目标端及乱序和速拧模拟。沿用下列品牌协议适配和署名。二阶继续使用 hjleva 的 G2M Bridge V1.1 及原有反向适配。本版没有引入新的第三方运行库。新增的独立读取测试和公开录制回放仅用于验证，不随 APK 运行。
 
 ## beta.19 · 奇艺计时兼容
 

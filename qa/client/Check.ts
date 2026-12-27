@@ -132,7 +132,7 @@ async function run([brand,model,name,mac,sensor]:string[],stride:number,history:
     // The default QiYi timer sends single actions only. Retain the
     // intentional loss test explicitly on the opt-in history route.
     for(const history of row[0]==='qiyi'?[false,true]:[false])
-    for(const stride of row[1]==='G4'||(row[0]==='qiyi'&&!history)?[1]:[1,row[0]==='moyu'?4:6]){
+    for(const stride of row[1]==='G4'||(row[0]==='qiyi'&&!history)?[1]:row[0]==='moyu'?[1,2,3,4]:[1,6]){
       try { if(!await run(row,stride,history))ok=false; }
       catch(err:any){console.error('ERROR',row[2],String(err.message).slice(0,150));ok=false;}
     }

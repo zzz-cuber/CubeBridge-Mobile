@@ -36,8 +36,7 @@ final class BroadcastDialog {
     private String selectedKey;
     private final Map<String,Long> lastSeen=new HashMap<>();
     private boolean closed,scanning,sending,checking;
-    private String chosenName;
-    private byte[] chosenAddress;
+    private BroadcastReview observation;
     BroadcastDialog(Activity host,RelayService relay,String ticket,Runnable manual){
         this.host=host;this.relay=relay;this.ticket=ticket;this.manual=manual;tablet=ticket==null;
     }
@@ -137,7 +136,7 @@ final class BroadcastDialog {
             else{
                 stopScan();
                 boolean ok=relay.setAddress(ticket,address);
-                Toast.makeText(host,ok?"等中转端显示已更新，再用另一台复查广播。":"广播已变化，未更新。",Toast.LENGTH_SHORT).show();
+                Toast.makeText(host,ok?"正在更新。请等协助设备自动复查，再回魔方星球。":"广播已变化，未更新。",Toast.LENGTH_SHORT).show();
                 close();
             }
         });
@@ -180,7 +179,13 @@ final class BroadcastDialog {
                     .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY).setTimeout(8000).build();
                 sending=true;
                 sender.startAdvertising(config,data,advert);
-                ui.postDelayed(()->{if(sending){stopSend();status.setText("回传结束。请先在手机上确认，显示已更新后点「复查广播」。");}},8200);
+                ui.postDelayed(()->{
+                    if(!sending)return;
+                    stopSend();
+                    if(!active()){close();return;}
+                    rows.removeAllViews();
+                    startReview(name,address);
+                },8200);
             }catch(RuntimeException ex){sendFailure();}
         });
         ui.postDelayed(new Runnable(){public void run(){
@@ -193,16 +198,19 @@ final class BroadcastDialog {
     // A fresh foreground scan, after the phone has reported an advertising update.
     // No address, scan result or matching tag goes into logs or preferences.
     private void startReview(String name,byte[] address){
-        chosenAddress=address.clone();chosenName=name;
+        observation=new BroadcastReview(name,address);
         instruction.setText("复查 "+name+" 的广播");
-        status.setText("正在复查名称、地址和广播标识，请暂时不要连接魔方星球…");
+        status.setText("请在中转端核对尾号并确认。正在复查新广播、安卓记住的名称和对应服务，暂不连接魔方星球…");
         checking=true;
         start=SystemClock.elapsedRealtimeNanos();
         try{
             ScanFilter filter=new ScanFilter.Builder().setManufacturerData(BroadcastMatch.COMPANY,new byte[]{0,0,0}).build();
-            scanner.startScan(Collections.singletonList(filter),new ScanSettings.Builder()
+            // Some controllers report the primary advertisement and service
+            // UUID separately. Listen for either, then require the same peer.
+            ScanFilter serviceFilter=new ScanFilter.Builder().setServiceUuid(new ParcelUuid(observation.service)).build();
+            scanner.startScan(Arrays.asList(filter,serviceFilter),new ScanSettings.Builder()
                     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),review);
-            ui.postDelayed(()->finishReview("没有看到三项一致的新广播。可能是地址变化、手机尚未更新或信号较弱。请保持亮屏，重新开启手机广播后再核对。"),12000);
+            ui.postDelayed(()->{if(checking)finishReview(observation.result());},15000);
         }catch(RuntimeException e){finishReview("复查不可用。请确认附近设备权限和蓝牙状态。");}
     }
     private void reviewResult(ScanResult result){
@@ -211,10 +219,12 @@ final class BroadcastDialog {
                 !BroadcastMatch.fresh(start,result.getTimestampNanos(),SystemClock.elapsedRealtimeNanos()))return;
         ScanRecord r=result.getScanRecord();
         try{
-            if(BroadcastMatch.readback(chosenName,chosenAddress,r.getDeviceName(),
+            List<ParcelUuid> services=r.getServiceUuids();
+            boolean profile=services!=null && services.contains(new ParcelUuid(observation.service));
+            if(observation.observe(r.getDeviceName(),result.getDevice().getName(),
                     GanBridge.localAddress(result.getDevice().getAddress()),
-                    r.getManufacturerSpecificData(BroadcastMatch.COMPANY)))
-                finishReview("复查一致。请关闭此页，在魔方星球刷新列表，连接后到练习页试拧。复查仅确认广播，跟转请看练习页。");
+                    r.getManufacturerSpecificData(BroadcastMatch.COMPANY),profile))
+                finishReview(observation.result());
         }catch(RuntimeException e){finishReview("无法读取广播，请检查附近设备权限。");}
     }
     private final ScanCallback review=new ScanCallback(){
@@ -224,13 +234,13 @@ final class BroadcastDialog {
     };
     private void finishReview(String message){
         if(!checking)return;
-        checking=false;chosenName=null;chosenAddress=null;
+        checking=false;observation=null;
         try{scanner.stopScan(review);}catch(RuntimeException ignored){}
         if(!closed)status.setText(message);
     }
     private final AdvertiseCallback advert=new AdvertiseCallback(){
         @Override public void onStartSuccess(AdvertiseSettings settings){
-            ui.post(()->{if(!sending){stopSend();return;}status.setText("正在回传 8 秒。请在手机核对尾号并确认。");});
+            ui.post(()->{if(!sending){stopSend();return;}status.setText("正在回传 8 秒。请在手机核对尾号并确认，随后会自动复查。");});
         }
         @Override public void onStartFailure(int error){ui.post(()->{if(sending)sendFailure();});}
     };

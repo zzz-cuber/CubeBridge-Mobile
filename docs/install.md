@@ -1,8 +1,8 @@
 # 在安卓手机上安装 CubeBridge Mobile
 
-**魔友测试版 0.2.0-beta.19 · 构建 22**　｜　制作者 **z的三次方**
+**魔友测试版 0.2.0-beta.20 · 构建 23**　｜　制作者 **z的三次方**
 
-**[下载 APK，直接安装](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19.apk)**　·　[下载带说明和源码的完整测试包](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19-test-kit.zip)　·　[查看本版发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.19)
+**[下载 APK，直接安装](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20.apk)**　·　[下载带说明和源码的完整测试包](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20-test-kit.zip)　·　[查看本版发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.20)
 
 > **最快的方法**　用安卓手机的浏览器打开本页，点「下载 APK，直接安装」。下载完成后，在浏览器的下载列表里点文件，进入系统安装界面，再点「安装」或「更新」。
 
@@ -17,8 +17,8 @@
 
 | 下载项 | 怎么用 |
 | --- | --- |
-| [`CubeBridge-Mobile-0.2.0-beta.19.apk`](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19.apk) | **大多数魔友只需要这一个。** 直接在安卓手机上打开，无需解压。 |
-| [`CubeBridge-Mobile-0.2.0-beta.19-test-kit.zip`](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19-test-kit.zip) | 想离线看说明和复测步骤时用。先解压 ZIP，点文件夹中与上面同名的 APK。 |
+| [`CubeBridge-Mobile-0.2.0-beta.20.apk`](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20.apk) | **大多数魔友只需要这一个。** 直接在安卓手机上打开，无需解压。 |
+| [`CubeBridge-Mobile-0.2.0-beta.20-test-kit.zip`](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20-test-kit.zip) | 想离线看说明和复测步骤时用。先解压 ZIP，点文件夹中与上面同名的 APK。 |
 | `Source code (zip)`、`Source code (tar.gz)`、`Code → Download ZIP` | GitHub 提供的源码。装软件请回到上面第一项。 |
 | `SHA256SUMS.txt`、`.html`、`.txt` | 校验值、离线工具或操作说明。看过即可，无需安装。 |
 
@@ -26,20 +26,20 @@
 
 ### 方法一　用手机浏览器下载并打开
 
-1. 在安卓手机浏览器中打开[本版发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.19)，点顶部的 **下载安卓安装包 APK**。也可以展开页面下方的 **Assets**，点文件名以 `.apk` 结尾的那一项。
+1. 在安卓手机浏览器中打开[本版发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.20)，点顶部的 **下载安卓安装包 APK**。也可以展开页面下方的 **Assets**，点文件名以 `.apk` 结尾的那一项。
 2. 微信内置浏览器无法下载时，点右上角 **… → 在浏览器打开**。没有这个选项，可以复制发布页链接，粘贴到手机浏览器的地址栏打开。
-3. 等待下载完成，点通知栏的下载完成提示。也可以在浏览器菜单里打开 **下载管理 / 下载内容**，点 `CubeBridge-Mobile-0.2.0-beta.19.apk`。
-4. 看到 Android 的安装界面后，核对系统显示的应用名为「CubeBridge 测试版」，再点 **安装**。从本项目同签名的 beta.18 升级可直接点 **更新**，不用先卸载。浏览器负责下载和打开文件，最后需要你在系统界面确认。
+3. 等待下载完成，点通知栏的下载完成提示。也可以在浏览器菜单里打开 **下载管理 / 下载内容**，点 `CubeBridge-Mobile-0.2.0-beta.20.apk`。
+4. 看到 Android 的安装界面后，核对系统显示的应用名为「CubeBridge 测试版」，再点 **安装**。从本项目同签名的 beta.18 或 beta.19 升级可直接点 **更新**，不用先卸载。浏览器负责下载和打开文件，最后需要你在系统界面确认。
 
 ### 方法二　用「文件管理」打开已有文件
 
 1. 打开 **文件管理 / 文件**，进入 **下载 / Download**。找不到时搜索 `CubeBridge` 或在「安装包」分类查找。如果浏览器设置了其他下载目录，可以从下载记录查看文件位置。
-2. 拿到 ZIP 时先选 **解压到当前文件夹**，进入解压后的文件夹。只要找到 `CubeBridge-Mobile-0.2.0-beta.19.apk` 就能安装，无需再解压「开发者源码与许可.zip」。
+2. 拿到 ZIP 时先选 **解压到当前文件夹**，进入解压后的文件夹。只要找到 `CubeBridge-Mobile-0.2.0-beta.20.apk` 就能安装，无需再解压「开发者源码与许可.zip」。
 3. 点 APK。若系统询问打开方式，选 **软件包安装程序 / 应用安装器**，再按提示安装。
 
 ### 方法三　从电脑传到手机
 
-1. 在电脑上[下载 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19.apk)。不要在电脑上双击运行。
+1. 在电脑上[下载 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20.apk)。不要在电脑上双击运行。
 2. 用支持数据传输的 USB 线连接并解锁安卓手机。在手机的 USB 通知里选择 **文件传输**，把 APK 复制到手机的 `Download` 文件夹。
 3. 传输完成后，在手机上按方法二打开文件。使用这种方法无需启用 USB 调试。
 
@@ -47,9 +47,9 @@
 
 | 手机上的情况 | 建议做法 |
 | --- | --- |
-| 提示「不允许安装未知应用」 | 先确认文件来自 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.19)。若愿意继续，点系统提示里的「设置」，只为刚才打开 APK 的浏览器或文件管理器开启「允许来自此来源的应用」。返回安装界面，必要时再点一次 APK。完成后可按原路径关掉。 |
+| 提示「不允许安装未知应用」 | 先确认文件来自 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.20)。若愿意继续，点系统提示里的「设置」，只为刚才打开 APK 的浏览器或文件管理器开启「允许来自此来源的应用」。返回安装界面，必要时再点一次 APK。完成后可按原路径关掉。 |
 | 找不到这项设置 | 在系统「设置」里搜索「安装未知应用」或「安装外部来源应用」。常见路径是「应用 → 特殊应用权限 → 安装未知应用」。不同手机名称可能不同。若设备策略禁止安装，请联系设备管理员。 |
-| 下载的文件名以 `.apk.1.1`、`.apk.zip` 结尾，或点开显示乱码 | 从[本页的 APK 直链](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-0.2.0-beta.19.apk)重新下载原文件，等待下载完成。不要靠修改未知文件的后缀来安装。 |
+| 下载的文件名以 `.apk.1.1`、`.apk.zip` 结尾，或点开显示乱码 | 从[本页的 APK 直链](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-0.2.0-beta.20.apk)重新下载原文件，等待下载完成。不要靠修改未知文件的后缀来安装。 |
 | 解析软件包失败、安装包损坏 | 检查系统是否支持 Android 8.0 及以上的 APK，确认下载完整、存储空间充足，再重新下载核对。不能把源码 ZIP 当作 APK 打开。 |
 | 提示签名冲突、无法覆盖、版本过低 | 先在已安装版本的「关于作者、签名与开源许可」核对版本和签名。确认下载来源及是否已有更高版本。请先保留旧版和连接记录，避免误删数据。 |
 | 系统报告文件有害、来源可疑或校验不一致 | 先停止安装，核对来源和文件，不要关闭系统安全检测。 |
@@ -61,6 +61,8 @@
 3. 选择实物并等待「手机广播」亮起。在另一台设备的**原厂 App 内**搜索手机显示的虚拟魔方名称，核对尾号后连接。能搜到就不用手动改蓝牙名。
 4. 进入练习页，慢拧 **R、U、U′、R′**。看中转手机的步数和目标设备的画面是否逐步同步。异常时先保持连接，复制「测试与反馈 → 查看连接摘要」，按[模板](feedback.txt)描述设备和现象，发出前遮住个人信息与完整蓝牙地址。
 
+**奇艺 SC 或魔域转魔方星球时**，如果蓝牙能连，手机能计步，练习页没有反应，先保存摘要。两台安卓设备都装本版，中转端选「改名并核对」或「重开并核对广播」，另一台选择「协助手机核对广播」。确认后再切回魔方星球。[双机操作和常见提示](sc-gan.txt)
+
 **用 GAN 或魔域转奇艺时**，先用默认的「仅当前步」在练习页测试。先对照 24 步，再按奇艺给出的打乱完成一局。若步骤仍不完整，保持连接复制摘要，然后停止转译，点开「奇艺计时」，打开「附带历史步骤」后重连。另一台设备只需打开 Smart Player Pro。[查看开关位置](qiyi-timing.png) · [对照方法](qiyi-timing.txt)
 
 ## 怎么核对文件
@@ -68,15 +70,15 @@
 本版 APK 的 SHA-256 为
 
 ```text
-a1ca8877c15d2f51af43f30326a22de9158779fdb9fa916b5297b347ab8e767a
+643cdc3718687d1fd758602b109231f1e6bf3e3e7ae6112f12fec2a05cd2948b
 ```
 
-还可以[下载离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/CubeBridge-Mobile-apk-check.html)，用支持本地文件的浏览器打开，选择 APK 核对摘要。文件内容在本机处理。每次更新 APK 的文件摘要都会变化，**文件摘要和签名证书指纹是两项不同的信息**。原发布签名证书的 SHA-256 为
+还可以[下载离线核对页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/CubeBridge-Mobile-apk-check.html)，用支持本地文件的浏览器打开，选择 APK 核对摘要。文件内容在本机处理。每次更新 APK 的文件摘要都会变化，**文件摘要和签名证书指纹是两项不同的信息**。原发布签名证书的 SHA-256 为
 
 ```text
 3c5b0e67d4153d125849384a3b8829c05ce40144cf829f579e8903c64fa1beb7
 ```
 
-[回到项目首页](../README.md)　·　[快速上手](quickstart.txt)　·　[核对全部附件](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.19/SHA256SUMS.txt)
+[回到项目首页](../README.md)　·　[快速上手](quickstart.txt)　·　[核对全部附件](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.20/SHA256SUMS.txt)
 
 安卓操作参考　[浏览器下载记录](https://support.google.com/chrome/answer/95759?hl=zh-Hans&co=GENIE.Platform%3DAndroid) · [安装来源权限](https://support.google.com/pixelphone/answer/7391672?hl=zh-Hans) · [通过 USB 传输文件](https://support.google.com/android/answer/9064445?hl=zh-Hans)

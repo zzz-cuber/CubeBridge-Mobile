@@ -15,4 +15,7 @@ abstract class LiveFrames implements Frames {
     abstract OutputCodec.Reply command(byte[] bytes,long now);
     boolean validLength(int n) { return n==20; }
     void movePublished(long now) {}
+    // Optional device capability reports. Only i3 and MY32 have this field.
+    void sourceMotion(boolean enabled) {}
+    byte[] motionInfo(){return null;}
 }

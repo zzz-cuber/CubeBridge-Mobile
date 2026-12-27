@@ -28,7 +28,7 @@ $engineFiles=@('BridgeProtocol','G2mReverse') |
 & "$JdkBin\java.exe" -cp ($jars -join ';') org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -no-jdk -jvm-target 17 -classpath "$AndroidJar;$std;$annotations" -d "$work\engine.jar" $engineFiles
 if($LASTEXITCODE -ne 0){throw 'G2M Kotlin compile failed'}
 $cp="$work\engine.jar;$std"
-$files=@('Wire','Cube','Attitude','InputProfile','InputCodec','Frames','LiveFrames','OutputCodec','QiyiBridge','MoyuBridge','GanBridge','GanTwo','GanFour','LocalCheck') |
+$files=@('Wire','Cube','Attitude','InputProfile','InputCodec','InputWindow','QiyiTurns','GanTurnWindow','Frames','LiveFrames','OutputCodec','QiyiBridge','MoyuBridge','GanBridge','GanTwo','GanFour','LocalCheck') |
   ForEach-Object { Join-Path $source "$_.java" }
 $fixturePath=Join-Path $PSScriptRoot '../../tests/cn/cubebridge/mobile'
 $files+=@((Join-Path $fixturePath 'Pocket.java'),(Join-Path $fixturePath 'TwoInput.java'))

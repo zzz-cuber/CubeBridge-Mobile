@@ -17,5 +17,7 @@ foreach($job in @(@{name='central';file='Physical';test='FakeGatt'},@{name='peri
   if($job.name -eq 'periph'){
     & "$JdkBin\java.exe" -ea -cp $out cn.cubebridge.mobile.MotionSimulation
     if($LASTEXITCODE -ne 0){throw "motion matrix failed"}
+    & "$JdkBin\java.exe" -ea -cp $out cn.cubebridge.mobile.ThreeSimulation
+    if($LASTEXITCODE -ne 0){throw "three-layer receiver simulation failed"}
   }
 }

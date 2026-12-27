@@ -20,6 +20,9 @@ import java.util.*;
 public final class MainActivity extends Activity {
     private RelayService service;
     private BroadcastDialog broadcast;
+    private RelayService checkOwner;
+    private String checkSession="", checkName="";
+    private long checkDeadline;
     private void endCheck(){if(broadcast!=null){broadcast.close();broadcast=null;}}
     private WebView web;
     private boolean bound,loaded,here,asking,local,checkingOffline;
@@ -78,7 +81,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();here=true;nextCheck=0;render();}
-    @Override protected void onPause(){here=false;endCheck();super.onPause();}
+    @Override protected void onPause(){here=false;checkOwner=null;endCheck();super.onPause();}
     @Override protected void onDestroy(){
         endCheck();loaded=here=false;
         if(service!=null)service.unobserve(redraw);
@@ -117,9 +120,64 @@ public final class MainActivity extends Activity {
             v.put("cap",cap).put("permissionHint",permissionHint).put("health",health).put("checkingOffline",checkingOffline);
             String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
             web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
-            if(!isFinishing() && !isDestroyed() && service.claimPrompt(v.optString("session")))
-                compatibility(v);
+            if(!isFinishing() && !isDestroyed()){
+                if(service.claimPrompt(v.optString("session")))compatibility(v);
+                else ganSetup(v);
+            }
         }catch(Exception e){toast("暂时无法更新画面，请回到应用重试。");}
+    }
+    private void awaitCheck(RelayService owner,String session,String name){
+        checkOwner=owner;checkSession=session;checkName=name;
+        checkDeadline=SystemClock.elapsedRealtime()+15000;
+    }
+    private void openCheck(String ticket){
+        if(!here || service==null || !service.addressAllowed(ticket))return;
+        endCheck();
+        checkOwner=null;
+        final RelayService owner=service;
+        broadcast=new BroadcastDialog(this,owner,ticket,()->{
+            if(here && service==owner)addressDialog(ticket);
+        });
+        broadcast.show();
+    }
+    private void ganSetup(JSONObject v){
+        final RelayService owner=service;
+        final String session=v.optString("session"),chosen=suggestion;
+        if(checkOwner!=null){
+            String phase=v.optString("stage");
+            if(owner!=checkOwner || !checkSession.equals(session) || !checkName.equals(chosen) ||
+                    !v.optBoolean("running") || SystemClock.elapsedRealtime()>checkDeadline ||
+                    "SUBSCRIBED".equals(phase) || "CONNECTED".equals(phase) || "ERROR".equals(phase)){
+                checkOwner=null;
+            }else if(!v.optString("ganTicket").isEmpty()){
+                openCheck(v.optString("ganTicket"));return;
+            }
+        }
+        if(v.optBoolean("match") || chosen.isEmpty() || !owner.claimGanPrompt(session,chosen))return;
+        new AlertDialog.Builder(this).setTitle("在魔方星球搜索 "+chosen)
+            .setMessage("魔方星球可能会读取手机蓝牙名。可临时改为 "+chosen+"，停止转译时会尝试恢复。原名只保存在本机。附近设备可见，部分系统也会更改手机设备名。\n\n之前连上却不跟转？选择「改名并核对」，再用另一台安装同版 CubeBridge 的安卓设备协助。核对只对本次广播有效。")
+            .setNegativeButton("保持原名",null)
+            .setNeutralButton("只改名",(d,w)->{
+                if(here && service==owner){nextCheck=0;owner.borrowName(session,chosen);}
+            })
+            .setPositiveButton("改名并核对",(d,w)->{
+                if(here && service==owner && owner.canBorrowName(session,chosen)){
+                    awaitCheck(owner,session,chosen);
+                    nextCheck=0;owner.borrowName(session,chosen);
+                }
+            }).show();
+    }
+    private void retryGanCheck(String ticket){
+        final RelayService owner=service;
+        if(!owner.rescueAllowed(ticket))return;
+        final String chosen=suggestion,session=owner.view().optString("session");
+        new AlertDialog.Builder(this).setTitle("只重开魔方星球这一端？")
+            .setMessage("请停手，先退出魔方星球的练习或对战页，避免自动重连。中转端会断开目标 App，保留实体魔方连接、步数和图案。\n\n准备好另一台装有同版 CubeBridge 的安卓设备。重新广播后会打开核对页，完成后再回魔方星球连接。")
+            .setNegativeButton("取消",null).setPositiveButton("重开并核对",(d,w)->{
+                if(!here || service!=owner)return;
+                if(!owner.rescueGan(ticket)){toast("连接已变化或仍有动作，请停手后再试。");return;}
+                awaitCheck(owner,session,chosen);
+            }).show();
     }
     private void compatibility(JSONObject v) {
         final RelayService owner=service;
@@ -352,14 +410,8 @@ public final class MainActivity extends Activity {
             case "g2mOff":service.gyroTwo(argument,false);break;
             case "clearG2m":service.clearG2m(argument);break;
             case "assistGan":assist(true);break;
-            case "ganAddress":
-                if(service.addressAllowed(argument)){
-                    endCheck();
-                    broadcast=new BroadcastDialog(this,service,argument,()->{
-                        if(here && service!=null)addressDialog(argument);
-                    });
-                    broadcast.show();
-                }break;
+            case "ganAddress":openCheck(argument);break;
+            case "rescueGan":retryGanCheck(argument);break;
             case "scMode":
                 if ("gen2".equals(argument)||"gen4".equals(argument)||"i3".equals(argument)||"auto".equals(argument)){
                     service.scMode(argument);nextCheck=0;render();

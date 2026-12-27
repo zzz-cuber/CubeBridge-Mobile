@@ -78,6 +78,10 @@ public class FakeGatt implements Physical.Listener {
        byte[] old=peripheral.snapshot();
        for(int i=0;i<8;i++)step=peripheral.move(i%6,2,126600+i*100L).get(0);
        g.notify(step);
+       ck(events.contains("REORDER_WAIT") && !events.contains("RESYNC_START") &&
+          !input.reset() && g.active==null,"short gap waits without writes or a reset");
+       Handler.tick(InputWindow.WAIT_MS);
+       ck(events.contains("REORDER_TIMEOUT"),"bounded wait before recovery");
        ck(events.contains("RESYNC_START") && Arrays.equals(g.active,reader.stateRequest())&&!input.reset(),"3x3 gap requests only state");
        g.notify(old);ck(states==1,"stale state after gap rejected");
        answer();g.notify(step);

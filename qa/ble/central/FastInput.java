@@ -191,9 +191,42 @@ final class FastInput extends FakeGatt {
         input.stop();
     }
 
+    private void inputReorder(int sdk,String brand,boolean complete){
+        setup(sdk,brand,3);
+        int span="gan".equals(brand)?8:"moyu".equals(brand)?6:2;
+        LiveFrames device=Frames.create(brand,id,new Cube(),78);
+        device.initial(0);
+        Cube expected=new Cube();
+        byte[] early=null,tail=null;
+        for(int i=0;i<span;i++){
+            expected.move(i%6,0);
+            tail=device.move(i%6,0,50L*(i+1)).get(0);
+            if(i==0)early=tail;
+        }
+        g.notify(tail);
+        Handler.tick(InputWindow.WAIT_MS-1);
+        ck(moves==0 && states==1 && events.contains("REORDER_WAIT") && !input.reset() && g.active==null,
+           "unresolved gap must not publish, write, or accept a reset");
+        if(complete){
+            g.notify(early);Handler.tick(InputWindow.WAIT_MS+1);
+            ck(moves==span && states==1 && events.contains("REORDER_OK") && !events.contains("RESYNC_START")
+               && expected.facelets().equals(displayed.facelets()),"real late prefix and notification order");
+        }else{
+            Handler.tick(1);
+            ck(moves==0 && states==1 && events.contains("REORDER_TIMEOUT") &&
+               Arrays.equals(g.active,reader.stateRequest()),"bounded wait, state-only recovery");
+            g.done();g.notify(device.snapshot());g.notify(tail);
+            ck(states==2 && moves==0 && events.contains("RESYNC_OK") &&
+               expected.facelets().equals(displayed.facelets()),"no made-up moves after expiry");
+        }
+        ck(reconnects==0 && !g.closed,"kept the GATT link");input.stop();
+    }
+
     static void test(int sdk){
         for(String brand:Arrays.asList("gan","moyu","qiyi")){
             new FastInput().burst(sdk,brand,3);
+            new FastInput().inputReorder(sdk,brand,true);
+            new FastInput().inputReorder(sdk,brand,false);
         }
         new FastInput().declined(sdk,3);
         new FastInput().lateAck(sdk,3);

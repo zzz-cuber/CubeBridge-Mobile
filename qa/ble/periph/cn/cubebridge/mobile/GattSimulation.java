@@ -173,11 +173,11 @@ public class GattSimulation implements OutputPort.Listener {
    stop();
  }
  void cancelInitial(){
-   setup("gan","B",true);link();subscribe();Handler.run(80);
+   setup("gan","B",true);link();subscribe();Handler.run(8);
    unsubscribe();Handler.run(3000);
    chk(s.packets.isEmpty(),"no initial after unsubscribe");
-   subscribe();Handler.run(80);drop();Handler.run(3000);chk(s.packets.isEmpty(),"no initial after disconnect");
-   link();subscribe();Handler.run(80);stop();chk(s.packets.isEmpty(),"no initial after stop");
+   subscribe();Handler.run(8);drop();Handler.run(3000);chk(s.packets.isEmpty(),"no initial after disconnect");
+   link();subscribe();Handler.run(8);stop();chk(s.packets.isEmpty(),"no initial after stop");
  }
  void earlyQuery(){
    setup("gan","B",false);link();
@@ -189,7 +189,7 @@ public class GattSimulation implements OutputPort.Listener {
    checkPace();stop();
  }
  // QYSC through an Android peripheral to a cold GAN client, including
- // the first 140ms, dropped initial state, serial wrap and a new subscription.
+ // the first 24ms, dropped initial state, serial wrap and a new subscription.
  void scGan(String profile,boolean ask,String brand){
    boolean modern=profile.equals("G4");
    setup("gan",profile,true);
@@ -441,7 +441,7 @@ public class GattSimulation implements OutputPort.Listener {
  void timeout(int mode){
  setup("gan","B",false);link();subscribe();Handler.run(150);
  if(mode==0){Handler.run(2501);chk(num("TX_ERROR")==1&&s.cancel,"in flight timeout");}
- if(mode==1){for(int i=0;i<80;i++)v.move(1,0,i);chk(num("QUEUE_FULL")==1&&s.cancel,"overflow");}
+ if(mode==1){for(int i=0;i<=RelayOutbox.MAX_TURNS;i++)v.move(1,0,i);chk(num("QUEUE_FULL")==1&&s.cancel,"overflow");}
  if(mode==2){s.ack(tablet,257);run();chk(num("TX_ERROR")==1&&s.cancel,"failure ack");}
  drop();stop();
  }
@@ -720,7 +720,7 @@ public class GattSimulation implements OutputPort.Listener {
    }else chk(pending==waiting+1 || pending==0,"enqueue or clear");
    waiting=pending;peak=Math.max(peak,pending);
  }
- int capacity(String dest){return !speed||"qiyi".equals(dest)?1:"moyu".equals(dest)?4:6;}
+ int capacity(String dest){return speed&&"moyu".equals(dest)?3:1;}
  InputCodec trafficStart(String dest,boolean fast){
    speed=fast;
    setup(dest,"B",true);link();cb.onMtuChanged(tablet,185);run();subscribe();elapse(1500);
@@ -778,11 +778,14 @@ public class GattSimulation implements OutputPort.Listener {
    if(latency<1000/tps)chk(maxBatch==1 && maxDelay==0 && completions==length,
            "never wait intentionally to pack turns");
    else chk(maxBatch<=capacity(dest) && (capacity(dest)>1 ? maxBatch>1 : maxBatch==1),"batch bound");
-   if("qiyi".equals(dest)){
-       chk(completions==length && maxBatch==1,"every QiYi action stays current");
+   if(!"moyu".equals(dest)){
+       chk(completions==length && maxBatch==1,"each action stays current for "+dest);
        int expected=Math.max(0,(length-1)*latency-(length-1)*1000/tps);
-       chk(maxDelay==expected && (expected<5*latency || num("QY_BACKLOG")>0),"FIFO delay visible");
-   }else if(fast)chk(maxDelay<=latency && peak<=3,"no growing backlog in speed mode");
+       chk(maxDelay==expected && (expected<5*latency || num("gan".equals(dest)?"GAN_BACKLOG":"QY_BACKLOG")>0),"FIFO delay visible");
+   }else if(fast){
+       for(int j=1;j<sizes.size();j++)chk(sizes.get(j-1)+sizes.get(j)<=5,"MY32 adjacent recovery");
+       chk(maxDelay<=latency+10 && peak<=3,"no growing backlog in speed mode "+maxDelay+" "+peak);
+   }
    if(Build.VERSION.SDK_INT==35)
       System.out.println("3x3 "+dest+" "+(fast?"fast":"standard")+" "+tps+" TPS, "+latency+
            " ms callback: "+read+" steps / "+completions+" moves notified, max queued "+peak+
@@ -799,13 +802,14 @@ public class GattSimulation implements OutputPort.Listener {
    v.pose(Attitude.moyu(pose));
    chk(!s.pending && waiting==17 && sizes.isEmpty(),"no pose can overtake a rejected turn");
    v.pose(null);
-   Handler.run(40);chk(s.pending && sizes.get(0)==capacity(dest) && waits.get(0)==40,
-        "retry can carry live history within its safe capacity");
+   Handler.run(40);chk(s.pending && sizes.get(0)==1 && waits.get(0)==40,
+        "retry preserves exact rejected notification despite backlog");
    elapse(200);
    int count=0;
    for(int i=start;i<s.packets.size();i++){
       InputCodec.Batch b=app.feed(s.packets.get(i));
-      chk(b.moves.size()==Math.min(capacity(dest),17-count),"history bound at backlog");
+      int limit=i==start?1:Math.min(capacity(dest),5-sizes.get(i-start-1));
+      chk(b.moves.size()==Math.min(limit,17-count),"adjacent recovery bound at backlog");
       for(InputCodec.Move move:b.moves){
          chk(move.face==count%6 && move.turn==(count%2)*2,"burst order");
          count++;
@@ -828,7 +832,7 @@ public class GattSimulation implements OutputPort.Listener {
       cube.move(i%6,0);v.move(i%6,0,i*10);
    }
    elapse(280);
-   boolean individual="qiyi".equals(dest);
+   boolean individual=capacity(dest)==1;
    List<Integer> expected=individual?Collections.nCopies(9,1):Arrays.asList(1,2,2,2,2);
    chk(sizes.equals(expected) && waiting==0,"never merge across query, state or power "+sizes);
    int afterTurns=start+expected.size()+1;
@@ -842,7 +846,7 @@ public class GattSimulation implements OutputPort.Listener {
    }
    chk(read==9,"no hidden moves");
    elapse(700);
-   chk(s.packets.size()==afterTurns+(individual?1:2),"one final snapshot and latest power");
+   chk(s.packets.size()==afterTurns+("qiyi".equals(dest)?1:2),"one final snapshot and latest power");
    for(int i=afterTurns;i<s.packets.size();i++){
       InputCodec.Batch b=app.feed(s.packets.get(i));
       chk(b.moves.isEmpty() && !b.mismatch,"no stale moves from idle update");
@@ -872,7 +876,7 @@ public class GattSimulation implements OutputPort.Listener {
    InputCodec app=trafficStart(dest,speed);
    measure=false; // onTraffic in this case runs after the actual GATT operation.
    blockUi=true;
-   int first=s.packets.size(),packets=capacity(dest)>1?2:5,read=0;
+   int first=s.packets.size(),packets=capacity(dest)>1?3:5,read=0;
    long start=SystemClock.elapsedRealtime();
    for(int i=0;i<5;i++)v.move(i,0,i*50);
    run();
@@ -880,7 +884,7 @@ public class GattSimulation implements OutputPort.Listener {
       chk(s.pending && s.packets.size()==first+i+1 && s.times.get(first+i)==start+i*120,
           "queued turn sent on radio callback while UI is blocked");
       InputCodec.Batch b=app.feed(s.packets.get(first+i));
-      chk(!b.mismatch && b.state==null && b.moves.size()==(packets==2 && i==1?4:1),"radio packet size");
+      chk(!b.mismatch && b.state==null && b.moves.size()==(packets==3 && i==1?3:1),"radio packet size");
       for(InputCodec.Move m:b.moves){
          chk(m.face==read && m.turn==0 && Math.abs(m.timeMs-read*50)<=1,"radio FIFO");read++;
       }

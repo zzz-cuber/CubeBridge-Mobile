@@ -50,10 +50,10 @@ final class InputCodec {
     private int serial = -1, battery = -1;
     private Cube shadow;
     private long ms, qyTicks, rawTime = -1;
-    // GAN Gen3/4. Only release a contiguous prefix, never fill holes with guesses.
-    private int pending;
-    private final int[] future = new int[16]; // code + 1, zero if absent
-    private final long[] timestamps = new long[16]; // -1 for untimed history
+    // Every decoder has exactly one source clock. No waiting on healthy traffic.
+    private final InputWindow held;
+    private final QiyiTurns qy;
+    private final GanTurnWindow modern;
 
     InputCodec(String brand, int generation, byte[] displayMac, boolean ai) {
         this(brand,generation,displayMac,ai,3);
@@ -72,6 +72,9 @@ final class InputCodec {
         qiyi = "qiyi".equals(brand);
         require(moyu || qiyi || ("gan".equals(brand) && generation >= 2 && generation <= 4));
         gen = (moyu || qiyi) ? 0 : generation;
+        held=new InputWindow(qiyi);
+        qy=qiyi?new QiyiTurns():null;
+        modern=gen>=3?new GanTurnWindow():null;
         wire = qiyi ? null : moyu ? Wire.moyu(mac) : Wire.gan(mac, ai);
     }
 
@@ -83,7 +86,8 @@ final class InputCodec {
     boolean verifying() { return resetPending; }
     int battery() { return battery; }
     int anchor() { return serial; }
-    boolean missing() { return pending != 0; }
+    boolean reordering(){return held.size()!=0;}
+    boolean missing() { return reordering() || (modern!=null && modern.count()!=0); }
 
     // Reject snapshots predating the newest known turn, even across wrap.
     private int floor = -1;
@@ -99,16 +103,19 @@ final class InputCodec {
             if(rawTime>=0)qiyiFloor=rawTime;
             if(ahead!=null && (qiyiFloor<0 || ((aheadTime-qiyiFloor)&U32)<0x80000000L))
                 qiyiFloor=aheadTime;
+            if(reordering() && (qiyiFloor<0 || ((held.last()-qiyiFloor)&U32)<0x80000000L))
+                qiyiFloor=held.last();
+            held.clear();
             shadow=ahead=null;
             discarded=stateWanted=false;
             serial=-1;
             return;
         }
-        if (serial>=0) observe((serial+pending)&255);
-        if (ahead!=null) observe(aheadSeq);
-        pending=0;
-        Arrays.fill(future,0);
-        Arrays.fill(timestamps,0);
+        if(serial>=0)observe((serial+(modern==null?0:modern.count()))&255);
+        if(ahead!=null)observe(aheadSeq);
+        if(reordering())observe((int)held.last());
+        held.clear();
+        if(modern!=null)modern.clear();
         shadow=ahead=null;
         discarded=stateWanted=false;
         rawTime=-1;
@@ -178,7 +185,7 @@ final class InputCodec {
     }
 
     byte[] historyRequest() {
-        return pending == 0 || resetPending ? null : ganCommand(HISTORY);
+        return modern==null || modern.count()==0 || resetPending ? null : ganCommand(HISTORY);
     }
 
     // MoYu's AC command only changes the stream, not the cube's facelets.
@@ -211,10 +218,9 @@ final class InputCodec {
             for (int i=0; i<SOLVED.length; ++i) out[offset+i] = (byte)SOLVED[i];
         } else if (command == HISTORY) {
             int first = (serial + 1) & 255;
-            int last = first;
-            while (last < 255 && last-first+1 < pending && future[last-first+1] == 0) ++last;
-            out[2] = (byte)(last | 1);
-            out[4] = (byte)((last | 1) - (first & ~1) + 1);
+            int last=modern.requestEnd(first);
+            out[2]=(byte)last;
+            out[4]=(byte)(last-(first&~1)+1);
         }
         return wire.encrypt(out);
     }
@@ -308,7 +314,13 @@ final class InputCodec {
     }
     private void moyuFrame(byte[] d, Batch b) {
         switch (d[0] & 255) {
-            case 0xa1: b.hardware=model(d,1,8);break;
+            case 0xa1:
+                b.hardware=model(d,1,8);
+                // The status field is only a hint. Only an actual AB sample can
+                // select an orientation-capable profile or be forwarded.
+                int flag=Wire.get(d,104,5);
+                if(flag==12 || flag==0)b.gyroFlag=flag==12?1:0;
+                break;
             case 0xab: b.pose=Attitude.moyu(d);break;
             case 0xa3:
                 if(staleSnapshot(d[19]&255))return;
@@ -391,8 +403,26 @@ final class InputCodec {
         }
         int diff = (count - serial) & 255;
         if (diff == 0 || diff >= 128) return;
-        if (stream && diff>depth && Wire.get(d,codeBit,5)<12) observe(count);
-        require(!resetPending && diff <= depth);
+        require(!resetPending);
+        if(stream && diff>depth && Wire.get(d,codeBit,5)<12){
+            if(diff<=2*depth){
+                held.hold(serial,count,d,null);
+                return;
+            }
+            observe(count);
+        }
+        require(diff<=depth);
+        applyBuffered(d,count,diff,codeBit,timeBit,b);
+        while(reordering() && !b.mismatch && !b.unsupportedSlice){
+            InputWindow.Frame first=held.get(0);
+            int gap=((int)first.position-serial)&255;
+            if(gap>depth && gap<128)break;
+            held.remove(1);
+            if(gap!=0 && gap<128)applyBuffered(first.bytes,(int)first.position,gap,codeBit,timeBit,b);
+        }
+    }
+
+    private void applyBuffered(byte[] d,int count,int diff,int codeBit,int timeBit,Batch b){
         for (int i=diff-1; i>=0; --i) {
             int raw = Wire.get(d,codeBit+5*i,5);
             ms += Wire.get(d,timeBit+16*i,16);
@@ -458,45 +488,30 @@ final class InputCodec {
             return;
         }
         require(!resetPending);
-        long frameDelta = (ts-rawTime)&U32;
-        if (frameDelta >= 0x80000000L ||
-            (frameDelta == 0 && target.facelets().equals(shadow.facelets()))) return;
-
-        // Sort history by unsigned offset from the last accepted frame. Some
-        // cubes include a mirror of the current move among the eleven slots.
-        long[] delta = new long[12];
-        int[] code = new int[12];
-        int n = 0;
-        for (int i=0; i<11; ++i) {
-            int off = 36 + i*5;
-            int mapped = Wire.qyMove(d[off+4]&255);
-            if (mapped < 0) continue;
-            long dt = (ticks(d,off)-rawTime)&U32;
-            if (dt == 0 || dt > frameDelta) continue;
-            int j = n++;
-            while (j > 0 && dt < delta[j-1]) {
-                code[j] = code[j-1];
-                delta[j] = delta[j-1];
-                --j;
-            }
-            delta[j] = dt;
-            code[j] = mapped;
+        long frameDelta=(ts-rawTime)&U32;
+        if(frameDelta>=0x80000000L || (frameDelta==0 && QiyiTurns.same(target,shadow)))return;
+        if(!applyQiyi(d,ts,target,b)){
+            require(stream);
+            held.hold(rawTime,ts,d,target);
+            return;
         }
-        int live = Wire.qyMove(d[34]&255);
-        int mirror = -1;
-        if (live >= 0) {
-            for (int i=0; i<n; ++i) if (code[i] == live && delta[i] == frameDelta) mirror = i;
-            delta[n] = frameDelta;
-            code[n++] = live;
+        // The late predecessor may have made a whole series of real packets
+        // verifiable. Do not repeat their acknowledgements or battery updates.
+        while(reordering()){
+            InputWindow.Frame next=held.get(0);
+            if(!applyQiyi(next.bytes,next.position,next.picture,b))break;
         }
-        for (int i=0; i<n; ++i) if (i != mirror) {
-            ms = (qyTicks + delta[i]) * 1000 / 1600;
-            append(code[i],b);
+    }
+    private boolean applyQiyi(byte[] packet,long ts,Cube target,Batch b){
+        long elapsed=(ts-rawTime)&U32;
+        if(!qy.prepare(packet,rawTime,elapsed,shadow,target,held))return false;
+        for(int i=0;i<qy.count;i++){
+            ms=(qyTicks+qy.at(i))*1000/1600;
+            append(qy.code(i),b);
         }
-        require(shadow.facelets().equals(target.facelets()));
         if(ahead!=null && ((ts-aheadTime)&U32)<0x80000000L)ahead=null;
-        qyTicks += frameDelta;
-        rawTime = ts;
+        qyTicks+=elapsed;rawTime=ts;
+        return true;
     }
 
     private void modernFrame(byte[] d, Batch b) {
@@ -539,9 +554,8 @@ final class InputCodec {
                 int diff = (count-serial)&255;
                 if(stream && !stateWanted)return;
                 if ((count != 0 || (stream && stateWanted)) && diff < 128) {
-                    if (stream && diff>future.length) observe(count);
-                    require(diff <= future.length);
-                    pending = Math.max(pending,diff);
+                    if (stream && diff>GanTurnWindow.SIZE) observe(count);
+                    modern.expect(diff);
                 } else if (count == 0 && stateWanted && diff < 128) b.mismatch = true;
                 return;
             }
@@ -566,43 +580,37 @@ final class InputCodec {
                 return;
             }
             require(bits < 128 && face < 6);
-            if (stream && diff>future.length) observe(seq);
-            require(diff <= future.length);
-            future[diff-1] = 1 + face*2 + (bits>>6);
-            timestamps[diff-1] = (d[pos]&255L) | ((d[pos+1]&255L)<<8)
+            if (stream && diff>GanTurnWindow.SIZE) observe(seq);
+            modern.expect(diff);
+            long time=(d[pos]&255L) | ((d[pos+1]&255L)<<8)
                     | ((d[pos+2]&255L)<<16) | ((d[pos+3]&255L)<<24);
-            pending = Math.max(diff,pending);
+            modern.store(seq,face*2+(bits>>6),time);
             drain(b);
-        } else if (pending > 0 && op == (v3 ? 6 : 0xd1)) {
+        } else if (modern.count()>0 && op == (v3 ? 6 : 0xd1)) {
             require(len >= 2);
             for (int i=0; i<2*(len-1); ++i) {
                 int diff = (d[pos]-i-serial)&255;
-                if (diff == 0 || diff > pending || future[diff-1] != 0) continue;
+                if (diff == 0 || diff>modern.count() || modern.received(serial+diff)) continue;
                 int raw = Wire.get(d,(pos+1)*8+i*4,4);
                 require(raw < 12);
-                future[diff-1] = 1 + 2*HISTORY_FACE[raw>>1] + (raw&1);
-                timestamps[diff-1] = -1;
+                modern.store(serial+diff,2*HISTORY_FACE[raw>>1]+(raw&1),-1);
             }
             drain(b);
         }
     }
 
     private void drain(Batch b) {
-        int n = 0;
-        while (n < pending && future[n] != 0) {
-            if (timestamps[n] != -1) {
-                long dt = rawTime == -1 ? 0 : (timestamps[n]-rawTime)&U32;
-                require(dt < 0x80000000L);
-                ms += dt;
-                rawTime = timestamps[n];
+        while(modern.count()>0 && modern.received(serial+1)){
+            int next=(serial+1)&255;
+            long t=modern.time(next);
+            if(t>=0){
+                long dt=rawTime==-1?0:(t-rawTime)&U32;
+                require(dt<0x80000000L);
+                ms+=dt;rawTime=t;
             }
-            append(future[n++]-1,b);
+            append(modern.code(next),b);
+            modern.consume(next);
+            serial=next;
         }
-        if (n == 0) return;
-        serial = (serial+n)&255;
-        pending -= n;
-        System.arraycopy(future,n,future,0,pending);
-        System.arraycopy(timestamps,n,timestamps,0,pending);
-        Arrays.fill(future,pending,pending+n,0);
     }
 }

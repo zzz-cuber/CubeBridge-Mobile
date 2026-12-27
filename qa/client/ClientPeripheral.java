@@ -37,14 +37,19 @@ public final class ClientPeripheral {
         device.newSession();
         System.out.println(svc.service+" "+svc.notify+" "+svc.write+" "+
                 BroadcastMatch.company(brand)+" "+hex(BroadcastMatch.manufacturer(brand,id)));
-        GanBridge bridge="gan".equals(brand)?new GanBridge():null;
-        if(bridge!=null)bridge.begin(device,0);
+        ThreeHandshake bridge="gan".equals(brand)?new ThreeHandshake(true,false,new OutputPort.Listener(){
+            public void onPhase(String phase,String info){}
+            public void onEvent(String e){}
+            public void onQuery(){}
+            public void onReset(){}
+        }):null;
+        if(bridge!=null){bridge.subscribe();bridge.beginGan(device,0);}
         boolean receivedStateRequest=false;
         BufferedReader input=new BufferedReader(new InputStreamReader(System.in,StandardCharsets.US_ASCII));
         String line;
         while((line=input.readLine())!=null){
             if(line.equals("FALLBACK")){
-                String extra=bridge!=null?list(bridge.remaining()):device.ready()?"":list(device.initial(0));
+                String extra=bridge!=null && bridge.hasStartup()?list(bridge.remaining()):device.ready()?"":list(device.initial(0));
                 System.out.println("START "+receivedStateRequest+extra);
             }else if(line.equals("RUN")){
                 Random random=new Random(1707);int emitted=0;
@@ -55,7 +60,7 @@ public final class ClientPeripheral {
                     List<byte[]> frames=device.move(face,turn,t);
                     if(frames.size()!=1)throw new AssertionError("quarter turn");
                     String notify="";
-                    // First move is always sent immediately. Then simulate available history batching.
+                    // First move is always sent immediately. Strides > 1 model dropped notifications, not a live batching policy.
                     if(i%stride==0 || i==359 || cube.solved()){
                         notify=" "+hex(frames.get(0));emitted++;
                     }
@@ -76,7 +81,7 @@ public final class ClientPeripheral {
             else if(line.startsWith("WRITE ")){
                 byte[] request=bytes(line.substring(6));
                 OutputCodec.Reply r=device.command(request,0);
-                if(bridge!=null)bridge.answer(r);
+                if(bridge!=null && !r.ignored && !r.passive)bridge.reply(r);
                 if(r.stateQuery || r.hello)receivedStateRequest=true;
                 if(r.close || r.reset) throw new AssertionError("unexpected operation on test stream");
                 System.out.println((r.ignored?"UNHANDLED":"ANSWER")+list(r.data));

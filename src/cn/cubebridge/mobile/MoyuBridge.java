@@ -75,7 +75,9 @@ final class MoyuBridge extends LiveFrames {
         return wire.encrypt(Wire.moyuState(cube, serial));
     }
 
-    void sourceMotion(boolean enabled) {realMotion=enabled;}
+    @Override byte[] motionInfo(){return information();}
+    boolean needsInfo(){return !sentInfo;}
+    @Override void sourceMotion(boolean enabled){realMotion=enabled;}
 
     private byte[] information(){
         byte[] b=IDENTITY.clone();
@@ -103,7 +105,7 @@ final class MoyuBridge extends LiveFrames {
     }
 
     @Override public List<byte[]> initial(long now) {
-        // Virtual calls this only for passive clients after its query window.
+        // A first turn also seals the PRE-turn A3 before advancing the serial.
         List<byte[]> packets = new ArrayList<>(3);
         if (!streaming) {
             if (!sentInfo) packets.add(information());
@@ -189,7 +191,7 @@ final class MoyuBridge extends LiveFrames {
                 result.close = true;
                 break;
             case INFO:
-                sentInfo = true;
+                result.info = sentInfo = true;
                 result.data.add(information());
                 break;
             case STATE:
@@ -210,6 +212,7 @@ final class MoyuBridge extends LiveFrames {
                 result.data.add(wire.encrypt(ack));
                 break;
             case HISTORY:
+                result.history=true;
                 int age = (serial - (request[1] & 255)) & 255;
                 result.data.add(streaming && age + RESEND <= available ?
                         turnFrame(age, RESEND) : snapshot());

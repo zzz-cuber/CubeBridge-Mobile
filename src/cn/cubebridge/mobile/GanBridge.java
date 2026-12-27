@@ -5,11 +5,7 @@
 // follows Alex-Beng/GAN proxy. No Windows binaries, address discovery or key search.
 package cn.cubebridge.mobile;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-
-/** Output model is independent of source brand. Own exactly one subscription baseline. */
+/** Output model is independent of source brand. The handshake owns the baseline. */
 final class GanBridge {
     static final String I3="I3", FOUR="G4";
     static boolean route(int order,String source,String dest) {
@@ -42,34 +38,5 @@ final class GanBridge {
         byte[] data=new byte[9];
         for(int i=0;i<6;i++)data[8-i]=id[i];
         return data;
-    }
-
-    private List<byte[]> initial;
-    private byte[] baseline;
-    boolean sent;
-    void reset(){initial=null;baseline=null;sent=false;}
-    void begin(LiveFrames frames,long time){
-        initial=new ArrayList<>(frames.initial(time));
-        if(initial.size()!=3)throw new IllegalStateException("startup sequence");
-        baseline=initial.get(1);
-    }
-    // Early reads take priority. Suppress only byte-identical startup duplicates.
-    void answer(OutputCodec.Reply reply){
-        if(initial==null)return;
-        for(byte[] b:reply.data){
-            // Only the first matching reply replaces the startup packet. A
-            // second read must not delay confirmation of the first delivery.
-            if(initial.removeIf(x->Arrays.equals(x,b)) && Arrays.equals(b,baseline))baseline=b;
-        }
-    }
-    List<byte[]> remaining(){
-        List<byte[]> unsent=initial;
-        initial=null;
-        return unsent;
-    }
-    boolean delivered(byte[] frame){
-        if(frame==null || frame!=baseline || sent)return false;
-        sent=true;baseline=null;
-        return true;
     }
 }

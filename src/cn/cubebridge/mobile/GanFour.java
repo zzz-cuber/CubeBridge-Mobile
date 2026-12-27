@@ -285,6 +285,7 @@ final class GanFour extends LiveFrames {
         byte[] raw = wire.decrypt(data);
         switch (parse(raw)) {
             case HARDWARE:
+                reply.info=true;
                 hardware(reply.data);
                 break;
             case FACELETS:
@@ -296,7 +297,10 @@ final class GanFour extends LiveFrames {
                 reply.data.add(power());
                 break;
             case HISTORY:
-                if (ready) history(reply.data, (raw[2] & 255) | ((raw[3] & 255) << 8), raw[4] & 255);
+                if (ready) {
+                    reply.history=true;
+                    history(reply.data, (raw[2] & 255) | ((raw[3] & 255) << 8), raw[4] & 255);
+                }
                 else reply.ignored = true;
                 break;
             case RESET:

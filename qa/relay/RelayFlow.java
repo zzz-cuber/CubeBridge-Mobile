@@ -174,7 +174,8 @@ final class RelayFlow {
             realignments++;
         }
     }
-    void attach(){
+    void attach(){attach(false);}
+    void attach(boolean badStart){
         BluetoothLeAdvertiser adv=app.m.adapter.radio;
         check(adv.active,"missing advertisement");
         AdvertiseData ad=adv.data.company>=0?adv.data:adv.rsp;
@@ -192,10 +193,18 @@ final class RelayFlow {
         peripheral.cb.onMtuChanged(client,185);run(1);
         peripheral.cb.onDescriptorWriteRequest(client,1,subscription,false,true,0,new byte[]{1,0});run(2);
         check(yes("ready")&&"SUBSCRIBED".equals(str("stage")),"subscription");
+        if(badStart){
+            byte[] unsupported=new byte[20];unsupported[0]=0x7e;
+            for(int i=0;i<3;i++)send(Wire.gan(id,false).encrypt(unsupported));
+            run(200);
+            check(num("ganCommands")==0 && num("ganInvalid")==3 && !yes("exchange"),"unknown client state");
+            return;
+        }
         for(byte[] op:display.begin())send(op);
         run(1250);
         check(display.ready()&&cube.facelets().equals(target.facelets()),"initial pattern");
         check(num("ganInvalid")==0,"unrecognized commands");
+        if(!to.equals("qiyi"))check(yes("exchange") && num("stateSent")==1,"bidirectional exchange missing");
         check(to.equals("gan")?yes("ganStateAsked"):num(to.equals("moyu")?"myCommands":"qyHello")>0,"initial query");
     }
     void burst(int n,boolean gyro){
@@ -310,6 +319,43 @@ final class RelayFlow {
         check(str("modelTicket").isEmpty() || "auto".equals(profile),"override allows accidental model change");
         finish();
     }
+    // Reproduce the diagnostic signature (0 valid commands, 3 unknown).
+    // Simulate a user's explicit choice to verify the current advertisement.
+    void retryOnlyTarget(){
+        boot();
+        if(hasSensor)pose(1);
+        run(1560);
+        String name=str("alias"), session=str("session");
+        check(!app.claimGanPrompt("old",name) && app.claimGanPrompt(session,name)
+              && !app.claimGanPrompt(session,name),"once per selected physical cube");
+        app.borrowName(session,name);run(1600);
+        check(yes("namedAdv") && !yes("ganBound"),"need a user-approved name first");
+        attach(true);
+        String ticket=str("rescueTicket");
+        check(!ticket.isEmpty() && !app.rescueGan("stale"),"guard retry");
+        for(int i=0;i<8;i++){
+            int code=(i*5)%12;
+            cube.move(code/2,code%2*2);fifo.add(code);submitted++;
+            for(byte[] frame:source.move(code/2,code%2*2,now()))physical.notify(frame);
+            run(50);
+        }
+        check(!app.rescueGan(ticket),"cannot interrupt movement");
+        run(1000);
+        check(num("linkMoves")==8 && !yes("exchange") && app.rescueGan(ticket),"no preemptive success");
+        BluetoothGatt original=physical;
+        run(1300);
+        check(peripheral.closed && physical==original && !physical.closed && !physical.disconnected &&
+              yes("ready") && num("turns")==8 && cube.facelets().equals(str("faces")),"lost physical state");
+        check(str("stage").equals("ADVERTISING") && !app.rescueGan(ticket),"stale click rejected");
+        named();attach();
+        check(str("rescueTicket").isEmpty() && yes("ganBound") && yes("exchange") &&
+              !app.rescueGan(ticket) && num("turns")==8,"do not disturb valid session");
+        burst(150,hasSensor);
+        String summary=app.report();
+        check(summary.contains("上次核对前") && summary.contains("未识别 3") && summary.contains("本次核对") &&
+              summary.contains("识别到请求且已发图案 是") && !summary.contains("F2:22:"),"local retry summary");
+        finish();
+    }
     void sustained(){
         boot();
         if(hasSensor)pose(1);
@@ -349,6 +395,12 @@ final class RelayFlow {
         finish();
     }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("retry")){
+            for(int api:new int[]{26,31,33,35})for(String src:new String[]{"qiyi","moyu"})
+                for(boolean gyro:new boolean[]{false,true})new RelayFlow(api,src,"gan",gyro,true).retryOnlyTarget();
+            System.out.println("16 user-confirmed target-only recoveries, 8+150 live steps each");
+            if(args.length>0)return;
+        }
         QiyiTiming.verify();
         if(args.length>0 && args[0].equals("timing"))return;
         String[] types={"gan","qiyi","moyu"};

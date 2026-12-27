@@ -86,7 +86,7 @@ final class MotionSimulation extends GattSimulation {
         // If more actions arrive than callbacks can complete, a client
         // requiring individual notifications cannot keep real time. Check
         // the exact predicted drain time instead of pretending otherwise.
-        boolean serialPressure=dest.equals("qiyi") && latency>1000/tps;
+        boolean serialPressure=!dest.equals("moyu") && latency>1000/tps;
         long deadline=serialPressure?(long)steps*latency+quiet:length+10000;
         for(int t=0;t<length+quiet || waiting>0 || s.pending;t++){
             chk(!s.cancel && time()-origin<deadline,"no disconnect or stall "+note);
@@ -150,7 +150,7 @@ final class MotionSimulation extends GattSimulation {
         }
         chk(read==steps && shown.facelets().equals(oracle.facelets()),"all 54 stickers "+note);
         chk(forwarded==num("POSE_TX"),"orientation callback count "+note);
-        if(dest.equals("qiyi"))chk(sizes.size()==steps && maxBatch==1,"one QiYi action per packet "+note);
+        if(!dest.equals("moyu"))chk(sizes.size()==steps && maxBatch==1,"one live turn per packet "+note);
         if(!sensor){chk(forwarded==0,"no synthetic gyro");++empty;}
         else if(jitter){
             chk(whileTurning>length/160 && peak<=8 && maxDelay<=350 && num("RX_INVALID")==0 &&
@@ -161,7 +161,7 @@ final class MotionSimulation extends GattSimulation {
             chk(maxDelay<=latency+22,"turn priority "+maxDelay+" "+note);
             normalWorst=Math.max(normalWorst,maxDelay);
         }else if(serialPressure){
-            chk(maxDelay==(steps-1)*latency-due[steps-1] && peak<=256 && num("QY_BACKLOG")>0,
+            chk(maxDelay==(steps-1)*latency-due[steps-1] && peak<=256 && num(dest.equals("gan")?"GAN_BACKLOG":"QY_BACKLOG")>0,
                     "explicit overload without losing or delaying extra turns "+note);
             chk(forwarded==0,"do not put stale poses behind buffered moves");
             int start=s.packets.size();
