@@ -147,7 +147,12 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
    send(cmd,Number.isSafeInteger(sentTicket)?String(sentTicket):'');
  }else if(['viewDrop','copyDrop','clearDrop'].includes(cmd)){
   if(current&&current.hasDrop&&!b.disabled)send(cmd);
- }else if(cmd==='assistGan'){
+ }else if(cmd==='forgetGan'){
+   if(current&&current.order===3&&current.forgetTicket&&current.app==='gan'&&!b.hidden&&!b.disabled)
+     send(cmd,String(current.forgetTicket));
+ }else if(cmd==='buddyRetry'){
+   if(current&&current.order===3&&current.buddyRole&&current.buddyText&&!current.buddyWaiting&&!b.hidden&&!b.disabled)send(cmd);
+ }else if(cmd==='assistGan'||cmd==='buddySetup'){
    if(current&&current.order===3&&!current.running&&!b.hidden&&!b.disabled)send(cmd);
  }else if(cmd==='ganAddress'){
    if(current&&current.order===3&&current.ganTicket&&current.stage==='ADVERTISING'&&!b.hidden&&!b.disabled)
@@ -483,7 +488,11 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  $('out').classList.toggle('normalLink',!!(!two&&third&&!v.recovering&&!invalid&&!busy&&!qiSmall&&!v.wcuBusy));
  const normalGan=!!(sc&&third&&v.ganStateSent&&(v.ganCommands||v.ganControls)&&!v.recovering&&!scInvalid);
  $('out').classList.toggle('ganReady',normalGan);
- show('boundNote',!!(sc&&v.ganBound&&third&&!scInvalid&&!v.recovering));
+ const stored=!!(sc&&v.ganVerified&&v.ganSaved);
+ show('boundNote',!!(sc&&(v.ganBound||v.ganReuse)&&third&&!scInvalid&&!v.recovering));
+ txt('boundNote',stored?(v.ganReuse?'已沿用上次核对，收到查询。':'已记住本次广播，下次可先直连。'):
+  v.ganReuse?'已载入上次核对，等待本次查询和初始图案回执。':
+  v.ganRemember?'已更新，收到查询和初始图案回执后记住。':'本次广播已核对，无需重复操作。');
  const qiLoss=(v.qyUncertain||v.qyResyncs||v.qyCleared);
  const warnQi=!two&&third&&a==='qiyi'&&!alone&&!direct&&!!qiLoss;
  show('qyWarning',warnQi);
@@ -501,7 +510,8 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
       !v.ganStateSent?'正在发送初始图案，请稍候。':
       !v.ganCommands&&!v.ganControls&&(v.ganInvalid||v.ganBadLength)?(v.ganBound?
         '已核对广播，指令未识别。请保存摘要和魔方星球版本，暂时无需再次核对。':
-        rescue?'指令未识别。请停手，点「重开并核对广播」，保留实体连接。需另一台安装同版 CubeBridge 的安卓设备协助。':
+        rescue?(v.ganReuse?'本次地址可能已变化。':'指令未识别。')+'请停手，点「重开并核对广播」，保留实体连接。'+
+          (v.buddyRole===1?'在常用协助设备打开三阶首页。':'需另一台安装同版 CubeBridge 的安卓设备协助。'):
         '指令未识别。保存摘要后，在魔方星球里断开，保持中转端广播，点「核对本次广播」。用内置回传时，另一台安卓设备也要装同版 CubeBridge。'):
       v.ganStateAsked&&v.linkMoves>0?'已收到魔方星球的图案查询。请核对练习页是否跟转，必要时停手两秒补发图案。':
       !(v.linkMoves>0)?'初始图案已有系统回执。请进入练习页慢拧 R、U、U′、R′。':
@@ -560,6 +570,25 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  const showName=!direct&&!alone&&!v.detecting&&!!supplied&&(two?r&&first:(!r||first)&&!third);
  show('aliasCard',showName);
  show('assistGan',!two&&!r);show('assistHelp',!two&&!r);
+ const home3=!two&&!r, relayCheck=sc&&showName&&mayChange&&v.namedAdv;
+ const buddyOn=!!((home3&&v.buddyRole===2||relayCheck&&v.buddyRole===1)&&v.buddyText);
+ const canForget=!!(v.forgetTicket&&a==='gan'&&(home3||relayCheck&&v.ganReuse));
+ const tools=$('observerBox');
+ const helping=home3&&v.buddyRole===2;
+ const anchor=helping?$('order'):$('assistHelp');
+ if(home3&&tools.previousElementSibling!==anchor)anchor.after(tools);
+ else if(!home3&&tools.parentNode!==$('aliasCard'))$('aliasCard').appendChild(tools);
+ tools.classList.toggle('helping',helping);
+ if(helping)txt('how','本机协助，无需搜索魔方。请保持亮屏。');
+ else if(sc&&v.ganReuse&&mayChange)txt('how','已载入上次核对，可直接连接魔方星球。');
+ show('observerBox',home3||buddyOn||canForget);
+ show('buddySetup',home3);
+ txt('buddySetup',v.buddyRole===2?'常用协助 · 协助端':v.buddyRole===1?'常用协助 · 中转端':'设置常用协助设备');
+ show('buddyStatus',buddyOn);
+ txt('buddyText',buddyOn?v.buddyText:'');
+ show('buddyRetry',buddyOn&&!v.buddyWaiting);
+ show('forgetGan',canForget);
+ txt('forgetGan',home3?'清除此路线的广播记忆':'清除并重新核对');
  const canCheck=!!(sc&&showName&&mayChange&&v.namedAdv&&v.ganTicket&&!v.ganBound);
  show('ganAddress',canCheck);show('ganCheckHelp',canCheck);
  txt('alias',supplied||'');
@@ -568,8 +597,10 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  const named=r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  const embeddedName=two&&showName&&!v.restorable;
  txt('nameHint',!two&&!r&&v.autoMotion!==false&&(v.scAuto||a==='qiyi')?'建议名可能随姿态检测结果变化，请在连接实物后核对。':two?(v.nameStatus||'本次连接的广播名称。'):
-  sc&&v.ganBound&&mayChange?'广播已更新。请在协助设备上复查，再回魔方星球刷新列表。':
-  sc&&mayChange&&v.namedAdv&&v.ganTicket?'之前能连上却不跟转？请先核对本次广播，再在魔方星球选择上方名称。':
+  sc&&v.ganReuse&&mayChange?'已载入上次核对。可直接连接魔方星球，在练习页确认跟转。':
+  sc&&v.ganBound&&mayChange?'广播已更新。请在协助设备上复查，再回魔方星球刷新列表。'+(v.ganRemember?'成功后会记住。':'仅本次使用。'):
+  sc&&v.ganStale&&mayChange&&v.namedAdv&&v.ganTicket?'上次记录已失效，请重新核对本次广播。':
+  sc&&mayChange&&v.namedAdv&&v.ganTicket?'先在魔方星球选择上方名称。若能连上却不跟转，再核对本次广播。':
   sc&&mayChange&&v.namedAdv&&!v.ganTicket?'当前广播未提供核对入口。请先直接连接，若不跟转再保存摘要。':
   named?'广播名称已匹配。请在另一台设备中搜索上方名称。':
    v.match?'名称已匹配，广播未带名称。请尝试重新开启广播。':

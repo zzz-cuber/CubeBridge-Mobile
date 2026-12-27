@@ -25,6 +25,58 @@ public final class RelayService extends Service {
     private Handler radio;
     private TurnMeter meter=new TurnMeter();
     private boolean speedChoice,fast,ganBound,ganLastBound;
+    private boolean ganReuse,lastReuse,ganVerified,ganRemember,ganStale;
+    private String priorMatch="",pendingRename="";
+    private String broadcastKey(){return BroadcastLease.key(brand,outputProfile());}
+    // Never write the peer address, physical cube, display name or packets here.
+    // This is one approved public manufacturer identifier per route/model.
+    private byte[] savedBroadcast(String key){
+        String record=prefs.getString(key,"");
+        return record.isEmpty()?null:GanBridge.localAddress(record);
+    }
+    private boolean hasSaved(){return scTarget() && savedBroadcast(broadcastKey())!=null;}
+    private void clearSaved(){
+        String key=broadcastKey();
+        pendingRename="";
+        prefs.edit().remove(key).remove(key+".rename").apply();
+    }
+    private boolean hasRouteRecords(){
+        if(!scTarget())return false;
+        for(String p:new String[]{"B","I3","G4"})
+            if(prefs.contains(BroadcastLease.key(brand,p)))return true;
+        return false;
+    }
+    String forgetTicket(){
+        if(!scTarget())return "";
+        if(!running)return hasRouteRecords()?generation+"-all-"+brand:"";
+        return canConfigure(Integer.toString(generation)) && output!=null && ganReuse
+                ?generation+"-reset-"+revision+"-"+motion.subscription:"";
+    }
+    boolean forgetBroadcast(String ticket){
+        if(ticket==null || ticket.isEmpty() || !ticket.equals(forgetTicket()))return false;
+        if(!running){
+            SharedPreferences.Editor edit=prefs.edit();
+            for(String p:new String[]{"B","I3","G4"}){
+                String k=BroadcastLease.key(brand,p);
+                edit.remove(k).remove(k+".rename");
+            }
+            edit.apply();changedNow();return true;
+        }
+        if(meter.queued!=0 || SystemClock.elapsedRealtime()-lastTurn<500)return false;
+        clearSaved();trace("OUT_GAN_FORGOT");ganStale=false;reopen();return true;
+    }
+    boolean autoAlias(String session,String chosen){
+        return scTarget() && canBorrowName(session,chosen) && hasSaved() &&
+                prefs.getBoolean(broadcastKey()+".rename",false);
+    }
+    boolean allowSavedAlias(String session,String chosen,boolean value){
+        if(!scTarget() || !canBorrowName(session,chosen))return false;
+        String key=broadcastKey();
+        // A first-run opt-in is transient until this exact model is verified.
+        pendingRename=value?key:"";
+        if(hasSaved())prefs.edit().putBoolean(key+".rename",value).apply();
+        return true;
+    }
     private boolean qyHistoryChoice,qyHistoryUsed;
     private long ganTicket;
     private final SessionReport linkReport=new SessionReport();
@@ -285,13 +337,42 @@ public final class RelayService extends Service {
     byte[] checkIdentity(String ticket){
         return addressAllowed(ticket)?new Virtual(this,nullListener(),3).identity(app,outputProfile()):null;
     }
-    boolean addressAllowed(String ticket){
+    private boolean openWindow(String ticket){
         return scTarget() && namedAdv && output!=null && ganTicket!=0 && Long.toString(ganTicket).equals(ticket)
                 && canConfigure(Integer.toString(generation));
     }
+    boolean addressAllowed(String ticket){
+        return !ganBound && !ganReuse && openWindow(ticket);
+    }
+    // Native-only, one live advertisement. No observation or pairing code is
+    // obtained from JavaScript. Only an enrolled helper can update a saved one.
+    String buddyWindow(){
+        String ticket=Long.toString(ganTicket);
+        if(ganBound || !openWindow(ticket) || (ganReuse && !hasSaved()))return "";
+        return ticket;
+    }
+    byte[] buddyIdentity(String ticket){
+        if(ticket==null || ticket.isEmpty() || !ticket.equals(buddyWindow()))return null;
+        return ganReuse?savedBroadcast(broadcastKey()):checkIdentity(ticket);
+    }
+    boolean buddyUpdate(String ticket,byte[] current,byte[] observed){
+        if(!BroadcastLease.valid(current) || !BroadcastLease.valid(observed) ||
+                !Arrays.equals(current,buddyIdentity(ticket)))return false;
+        if(Arrays.equals(current,observed)){
+            count("OUT_GAN_OBSERVED");trace("OUT_GAN_OBSERVED");return true;
+        }
+        output.setBroadcastIdentity(ganTicket,observed,true);
+        ganRemember=true;ganTicket=0;
+        trace("OUT_GAN_ASSISTED");count("OUT_GAN_ASSISTED");
+        changedNow();return true;
+    }
     boolean setAddress(String ticket,byte[] address){
-        if(!addressAllowed(ticket) || address==null || address.length!=6)return false;
-        output.setBroadcastIdentity(ganTicket,address);
+        return setAddress(ticket,address,false);
+    }
+    boolean setAddress(String ticket,byte[] address,boolean remember){
+        if(!addressAllowed(ticket) || !BroadcastLease.valid(address))return false;
+        output.setBroadcastIdentity(ganTicket,address,remember);
+        ganRemember=remember;ganStale=false;
         ganTicket=0;
         changedNow();
         return true;
@@ -317,6 +398,7 @@ public final class RelayService extends Service {
         previousGan="上次核对前　"+profileOfReport+"，有效 "+ganCommands+"，未识别 "+ganInvalid+
             "，长度异常 "+ganBadLength+"，转动回执 "+linkMoves+"，实体累计 "+turns+" 步\n";
         trace("OUT_GAN_RECHECK");count("OUT_GAN_RECHECK");
+        if(ganReuse){clearSaved();ganStale=true;}
         reopen();
         return true;
     }
@@ -422,7 +504,8 @@ public final class RelayService extends Service {
     }
     private void deviceReset(){
         qyResyncs=qyUncertain=qyTurnAcks=qyRechecks=0;
-        linkReport.reset();previousGan="";multiPackets=extraMoves=0;
+        linkReport.reset();previousGan=priorMatch=pendingRename="";multiPackets=extraMoves=0;
+        ganReuse=lastReuse=ganStale=ganVerified=ganRemember=false;
         meter=new TurnMeter();wcu=new WcuLink();myCommands=qyHello=qyQueries=qyAcks=qyOther=currentMtu=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
         ganStateAsked=ganStateSent=false;
@@ -819,12 +902,33 @@ public final class RelayService extends Service {
             trace(MotionRoute.supports(app,liveModel)?"OUTPUT_POSE_CAPABLE":"OUTPUT_TURNS_ONLY");
         }
         final int token=++revision;
-        namedAdv=ganBound=false;ganTicket=0;
+        namedAdv=ganBound=ganReuse=ganVerified=ganRemember=false;ganTicket=0;
+        final String key=scTarget()?broadcastKey():null;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
             output=livePort(new OutputPort.Listener(){
                 private boolean closeStuck;
                 private boolean live(){return token==revision&&running&&ready;}
+                @Override public byte[] savedBroadcast(){
+                    return key==null?null:RelayService.this.savedBroadcast(key);
+                }
+                @Override public void onSavedBroadcast(byte[] value){
+                    if(!live() || key==null || !scTarget() || !key.equals(broadcastKey()))return;
+                    if(value==null){
+                        boolean consent=prefs.getBoolean(key+".rename",false);
+                        clearSaved();
+                        // A different observation must qualify all over again.
+                        if(consent)pendingRename=key;
+                        ganStale=true;trace("OUT_GAN_EXPIRED");
+                    }
+                    else if(BroadcastLease.valid(value)){
+                        SharedPreferences.Editor editor=prefs.edit().putString(key,BroadcastMatch.format(value));
+                        if(key.equals(pendingRename))editor.putBoolean(key+".rename",true);
+                        editor.apply();pendingRename="";
+                        ganStale=false;count("OUT_GAN_SAVED");trace("OUT_GAN_SAVED");
+                    }
+                    changed();
+                }
                 @Override public boolean qiyiHistory(){return qyHistoryUsed;}
                 @Override public boolean fastMode(){return fast;}
                 @Override public void onAddressWindow(long ticket){
@@ -896,7 +1000,7 @@ public final class RelayService extends Service {
                     }
                     if("TX".equals(e))tx++;
                     if("ADV_OK".equals(e)||"ADV_NO_NAME".equals(e)){
-                        ganBound=false;
+                        ganBound=ganReuse=ganVerified=ganRemember=false;
                         namedAdv="ADV_OK".equals(e);
                         trace("OUT_"+e);
                     }
@@ -917,10 +1021,24 @@ public final class RelayService extends Service {
                         if(wcuTarget())trace("OUT_SUBSCRIBE");
                         linkMoves=ganCommands=ganInvalid=ganBadLength=0;
                         ganStateSent=ganStateAsked=false;
-                        ganSyncs=ganControls=0;ganLastBound=ganBound;
+                        ganSyncs=ganControls=0;ganLastBound=ganBound;lastReuse=ganReuse;
+                        ganVerified=false;
+                        if(scTarget())priorMatch=ganBound?"本次核对":ganReuse?"自动沿用":"默认";
                         if("gan".equals(app))trace("OUT_GAN_SUBSCRIBE");
                     }
-                    if("GAN_ADDRESS_SET".equals(e)){ganBound=true;trace("OUT_GAN_ADDRESS_SET");}
+                    if("GAN_ADDRESS_SET".equals(e)){
+                        ganBound=true;
+                        ganStale=ganReuse=ganVerified=false;
+                        trace("OUT_GAN_ADDRESS_SET");
+                    }
+                    if("GAN_REUSE".equals(e) || "GAN_RESUME".equals(e)){
+                        ganBound=ganVerified=false;ganReuse=true;trace("OUT_"+e);
+                    }
+                    if("GAN_REUSE_OK".equals(e)){ganVerified=true;trace("OUT_"+e);}
+                    if("GAN_CONTINUE".equals(e)){
+                        ganBound=ganRemember=true;ganReuse=ganVerified=false;trace("OUT_"+e);
+                    }
+                    if("GAN_REUSE_STALE".equals(e) || "GAN_SET_FALLBACK".equals(e))trace("OUT_"+e);
                     if("GAN_ADDRESS_FAILED".equals(e))trace("OUT_GAN_ADDRESS_FAILED");
                     if("GAN_CONTROL".equals(e) && ++ganControls==1)trace("OUT_GAN_CONTROL");
                     if("GAN_STATE_TX".equals(e)){ganStateSent=true;trace("OUT_GAN_STATE_TX");}
@@ -1021,6 +1139,11 @@ public final class RelayService extends Service {
         if(output!=null)output.cancelReset();changedNow();
     }
     private void closeOutput(){
+        if(output!=null && ganReuse && scTarget() && "SUBSCRIBED".equals(stage) &&
+                lastReuse && !ganVerified && hasSaved() &&
+                linkReport.failedGanStart(ganCommands,ganControls,ganInvalid,ganBadLength)){
+            clearSaved();ganStale=true;trace("OUT_GAN_EXPIRED");
+        }
         detecting=targetPoseOff=motion.forwarding=false;revision++;OutputPort old=output;output=null;
         if(old!=null){
             try{old.stop();}catch(RuntimeException ignored){}
@@ -1035,7 +1158,7 @@ public final class RelayService extends Service {
     }
     private void end(){
         ui.removeCallbacks(stalePose);
-        generation++;gate.invalidate();rawCube=baseline=null;
+        generation++;pendingRename="";gate.invalidate();rawCube=baseline=null;
         running=ready=writing=recovering=false;
         if(g2m!=null){
             G2mSession old=g2m;g2m=null;
@@ -1091,7 +1214,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.21 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.22 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -1144,11 +1267,19 @@ public final class RelayService extends Service {
              .append(" 次  长度异常 ").append(ganBadLength).append(" 次");
             if(seenPhone)s.append("  最近订阅收到图案查询 ").append(ganStateAsked?"是":"否")
              .append("  控制帧 ").append(ganControls)
-             .append("  广播标识 ").append(ganLastBound?"本次核对":"默认")
+             .append("  广播标识 ").append(priorMatch.isEmpty()?"默认":priorMatch)
              .append("  初始图案回执 ").append(ganStateSent?"有":"无")
              .append("  手动补发请求 ").append(ganSyncs).append(" 次");
+            s.append("\n常用协助　观察一致 ").append(counts.getOrDefault("OUT_GAN_OBSERVED",0))
+                .append(" 次，请求更新 ").append(counts.getOrDefault("OUT_GAN_ASSISTED",0)).append(" 次");
+            s.append("\n广播记忆　保存 ").append(counts.getOrDefault("OUT_GAN_SAVED",0))
+                .append(" 次，载入 ").append(counts.getOrDefault("OUT_GAN_REUSE",0))
+                .append(" 次，原广播恢复 ").append(counts.getOrDefault("OUT_GAN_RESUME",0))
+                .append(" 次，收到查询并发出图案 ").append(counts.getOrDefault("OUT_GAN_REUSE_OK",0))
+                .append(" 次，失效 ").append(counts.getOrDefault("OUT_GAN_REUSE_STALE",0)).append(" 次");
             if(seenPhone && ganCommands==0 && ganControls==0 && ganInvalid>0)
-                s.append(ganLastBound?"\n本次已核对广播，仍未识别目标端指令。":"\n目标端有写入，但未识别指令。建议先核对本次广播。");
+                s.append(ganLastBound?"\n本次已核对广播，仍未识别目标端指令。":lastReuse?
+                        "\n沿用后未识别指令，系统可能已换地址。请重新核对。":"\n目标端有写入，但未识别指令。建议先核对本次广播。");
             if(seenPhone && linkMoves>0)s.append("\n系统回执仅表示手机发送结果，请在魔方星球核对实际跟转。");
             s.append('\n');
         }
@@ -1174,6 +1305,9 @@ public final class RelayService extends Service {
               .put("poseModel",liveModel==null?"":MotionRoute.label(app,liveModel));
             String switchTicket=modelTicket();
             data.put("modelTicket",switchTicket).put("modelNext",alternateLabel(switchTicket));
+            data.put("ganSaved",hasSaved()).put("ganReuse",scTarget() && running && ganReuse)
+              .put("ganVerified",ganVerified).put("ganRemember",ganRemember)
+              .put("ganStale",ganStale && scTarget() && running).put("forgetTicket",forgetTicket());
             data.put("scI3",scI3()).put("ganControls",ganControls).put("ganBound",ganBound)
               .put("ganTicket",ganTicket!=0 && addressAllowed(Long.toString(ganTicket))?Long.toString(ganTicket):"")
               .put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)

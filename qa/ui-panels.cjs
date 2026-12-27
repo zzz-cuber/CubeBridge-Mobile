@@ -23,6 +23,12 @@ const g2mlive={...live,...g2m,ganBound:false,session:'10',protocol:'GAN Gen4',al
   selected:{name:'GAN251Ui_A012',tail:'A012'},g2mLog:'已连接\n已订阅',poseCount:186,poseSent:180};
 const qi={...live,brand:'gan',app:'qiyi',alias:'QY-QYSC-S-2345',protocol:'GAN Gen4',
   selected:{name:'GAN356iCarry',tail:'2345'},ganBound:false,outputMtu:247,qyHello:1,qyUncertain:1,qyCleared:1};
+const remembered={...broadcast,ganReuse:true,ganSaved:true,ganTicket:'',forgetTicket:'9-reset-3-1'};
+const ready={...live,ganBound:false,ganReuse:true,ganSaved:true,ganVerified:true};
+const waiting={...remembered,buddyRole:1,buddyWaiting:true,
+  buddyText:'常用协助已开启 30 秒。可直接连接，也可打开协助设备自动核对。'};
+const help={buddyRole:2,buddyText:'正在等常用中转手机。请保持此页打开，最多等待 45 秒。',buddyWaiting:true};
+const expired={...remembered,buddyRole:1,buddyWaiting:false,buddyText:'未收到常用设备回传，可直接试连或手动核对。'};
 const cubeApps=['moyu','gan','qiyi'];
 const widths=[[320,568],[360,720],[390,844],[393,850],[412,915],[768,1024],[844,390]];
 async function run(){
@@ -64,6 +70,41 @@ async function run(){
   for(const id of ['scMode','motionChoice','speedChoice','aliasCard','variant','twoLogs','savedOptions','performancePanel','healthRow'])
    assert(!await shown(id),id);
   await snap('simple-home');
+  assert(await shown('buddySetup')&&!await shown('buddyStatus')&&!await shown('forgetGan'));
+  await tap('buddySetup',['buddySetup','']);
+  await paint({...help,forgetTicket:'3-all-moyu'});
+  assert(await shown('buddyStatus')&&!await shown('buddyRetry')&&await shown('forgetGan'));
+  assert.match(await loc('how').innerText(),/本机协助/);
+  assert((await loc('buddyStatus').boundingBox()).y<(await loc('brands').boundingBox()).y);
+  await tap('forgetGan',['forgetGan','3-all-moyu']);
+  await paint(help);await snap('helper-home');
+  await paint({...help,buddyWaiting:false,buddyText:'未发现相符的请求，请再试一次。'});
+  await tap('buddyRetry',['buddyRetry','']);
+  await paint(remembered);
+  assert(!await shown('ganAddress')&&await shown('forgetGan')&&!await shown('buddySetup'));
+  assert.match(await loc('nameHint').innerText(),/已载入/);
+  await snap('simple-reuse');
+  await change('full');await tap('forgetGan',['forgetGan','9-reset-3-1']);
+  await paint(waiting);
+  assert(await shown('buddyStatus')&&!await shown('buddyRetry'));
+  await change('simple');await snap('relay-check');
+  await paint(expired);await tap('buddyRetry',['buddyRetry','']);
+  await paint({...ready,ganVerified:false,ganCommands:0});
+  assert.match(await loc('boundNote').innerText(),/等待/);
+  await paint(ready);
+  assert(!await shown('forgetGan')&&!await shown('buddyStatus'));
+  assert.match(await loc('boundNote').innerText(),/已沿用/);
+  await snap('simple-verified');
+  await paint({...live,ganRemember:true,ganVerified:true,ganSaved:true});
+  assert.match(await loc('boundNote').innerText(),/已记住/);
+  await paint({...invalid,ganReuse:true,buddyRole:1});
+  assert.match(await loc('scStatus').innerText(),/常用协助设备/);
+  assert(await shown('rescueGan')&&!await shown('buddyStatus'));
+  await paint({...broadcast,ganStale:true});
+  assert.match(await loc('nameHint').innerText(),/已失效/);
+  await paint({...g2m,...help,forgetTicket:'expired'});
+  assert(!await shown('buddySetup')&&!await shown('forgetGan')&&!await shown('buddyStatus'));
+  await paint({});
   await tap('simplePanel',null);
   await tap('assistGan',['assistGan','']);
   await tap('start',['start','']);await tap('solo',['solo','']);
@@ -169,7 +210,7 @@ async function run(){
    assert.deepEqual(result.actions,Array.from({length:64},(_,i)=>['panel',i%2===0?'full':'simple']));
   }
   const fixtures=cubeApps.flatMap(brand=>cubeApps.map(app=>({brand,app}))).concat([
-   g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,
+   g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,remembered,ready,waiting,help,expired,{...broadcast,ganStale:true},{...invalid,ganReuse:true,buddyRole:1},
    {...live,approval:true,ticket:95},{...live,queued:10},{...scan,devices:[{...device,name:'QY-'+('x'.repeat(56))}]},
    {brand:'qiyi',app:'gan',autoMotion:false,scAuto:false,scI3:true,fast:false},{...live,turns:20000,selected:{...device,name:'a'.repeat(44)}}]);
   const measures=[];

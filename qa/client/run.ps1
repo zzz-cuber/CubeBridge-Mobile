@@ -25,7 +25,7 @@ try {
     $out=Join-Path $dir 'classes'
     New-Item -ItemType Directory -Path $out | Out-Null
     $common=(Get-ChildItem -LiteralPath $src -Filter '*.java' -File | Where-Object {
-        $_.Name -notin @('Physical.java','Virtual.java','SelfCheck.java','MainActivity.java','RelayService.java','G2mHost.java','BroadcastDialog.java')
+        $_.Name -notin @('Physical.java','Virtual.java','SelfCheck.java','MainActivity.java','RelayService.java','G2mHost.java','BroadcastDialog.java','BuddyRadio.java','BuddySetup.java')
     }).FullName
     & "$tools\javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -d $out $common (Join-Path $PSScriptRoot "ClientPeripheral.java")
     if ($LASTEXITCODE -ne 0) {throw "Could not compile virtual peripheral"}

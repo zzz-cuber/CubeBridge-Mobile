@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.21 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.22 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.21)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.22)核对版本和附件。
+
+## beta.22 · 三阶广播记忆与常用协助
+
+z的三次方为奇艺、魔域转魔方星球增加了本机记录、恢复广播、用户可选的前台协助和对应测试。使用 Android 系统蓝牙接口和 Java 标准库。未新增第三方运行库。已移植的主程序、三阶协议来源以及二阶 G2M Bridge V1.1 原作者 hjleva 的署名与许可继续适用。
 
 ## beta.21 · 简洁版与全面版
 

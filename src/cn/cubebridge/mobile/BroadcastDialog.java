@@ -31,6 +31,13 @@ final class BroadcastDialog {
     private BluetoothLeAdvertiser sender;
     private AlertDialog dialog;
     private TextView instruction,status;
+    private CheckBox remember;
+    static CheckBox rememberBox(Activity host){
+        CheckBox box=new CheckBox(host);
+        box.setText("记住成功的广播（仅存本机，下次广播时附近可见）");
+        box.setChecked(true);box.setSaveEnabled(false);
+        return box;
+    }
     private LinearLayout rows;
     private long start;
     private String selectedKey;
@@ -55,6 +62,10 @@ final class BroadcastDialog {
         instruction.setText(tablet?
             "这台设备只做核对，无需连接实体魔方。先在魔方星球断开连接。\n\n中转端保持广播，点「核对本次广播」。在下方选择名称和六位核对码都相同的一项。":
             relay.previewName()+"   核对码  "+BroadcastMatch.tag(expected)+"\n\n平时只需中转端安装 CubeBridge。用内置回传核对时，另一台安卓手机或平板也要装同一版本。\n\n另一台选「三阶」，不用搜索魔方。在首页点「协助手机核对广播」，选对名称和六位核对码，再点「回传给中转手机」。");
+        if(!tablet){
+            remember=rememberBox(host);body.addView(remember);
+            line(body).setText("收到魔方星球查询并发出图案后才会记住。下次先试连，安卓换地址后可能需要重新核对。可在三阶首页清除。");
+        }
         status=line(body);
         rows=new LinearLayout(host);rows.setOrientation(LinearLayout.VERTICAL);body.addView(rows);
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(tablet?"协助手机核对广播":"核对本次广播")
@@ -126,7 +137,7 @@ final class BroadcastDialog {
         b.setText(tablet?r.getDeviceName()+"  ·  "+BroadcastMatch.tag(id)+"\n地址尾号 "+observed.substring(12):
             "确认尾号 "+observed.substring(12)+" 并使用");
         status.setText(tablet?"点选后可查看完整地址。请确认是自己的中转手机。":
-            "请与协助设备核对地址尾号。只更新本次广播，断开后失效。尾号不一致请关闭。");
+            "请与协助设备核对地址尾号。尾号不一致请关闭。");
         rows.addView(b);
         b.setOnClickListener(v->{
             if(!scanning || !active()){close();return;}
@@ -135,7 +146,7 @@ final class BroadcastDialog {
             if(tablet){selectedKey=key;confirm(selected,address,observed,mismatch,r.getDeviceName());}
             else{
                 stopScan();
-                boolean ok=relay.setAddress(ticket,address);
+                boolean ok=relay.setAddress(ticket,address,remember.isChecked());
                 Toast.makeText(host,ok?"正在更新。请等协助设备自动复查，再回魔方星球。":"广播已变化，未更新。",Toast.LENGTH_SHORT).show();
                 close();
             }

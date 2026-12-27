@@ -20,11 +20,18 @@ final class RadioPort implements OutputPort {
               Function<Listener,OutputPort> make){
         this.radio=radio;this.ui=ui;this.owner=owner;
         boolean fast=owner.fastMode(), history=owner.qiyiHistory();
+        byte[] saved=owner.savedBroadcast();
+        final byte[] snapshot=saved==null?null:saved.clone();
         refreshPermission();
         target=make.apply(new Listener(){
             public void onPhase(String phase,String info){publish(()->owner.onPhase(phase,info));}
             public void onEvent(String e){publish(()->owner.onEvent(e));}
             public void onAddressWindow(long ticket){publish(()->owner.onAddressWindow(ticket));}
+            public byte[] savedBroadcast(){return snapshot==null?null:snapshot.clone();}
+            public void onSavedBroadcast(byte[] value){
+                byte[] copy=value==null?null:value.clone();
+                publish(()->owner.onSavedBroadcast(copy));
+            }
             public void onQuery(){publish(owner::onQuery);}
             public void onReset(){publish(owner::onReset);}
             public boolean fastMode(){return fast;}
@@ -68,8 +75,11 @@ final class RadioPort implements OutputPort {
         radio.accept(this::release);
     }
     public void setBroadcastIdentity(long ticket,byte[] address){
+        setBroadcastIdentity(ticket,address,false);
+    }
+    public void setBroadcastIdentity(long ticket,byte[] address,boolean remember){
         byte[] copy=address.clone();
-        send(()->target.setBroadcastIdentity(ticket,copy));
+        send(()->target.setBroadcastIdentity(ticket,copy,remember));
     }
     private final java.util.concurrent.atomic.AtomicLong sampleNumber=new java.util.concurrent.atomic.AtomicLong();
     public void sourceMotion(boolean enabled){send(()->target.sourceMotion(enabled));}

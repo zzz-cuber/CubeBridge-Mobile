@@ -93,7 +93,7 @@ final class RelayFlow {
     void boot(){
         Build.VERSION.SDK_INT=api;
         app.onCreate();
-        check(num("order")==3&&yes("autoMotion")&&yes("fast"),"first launch");
+        check(num("order")==3&&yes("autoMotion") && (yes("scFour")?!yes("fast"):yes("fast")),"initial mode");
         check(!yes("qyHistory"),"default history must be off");
         app.choose(from,to,"B",3);app.speed(fast);
         if (to.equals("qiyi")) {
@@ -394,7 +394,133 @@ final class RelayFlow {
         check(physical.boosted>0,"new session did not request priority");
         finish();
     }
+    // Start with the same application preferences but entirely new service,
+    // Bluetooth stack, input and client objects (cold process on the same phone).
+    RelayFlow cold(){
+        RelayFlow next=new RelayFlow(api,from,to,hasSensor,true);
+        next.override=override;
+        for(String name:new String[]{"peripheral","settings"})
+            next.app.getSharedPreferences(name,0).putAll(app.getSharedPreferences(name,0));
+        return next;
+    }
+    String model(){return yes("scFour")?"G4":yes("scI3")?"I3":"B";}
+    String memory(){return BroadcastLease.key(from,model());}
+    void readyForName(){
+        boot();
+        if(hasSensor)pose(1);
+        run(1650);
+        check("ADVERTISING".equals(str("stage"))&&!yes("namedAdv"),"expected name offer");
+        check(!yes("ganReuse"),"must not reuse on anonymous advertisement");
+    }
+    void applyName(){
+        String name=str("alias");
+        app.borrowName(str("session"),name);
+        run(1600);
+        check(yes("namedAdv")&&name.equals(app.m.adapter.name),"named broadcast");
+    }
+    static final String observed="42:19:7C:32:0F:A1";
+    void checkOverAir(String expected){
+        BluetoothLeAdvertiser adv=app.m.adapter.radio;
+        check(adv.active && Arrays.equals(GanBridge.manufacturer(Wire.mac(expected)),adv.data.payload),
+                "manufacturer record");
+        check(!app.report().contains(observed) && !app.view().toString().contains(observed),"private broadcast in UI or logs");
+    }
+    void verifyAgain(String actual,boolean memory){
+        String ticket=str("ganTicket");
+        check(!ticket.isEmpty() && app.checkIdentity(ticket)!=null,"no manual ticket");
+        check(!app.setAddress(ticket,Wire.mac("02:00:00:00:00:00"),memory),"placeholder accepted");
+        check(!app.setAddress("expired",Wire.mac(actual),memory),"old dialog");
+        check(app.setAddress(ticket,Wire.mac(actual),memory),"manual update");
+        run(10);
+        check(yes("ganBound") && !yes("ganSaved") && !yes("ganVerified"),"premature save before query");
+        checkOverAir(actual);
+    }
+    void rememberFlow(){
+        readyForName();applyName();
+        String profile=model(),slot=memory();
+        verifyAgain(observed,true);attach();
+        check(yes("ganVerified") && yes("ganSaved") && !yes("ganReuse"),"first confirmed query not saved");
+        check(observed.equals(app.getSharedPreferences("settings",0).getString(slot,"")),"wrong slot");
+        check(app.report().contains("广播记忆　保存 1 次"),"saved counter missing");
+        burst(40,hasSensor);
+        BluetoothLeAdvertiser adv=app.m.adapter.radio;
+        AdvertisingSet retained=adv.currentSet;
+        int starts=adv.starts;
+        check(!adv.active && retained!=null && adv.pauses==1,"set not parked");
+        peripheral.cb.onConnectionStateChange(client,0,0);run(720);
+        check(adv.active && adv.currentSet==retained && adv.starts==starts && adv.resumes==1,"set changed at reconnect");
+        check(yes("ganReuse") && !yes("ganVerified") && str("ganTicket").isEmpty(),"resume marked as verified");
+        String forget=str("forgetTicket");
+        check(!forget.isEmpty(),"missing manual fallback");
+        checkOverAir(observed);
+        attach();check(yes("ganVerified") && !app.forgetBroadcast(forget),"old delete after reconnect");
+        burst(48,hasSensor);
+        check(app.report().contains("自动沿用"),"missing resume evidence");
+        finish();
+        RelayFlow next=cold();
+        next.readyForName();
+        next.check(next.yes("ganSaved") && profile.equals(next.model()),"same route after restart");
+        next.check(!next.app.autoAlias(next.str("session"),next.str("alias")),"no implied name consent");
+        next.check(next.app.allowSavedAlias(next.str("session"),next.str("alias"),true),"save opt-in");
+        next.applyName();next.checkOverAir(observed);
+        next.check(next.yes("ganReuse")&&!next.yes("ganVerified"),"cold reused record must be pending");
+        next.attach();next.burst(36,hasSensor);
+        next.check(next.yes("ganVerified")&&next.str("rescueTicket").isEmpty(),"cold exchange failed");
+        next.finish();
+
+        // A replacement controller can reject the previous choice. Only an
+        // explicit action or a failed link ending may restart the advertiser.
+        RelayFlow rotated=next.cold();
+        rotated.readyForName();
+        rotated.check(rotated.app.autoAlias(rotated.str("session"),rotated.str("alias")),"opted in alias missing");
+        rotated.applyName();rotated.checkOverAir(observed);
+        rotated.attach(true);
+        rotated.check(!rotated.yes("ganVerified") && !rotated.str("rescueTicket").isEmpty() &&
+                !rotated.peripheral.closed && !rotated.physical.closed,"failed reuse must not disconnect automatically");
+        if(api==26 || api==33){
+            String ticket=rotated.str("rescueTicket");
+            rotated.check(rotated.app.rescueGan(ticket) && !rotated.app.rescueGan(ticket),"reuse recheck guard");
+            rotated.run(1250);
+        }else{
+            rotated.peripheral.cb.onConnectionStateChange(rotated.client,0,0);
+            rotated.run(780);
+        }
+        rotated.check(!rotated.yes("ganSaved")&&!rotated.yes("ganReuse")&&!rotated.physical.closed,"expired record survived");
+        rotated.verifyAgain("55:2A:97:83:15:0C",true);rotated.attach();rotated.burst(23,hasSensor);
+        rotated.check(rotated.yes("ganVerified")&&rotated.yes("ganSaved"),"replacement not remembered");
+        rotated.finish();
+
+        RelayFlow clear=rotated.cold();
+        clear.readyForName();clear.applyName();clear.checkOverAir("55:2A:97:83:15:0C");
+        String retry=clear.str("forgetTicket");
+        clear.check(!clear.app.forgetBroadcast("bad")&&clear.app.forgetBroadcast(retry),"manual return to fresh broadcast");
+        clear.run(1200);
+        clear.check(!clear.yes("ganSaved")&&!clear.str("ganTicket").isEmpty()&&!clear.app.forgetBroadcast(retry),"manual restart");
+        clear.verifyAgain(observed,false);clear.attach();clear.burst(8,hasSensor);
+        clear.check(!clear.yes("ganSaved")&&!clear.yes("ganRemember"),"one-time saved");
+        clear.finish();
+
+        RelayFlow idle=rotated.cold();
+        idle.app.onCreate();
+        String removeTicket=idle.str("forgetTicket");
+        idle.check(!removeTicket.isEmpty() && idle.app.forgetBroadcast(removeTicket) && !idle.app.forgetBroadcast(removeTicket) &&
+                !idle.app.getSharedPreferences("settings",0).contains(slot),"idle erase");
+        idle.app.onDestroy();Handler.clear();
+    }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("buddy")){
+            BuddyFlow.verify();
+            if(args.length>0)return;
+        }
+        if(args.length==0 || args[0].equals("remember")){
+            for(int api:new int[]{26,31,33,35})for(String src:new String[]{"qiyi","moyu"})
+                for(String mode:new String[]{"gen2","i3","gen4"}){
+                    RelayFlow flow=new RelayFlow(api,src,"gan",!mode.equals("gen2"),true);
+                    flow.override=mode;flow.rememberFlow();
+                }
+            System.out.println("24 remembered route/model/API cases: cold start, retained set, stale, recovery, erase and opt-out PASS");
+            if(args.length>0)return;
+        }
         if(args.length==0 || args[0].equals("retry")){
             for(int api:new int[]{26,31,33,35})for(String src:new String[]{"qiyi","moyu"})
                 for(boolean gyro:new boolean[]{false,true})new RelayFlow(api,src,"gan",gyro,true).retryOnlyTarget();

@@ -3,7 +3,7 @@ param([string]$JdkBin="$env:JAVA_HOME\bin")
 $ErrorActionPreference='Stop'
 $source=Join-Path $PSScriptRoot '..\..\src\cn\cubebridge\mobile'
 $common=Get-ChildItem -LiteralPath $source -Filter '*.java' -File |
-  Where-Object { $_.Name -notin @('Virtual.java','Physical.java','SelfCheck.java','MainActivity.java','RelayService.java','G2mHost.java','BroadcastDialog.java') }
+  Where-Object { $_.Name -notin @('Virtual.java','Physical.java','SelfCheck.java','MainActivity.java','RelayService.java','G2mHost.java','BroadcastDialog.java','BuddyRadio.java','BuddySetup.java') }
 $work=Join-Path $env:TEMP ('CubeBridgeBLE-'+[Guid]::NewGuid().ToString('N'))
 foreach($job in @(@{name='central';file='Physical';test='FakeGatt'},@{name='periph';file='Virtual';test='GattSimulation'})){
   $out=Join-Path $work $job.name

@@ -11,6 +11,9 @@ interface OutputPort {
         default boolean qiyiHistory(){return false;}
         default boolean fastMode(){return false;}
         default void onAddressWindow(long ticket){}
+        // Internal only. Neither goes to the WebView, logs or the diagnostic report.
+        default byte[] savedBroadcast(){return null;}
+        default void onSavedBroadcast(byte[] value){}
         // Queue depth in turns, excluding an in-flight notification. batch > 0 only on
         // a successful submission. An unavailable timing sample is reported as -1.
         default void onTraffic(int pending,int batch,long waitMs,long callbackMs){}
@@ -18,6 +21,9 @@ interface OutputPort {
 
     default void refreshPermission(){}
     default void setBroadcastIdentity(long ticket,byte[] address){}
+    default void setBroadcastIdentity(long ticket,byte[] address,boolean remember){
+        setBroadcastIdentity(ticket,address);
+    }
     String suggestedName(String app,String profile);
     void start(String app,String profile,Cube initial,int battery);
     void stop();

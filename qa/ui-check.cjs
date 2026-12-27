@@ -46,7 +46,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.21/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.22/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());

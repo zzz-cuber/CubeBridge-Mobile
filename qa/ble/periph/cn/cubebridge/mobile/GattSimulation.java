@@ -66,7 +66,48 @@ public class GattSimulation implements OutputPort.Listener {
  static byte[] op(Wire.Codec c,int opcode){byte[] b=new byte[20];b[0]=(byte)opcode;return c.encrypt(b);}
  void elapse(int millis){for(int i=0;i<millis;i++){if(s.pending)ack();Handler.run(1);}if(s.pending)ack();}
  void checkPace(){for(int i=1;i<s.times.size();i++)chk(s.times.get(i)-s.times.get(i-1)>=20,"separation 20ms or more "+s.times);}
- // The optional address belongs exclusively to this running advertisement.
+ // An approved set is parked while GATT is owned. Exercise real callback
+ // orderings, including a disconnect before the controller acknowledges pause.
+ void rememberedRace(String model,int mode){
+   setup("gan",model,true);
+   byte[] approved=Wire.mac("42:27:19:35:46:AE");
+   v.setBroadcastIdentity(window,approved,true);run();
+   chk(window==0 && radio.updates==1 && phase.equals("ADVERTISING"),"set approved");
+   AdvertisingSet original=radio.currentSet;
+   if(mode==0||mode==1||mode==5)radio.delayEnable=true;
+   if(mode==2)radio.enableFailure=1;
+   if(mode==3)radio.unsupportedEnable=true;
+   link();
+   cb.onDescriptorWriteRequest(tablet,1,descriptor,false,true,0,new byte[]{1,0});run();
+   chk(phase.equals("SUBSCRIBED") && s.response==0,"owner during pause");
+   // The client subscribes but never asks. Initial notifications are insufficient.
+   elapse(200);chk(num("GAN_REUSE_OK")==0,"passive connection persisted");
+   if(mode==5){
+      v.stop();run();radio.finishEnable();Handler.run(3500);
+      chk(!radio.active && s.closed && radio.starts==1,"late pause after stop");return;
+   }
+   if(mode==4)radio.enableFailure=2;
+   if(mode==6||mode==7)radio.delayEnable=true;
+   s.pending=false;cb.onConnectionStateChange(tablet,0,0);run();Handler.run(240);
+   if(mode==0){
+      radio.finishEnable();run();radio.finishEnable();run();
+      chk(phase.equals("ADVERTISING") && radio.active && radio.currentSet==original &&
+          num("GAN_CONTINUE")==1 && num("GAN_RESUME")==0,"pending set resumed as saved");
+      chk(Arrays.equals(approved,InputProfile.advertised("gan",radio.data.company,radio.data.payload)),"wrong paused data");
+   }else if(mode==7){
+      v.stop();run();radio.finishEnable();Handler.run(3000);
+      chk(!radio.active && s.closed && radio.starts==1,"late resume after stop");return;
+   }else{
+      Handler.run(3200);
+      if(mode==1 || mode==6){radio.finishEnable();run();}
+      chk(phase.equals("ADVERTISING") && radio.active && radio.currentSet!=original &&
+          num("GAN_SET_FALLBACK")==1 && num("GAN_RESUME")==0 && window!=0,"failed set fallback "+mode);
+      chk(Arrays.equals(id,InputProfile.advertised("gan",radio.data.company,radio.data.payload)),
+          "unconfirmed value persisted after fallback "+mode);
+   }
+   stop();
+ }
+ // Without opt-in, the address belongs exclusively to this running advertisement.
  void checkWindow(String model,boolean supported){
    radio.unsupportedSet=!supported;
    setup("gan",model,true);
@@ -934,6 +975,7 @@ public class GattSimulation implements OutputPort.Listener {
     for(int mode=0;mode<4;mode++)new GattSimulation(false).windowRace(mode);
     for(String model:new String[]{"B","I3","G4"}){
        for(boolean supported:new boolean[]{true,false})new GattSimulation(false).checkWindow(model,supported);
+       for(int kind=0;kind<8;kind++)new GattSimulation(false).rememberedRace(model,kind);
        for(String brand:new String[]{"qiyi","moyu"})for(boolean ask:new boolean[]{false,true})
           new GattSimulation(false).scGan(model,ask,brand);
     }

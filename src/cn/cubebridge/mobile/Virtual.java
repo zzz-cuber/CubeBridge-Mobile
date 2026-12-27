@@ -49,9 +49,12 @@ final class Virtual implements OutputPort {
     private static final java.util.concurrent.atomic.AtomicLong windows=new java.util.concurrent.atomic.AtomicLong();
 
     @Override public void setBroadcastIdentity(long window,byte[] address){
+        setBroadcastIdentity(window,address,false);
+    }
+    @Override public void setBroadcastIdentity(long window,byte[] address,boolean remember){
         Session s=active;
-        if(s==null || address==null || address.length!=6)return;
-        s.run(()->s.updateIdentity(window,address.clone()));
+        if(s==null || !BroadcastLease.valid(address))return;
+        s.run(()->s.updateIdentity(window,address.clone(),remember));
     }
 
     @Override public void my22Compatibility(boolean enabled) { /* Not used for 3x3. */ }
@@ -310,7 +313,14 @@ final class Virtual implements OutputPort {
         AdvertisingSet currentSet;
         byte[] updating;
         long window;
-        boolean bound;
+        boolean bound,saveUpdate;
+        final BroadcastLease lease;
+        byte[] emitted;
+        // A retained set is disabled while a peer owns the link. Re-enabling
+        // the same set can preserve the address, but Android may still rotate it.
+        static final int ON=0, DISABLING=1, PARKED=2, ENABLING=3;
+        int setState,operation;
+        boolean waitingToResume;
         final byte[] id;
         final String suggested;
         final InputProfile layout;
@@ -358,6 +368,8 @@ final class Virtual implements OutputPort {
             queue=new RelayOutbox(wcu(),fast);
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
+            emitted=id;
+            lease=new BroadcastLease(gan?listener.savedBroadcast():null);
             out=Frames.output(app,profile,id,initial,battery,qiyi && !qiyiTiming);
             InputProfile[] options=InputProfile.profiles(app);
             layout=options[gan4?0:options.length-1]; // GAN4, GAN2, QYSC or MY3
@@ -469,7 +481,13 @@ final class Virtual implements OutputPort {
             AdvertiseData.Builder response=new AdvertiseData.Builder();
             String target=gan?"gan":qiyi?"qiyi":"moyu";
             int company=BroadcastMatch.company(target);
-            byte[] payload=BroadcastMatch.manufacturer(target,id);
+            if(gan){
+                bound=false;
+                byte[] initial=lease.start(named,id);
+                if(!Arrays.equals(initial,emitted))out=GanBridge.withIdentity(out,initial);
+                emitted=initial;
+            }
+            byte[] payload=BroadcastMatch.manufacturer(target,emitted);
             if (qiyi) {
                 if(named && split) response.setIncludeDeviceName(true);
                 data.addServiceUuid(new ParcelUuid(layout.service));
@@ -495,6 +513,7 @@ final class Virtual implements OutputPort {
                         namedBroadcast=named;
                         if (named && split) listener.onEvent("ADV_NAME_RESPONSE");
                         listener.onEvent(named?"ADV_OK":"ADV_NO_NAME");
+                        if(lease.restored())listener.onEvent("GAN_REUSE");
                         if (prospective==null) advertisingPhase();
                     });
                 }
@@ -559,11 +578,29 @@ final class Virtual implements OutputPort {
                         });
                     });
                 }
+                @Override public void onAdvertisingEnabled(AdvertisingSet set,boolean enabled,int status){
+                    post(()->{
+                        if(setCallback!=this || currentSet!=set || setState!=(enabled?ENABLING:DISABLING))return;
+                        if(status!=0){restartInstead();return;}
+                        ++operation;
+                        setState=enabled?ON:PARKED;
+                        if(enabled){
+                            waitingToResume=false;
+                            advStarted=true;
+                            listener.onEvent(lease.selectedRecord()?"GAN_RESUME":"GAN_CONTINUE");
+                            if(peer==null && prospective==null)advertisingPhase();
+                        }else if(waitingToResume)toggle(true);
+                    });
+                }
                 @Override public void onAdvertisingDataSet(AdvertisingSet set,int status){
                     post(()->{
                         if(setCallback!=this || currentSet!=set || updating==null)return;
                         if(status!=0){addressFailure();return;}
                         out=GanBridge.withIdentity(out,updating);
+                        emitted=updating;
+                        if(lease.selectedRecord() && !Arrays.equals(lease.selected(),updating))
+                            listener.onSavedBroadcast(null);
+                        lease.approved(updating,saveUpdate);
                         updating=null;
                         bound=true;
                         listener.onEvent("GAN_ADDRESS_SET");
@@ -594,10 +631,12 @@ final class Virtual implements OutputPort {
             listener.onEvent("GAN_ADDRESS_FAILED");
             error("本次广播核对未完成。请重新开启广播，按默认方式连接。");
         }
-        void updateIdentity(long n,byte[] address){
+        void updateIdentity(long n,byte[] address,boolean remember){
             if(!gan || n==0 || n!=window || peer!=null || prospective!=null || closing ||
-               !advStarted || currentSet==null || !namedBroadcast || updating!=null || bound)return;
+               !advStarted || currentSet==null || !namedBroadcast || updating!=null ||
+               ((bound || lease.restored()) && !(remember && lease.selectedRecord())))return;
             addressWindow(false);
+            saveUpdate=remember;
             updating=address;
             listener.onPhase("STARTING","正在更新本次广播，请稍候再连接");
             currentSet.setAdvertisingData(new AdvertiseData.Builder().setIncludeDeviceName(true)
@@ -606,12 +645,60 @@ final class Virtual implements OutputPort {
         }
 
         void advertisingPhase() {
-            addressWindow(currentSet!=null && !bound && updating==null && peer==null && prospective==null);
-            listener.onPhase("ADVERTISING",bound ? "本次广播已更新。可在安卓平板复查，再连接 "+suggested : namedBroadcast ? "广播已开启，请在平板中选择 "+suggested :
+            addressWindow(currentSet!=null && (!bound || lease.selectedRecord()) && updating==null && peer==null && prospective==null);
+            listener.onPhase("ADVERTISING",lease.selectedRecord() || lease.restored() ? "已载入上次核对。请在魔方星球连接 "+suggested :
+                    bound ? "本次广播已更新。可在安卓平板复查，再连接 "+suggested : namedBroadcast ? "广播已开启，请在平板中选择 "+suggested :
                     "已广播协议字段。先在另一台设备搜索，搜不到时再试建议名。");
         }
 
+        // Pause instead of destroying a confirmed advertising set. All
+        // transitions are fenced by set identity, operation and session.
+        void toggle(boolean enable){
+            final int op=++operation;
+            setState=enable?ENABLING:DISABLING;
+            advStarted=false;
+            try{
+                currentSet.enableAdvertising(enable,0,0);
+                later(2400,()->{if(operation==op)restartInstead();});
+            }catch(RuntimeException unsupported){restartInstead();}
+        }
+        void restartInstead(){
+            boolean resume=waitingToResume;
+            listener.onEvent("GAN_SET_FALLBACK");
+            stopAdvert();
+            if(resume && peer==null && prospective==null)laterEpoch(200,()->advertise(true));
+        }
+        void afterDisconnect(){
+            if(gan && lease.forgetOnDrop()){
+                if(lease.selectedRecord())listener.onSavedBroadcast(null);
+                lease.forget();
+                listener.onEvent("GAN_REUSE_STALE");
+                stopAdvert();
+            }
+            lease.resetEvidence();
+            resetLink(true);
+            listener.onEvent("PEER_DOWN");
+            listener.onPhase("STARTING","平板已断开，正在恢复广播");
+            laterEpoch(200,()->{
+                if(peer!=null || prospective!=null)return;
+                if(currentSet!=null && lease.reusable() && suggested.equals(adapter.getName())){
+                    waitingToResume=true;
+                    if(setState==PARKED)toggle(true);
+                    else if(setState!=DISABLING)restartInstead();
+                }else{
+                    if(advert!=null)stopAdvert();
+                    advertise(true);
+                }
+            });
+        }
+        void recordExchange(){
+            if(!lease.takeSuccess())return;
+            byte[] accepted=lease.commit();
+            if(accepted!=null)listener.onSavedBroadcast(accepted);
+            listener.onEvent("GAN_REUSE_OK");
+        }
         void stopAdvert() {
+            ++operation;setState=ON;waitingToResume=false;
             AdvertiseCallback previous=advert;
             advert=null;
             addressWindow(false);
@@ -650,7 +737,6 @@ final class Virtual implements OutputPort {
             beforeSubscribe.clear();
             out.newSession();
             if (disconnect) {
-                if(bound){out=GanBridge.withIdentity(out,id);bound=false;}
                 peer=prospective=null;
                 mtu=23;
                 inFlight=null;flight=null;
@@ -663,11 +749,14 @@ final class Virtual implements OutputPort {
         boolean claim(BluetoothDevice d) {
             if (closing || updating!=null || !services.isEmpty()) return false;
             if (peer!=null) return peer.equals(d);
-            if (advert==null) return false;
+            if (advert==null || setState==PARKED || setState==DISABLING) return false;
             peer=d;
             Integer initialMtu=mtus.get(d);
             mtu=initialMtu==null ? 23 : initialMtu;
-            stopAdvert();
+            if(currentSet!=null && lease.reusable() && setState==ON){
+                addressWindow(false);
+                toggle(false);
+            }else stopAdvert();
             if (!d.equals(prospective)) listener.onEvent("PEER_UP");
             prospective=null;
             listener.onPhase("CONNECTED","平板已访问服务，等待订阅通知");
@@ -692,7 +781,7 @@ final class Virtual implements OutputPort {
         @Override public void onConnectionStateChange(BluetoothDevice device,int status,int newState) {
             post(() -> {
                 if (newState==BluetoothProfile.STATE_CONNECTED && status==GATT_SUCCESS &&
-                        advert!=null && peer==null && prospective==null) {
+                        advert!=null && peer==null && prospective==null && setState!=PARKED && setState!=DISABLING) {
                     // Log the link even if the client times out before its first
                     // ATT request. Do not reserve this service for that link yet.
                     if(updating!=null){server.cancelConnection(device);return;}
@@ -706,9 +795,9 @@ final class Virtual implements OutputPort {
                         prospective=null;
                         if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
                         listener.onEvent("PEER_DOWN");
-                        // A link can end before any ATT read. Expire the confirmed
-                        // address even then, just as for a subscribed client.
-                        if(bound){
+                        // Pre-ATT probes never earn a saved record. When the
+                        // user chose one use only, keep the old expiry rule.
+                        if(bound && !lease.reusable()){
                             stopAdvert();
                             resetLink(true);
                             listener.onPhase("STARTING","连接已结束，正在恢复默认广播");
@@ -718,10 +807,7 @@ final class Virtual implements OutputPort {
                     }
                     if (!device.equals(peer)) return;
                     if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
-                    resetLink(true);
-                    listener.onEvent("PEER_DOWN");
-                    listener.onPhase("STARTING","平板已断开，正在恢复广播");
-                    laterEpoch(200,() -> advertise(true));
+                    afterDisconnect();
                 }
             });
         }
@@ -813,7 +899,9 @@ final class Virtual implements OutputPort {
                 } else if (off!=0) status=GATT_INVALID_OFFSET;
                 else if (!out.validLength(bytes.length)) status=GATT_INVALID_ATTRIBUTE_LENGTH;
                 else if (staged!=null) status=GATT_REQUEST_NOT_SUPPORTED;
-                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH && d.equals(peer))listener.onEvent("GAN_BAD_LENGTH");
+                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH && d.equals(peer)){
+                    lease.unknown();listener.onEvent("GAN_BAD_LENGTH");
+                }
                 if (response) respond(d,req,status,prepare?off:0,prepare && status==GATT_SUCCESS?bytes:null);
                 if (!prepare && !stub && status==GATT_SUCCESS && !closing) receive(bytes);
             });
@@ -826,7 +914,9 @@ final class Virtual implements OutputPort {
                 staged=null;
                 int status=execute && (bytes==null || !out.validLength(bytes.length)) ?
                         GATT_INVALID_ATTRIBUTE_LENGTH : GATT_SUCCESS;
-                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH)listener.onEvent("GAN_BAD_LENGTH");
+                if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH){
+                    lease.unknown();listener.onEvent("GAN_BAD_LENGTH");
+                }
                 respond(d,req,status,0,null);
                 if (execute && status==GATT_SUCCESS && !closing) receive(bytes);
             });
@@ -834,6 +924,7 @@ final class Virtual implements OutputPort {
 
         void subscribe() {
             subscribed=true;
+            lease.resetEvidence();
             handshake.subscribe();
             sensorAfter=now()+180;
             listener.onEvent("MTU_"+mtu);
@@ -992,8 +1083,9 @@ final class Virtual implements OutputPort {
         void process(byte[] frame,boolean early) {
             queue.barrier(); // A command can also be ACK-only, with no reply in the FIFO.
             OutputCodec.Reply reply=out.command(frame,now());
-            if (reply.ignored) { listener.onEvent("RX_INVALID");handshake.unknown();return; }
+            if (reply.ignored) { listener.onEvent("RX_INVALID");handshake.unknown();lease.unknown();return; }
             if (reply.passive) {
+                if(gan)lease.heard(false);
                 listener.onEvent(gan?"GAN_CONTROL":"QY_ACK");
                 if (qiyi && reply.turnAck) listener.onEvent("QY_TURN_ACK");
                 return;
@@ -1004,6 +1096,10 @@ final class Virtual implements OutputPort {
                 listener.onEvent(reply.sensor==0?"TARGET_POSE_OFF":"TARGET_POSE_ON");
             }
             handshake.reply(reply);
+            if(gan && !reply.close && !reply.reset){
+                lease.heard(reply.query || reply.stateQuery || reply.history || reply.info);
+                recordExchange();
+            }
             if (reply.close) {
                 listener.onEvent("PEER_REQUEST_CLOSE");
                 disconnect("平板请求断开");
@@ -1215,7 +1311,10 @@ final class Virtual implements OutputPort {
                     return;
                 }
                 callbackErrors=0;
-                if(inFlightRevision==baselineRevision)handshake.delivered(completed);
+                if(inFlightRevision==baselineRevision){
+                    handshake.delivered(completed);
+                    if(gan && completed==Kind.BASE){lease.delivered();recordExchange();}
+                }
                 listener.onEvent("TX");
                 if (turn) listener.onEvent("MOVE_TX");
                 pump();

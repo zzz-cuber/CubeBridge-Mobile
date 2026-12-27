@@ -20,6 +20,89 @@ import java.util.*;
 public final class MainActivity extends Activity {
     private RelayService service;
     private BroadcastDialog broadcast;
+    private BuddySetup buddy;
+    private BuddyRadio radio;
+    private String activeCheck="",buddyText="";
+    private boolean manualCheck;
+    private final Handler screen=new Handler(Looper.getMainLooper());
+    private void stopBuddy(){
+        if(radio!=null)radio.close();
+        radio=null;activeCheck=buddyText="";
+    }
+    private void requestBuddy(){
+        if(asking || !here || service==null)return;
+        stopBuddy();manualCheck=false;
+        if(buddy.role()==BuddySetup.HELPER && service.canAssist()){
+            String[] needed=Build.VERSION.SDK_INT>=31?
+                    new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_ADVERTISE}:new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+            for(String p:needed)if(!permitted(p)){
+                asking=true;requestPermissions(needed,93);return;
+            }
+        }
+        render();
+    }
+    private String buddyScope(RelayService owner){
+        if(!here || service!=owner || asking || manualCheck || buddy==null)return "";
+        if(buddy.role()==BuddySetup.HELPER && owner.canAssist())return "helper";
+        if(buddy.role()!=BuddySetup.RELAY)return "";
+        return owner.buddyWindow();
+    }
+    private void syncBuddy(JSONObject v) throws org.json.JSONException {
+        final RelayService owner=service;
+        final String token=buddyScope(owner);
+        if(!activeCheck.equals(token)){
+            stopBuddy();
+            if(!token.isEmpty()){
+                activeCheck=token;
+                boolean helper=token.equals("helper");
+                try{
+                    byte[] identifier=helper?null:owner.buddyIdentity(token);
+                    if(helper || identifier!=null){
+                        BluetoothAdapter a=getSystemService(BluetoothManager.class).getAdapter();
+                        final BuddyRadio.Host callbacks=new BuddyRadio.Host(){
+                            public boolean current(){return activeCheck.equals(token) && token.equals(buddyScope(owner));}
+                            public void progress(String text){
+                                if(!current())return;
+                                buddyText=text;
+                                screen.post(redraw);
+                            }
+                            public boolean apply(byte[] observation){
+                                return current() && !helper && owner.buddyUpdate(token,identifier,observation);
+                            }
+                        };
+                        if(!cachedCap.equals("ON") || (Build.VERSION.SDK_INT>=31 &&
+                                !permitted(Manifest.permission.BLUETOOTH_ADVERTISE)) ||
+                                (Build.VERSION.SDK_INT<31 && Settings.Secure.getInt(getContentResolver(),
+                                    Settings.Secure.LOCATION_MODE,0)==0)){
+                            buddyText="请打开蓝牙并允许附近设备权限。旧版安卓还需开启定位，完成后点「再试一次」。";
+                        }else{
+                            radio=new BuddyRadio(a,callbacks,buddy.code(),helper?null:owner.previewName(),identifier);
+                            radio.start();
+                        }
+                    }
+                }catch(RuntimeException unavailable){buddyText="常用协助不可用，请手动核对。";}
+            }
+        }
+        v.put("buddyRole",buddy.role()).put("buddyText",buddyText)
+            .put("buddyWaiting",radio!=null && radio.waiting());
+    }
+    private void forgetBroadcast(String ticket){
+        RelayService owner=service;
+        if(ticket.isEmpty() || !ticket.equals(owner.forgetTicket()))return;
+        boolean active=owner.view().optBoolean("running");
+        new AlertDialog.Builder(this).setTitle(active?"改用新广播？":"清除此路线的广播记忆？")
+            .setMessage(active?"清除当前虚拟型号的记录，保留实物连接、图案和步数。重开后可重新核对。":
+                "删除当前品牌转魔方星球的所有虚拟型号记录和自动改名选择。常用协助设备可单独解除。")
+            .setPositiveButton(active?"重开并核对":"清除记录",(d,w)->{
+                if(!here || service!=owner)return;
+                String session=owner.view().optString("session"),name=suggestion;
+                if(!owner.forgetBroadcast(ticket)){toast("连接已变化或仍在转动，请停手后再试。");return;}
+                if(active && buddy.role()!=BuddySetup.RELAY)awaitCheck(owner,session,name);
+                if(!active)toast("已清除当前路线的广播记忆。");
+            }).setNegativeButton("取消",null).show();
+    }
+
     private RelayService checkOwner;
     private String checkSession="", checkName="";
     private long checkDeadline;
@@ -35,12 +118,13 @@ public final class MainActivity extends Activity {
             service.observe(redraw); render();
         }
         public void onServiceDisconnected(ComponentName n){
-            endCheck();service=null;toast("转译服务已断开，请重新打开应用。");
+            stopBuddy();endCheck();service=null;toast("转译服务已断开，请重新打开应用。");
         }
     };
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        buddy=new BuddySetup(this,()->here && service!=null && service.canAssist(),this::requestBuddy);
         web=new WebView(this);
         web.setBackgroundColor(0xfff4f6fa);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -83,9 +167,11 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();here=true;nextCheck=0;render();}
-    @Override protected void onPause(){here=false;checkOwner=null;endCheck();super.onPause();}
+    @Override protected void onPause(){
+        here=false;checkOwner=null;manualCheck=false;stopBuddy();endCheck();super.onPause();
+    }
     @Override protected void onDestroy(){
-        endCheck();loaded=here=false;
+        stopBuddy();screen.removeCallbacksAndMessages(null);endCheck();loaded=here=false;
         if(service!=null)service.unobserve(redraw);
         if(bound)unbindService(link);
         if(web!=null){
@@ -120,6 +206,8 @@ public final class MainActivity extends Activity {
             else if(Build.VERSION.SDK_INT>=31 && needAlias && !permitted(Manifest.permission.BLUETOOTH_ADVERTISE))
                 permissionHint="对外广播还需授予附近设备权限。可点右上角检查权限。";
             v.put("cap",cap).put("permissionHint",permissionHint).put("health",health).put("checkingOffline",checkingOffline);
+            if(!v.optBoolean("running") && buddy.role()==BuddySetup.RELAY)manualCheck=false;
+            syncBuddy(v);
             String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
             web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
             if(!isFinishing() && !isDestroyed()){
@@ -134,7 +222,7 @@ public final class MainActivity extends Activity {
     }
     private void openCheck(String ticket){
         if(!here || service==null || !service.addressAllowed(ticket))return;
-        endCheck();
+        manualCheck=true;stopBuddy();endCheck();
         checkOwner=null;
         final RelayService owner=service;
         broadcast=new BroadcastDialog(this,owner,ticket,()->{
@@ -156,14 +244,41 @@ public final class MainActivity extends Activity {
             }
         }
         if(v.optBoolean("match") || chosen.isEmpty() || !owner.claimGanPrompt(session,chosen))return;
+        if(owner.autoAlias(session,chosen)){
+            nextCheck=0;owner.borrowName(session,chosen);return;
+        }
+        boolean known=v.optBoolean("ganSaved");
+        android.widget.CheckBox auto=new android.widget.CheckBox(this);
+        auto.setText("记住广播后，下次自动临时改名");
+        auto.setSaveEnabled(false);
+        if(known || buddy.role()==BuddySetup.RELAY){
+            AlertDialog.Builder prompt=new AlertDialog.Builder(this).setTitle("在魔方星球连接 "+chosen)
+                .setMessage((known?"将先用上次成功的广播。请直接试连，若不跟转再核对。":
+                  "请在协助设备打开三阶首页，自动核对完成后再连接。也可直接试连。")+
+                  "\n\n允许临时更改系统蓝牙名？附近设备可见，部分系统也会改变手机设备名。停止转译时会尝试恢复。")
+                .setNegativeButton("保持原名",null)
+                .setPositiveButton("临时改名",(d,w)->{
+                    if(here && service==owner && owner.canBorrowName(session,chosen)){
+                        owner.allowSavedAlias(session,chosen,auto.isChecked());
+                        nextCheck=0;owner.borrowName(session,chosen);
+                    }
+                });
+            prompt.setView(auto);
+            prompt.show();return;
+        }
         new AlertDialog.Builder(this).setTitle("在魔方星球搜索 "+chosen)
-            .setMessage("魔方星球可能会读取手机蓝牙名。可临时改为 "+chosen+"，停止转译时会尝试恢复。原名只保存在本机。附近设备可见，部分系统也会更改手机设备名。\n\n之前连上却不跟转？选择「改名并核对」，再用另一台安装同版 CubeBridge 的安卓设备协助。核对只对本次广播有效。")
+            .setMessage("魔方星球可能会读取手机蓝牙名。可临时改为 "+chosen+"，停止转译时会尝试恢复。原名只保存在本机。附近设备可见，部分系统也会更改手机设备名。\n\n先选「只改名」直接试连，跟转正常就无需核对。之前连上却不跟转？选「改名并核对」，可以记住成功的广播。")
+            .setView(auto)
             .setNegativeButton("保持原名",null)
             .setNeutralButton("只改名",(d,w)->{
-                if(here && service==owner){nextCheck=0;owner.borrowName(session,chosen);}
+                if(here && service==owner && owner.canBorrowName(session,chosen)){
+                    owner.allowSavedAlias(session,chosen,auto.isChecked());
+                    nextCheck=0;owner.borrowName(session,chosen);
+                }
             })
             .setPositiveButton("改名并核对",(d,w)->{
                 if(here && service==owner && owner.canBorrowName(session,chosen)){
+                    owner.allowSavedAlias(session,chosen,auto.isChecked());
                     awaitCheck(owner,session,chosen);
                     nextCheck=0;owner.borrowName(session,chosen);
                 }
@@ -174,11 +289,13 @@ public final class MainActivity extends Activity {
         if(!owner.rescueAllowed(ticket))return;
         final String chosen=suggestion,session=owner.view().optString("session");
         new AlertDialog.Builder(this).setTitle("只重开魔方星球这一端？")
-            .setMessage("请停手，先退出魔方星球的练习或对战页，避免自动重连。中转端会断开目标 App，保留实体魔方连接、步数和图案。\n\n准备好另一台装有同版 CubeBridge 的安卓设备。重新广播后会打开核对页，完成后再回魔方星球连接。")
+            .setMessage("请停手，先退出魔方星球的练习或对战页，避免自动重连。中转端会断开目标 App，保留实体魔方连接、步数和图案。\n\n"+
+                (buddy.role()==BuddySetup.RELAY?"重新广播后，请在常用协助设备打开三阶首页。复查通过后再回魔方星球连接。":
+                    "准备好另一台装有同版 CubeBridge 的安卓设备。重新广播后会打开核对页，完成后再回魔方星球连接。"))
             .setNegativeButton("取消",null).setPositiveButton("重开并核对",(d,w)->{
                 if(!here || service!=owner)return;
                 if(!owner.rescueGan(ticket)){toast("连接已变化或仍有动作，请停手后再试。");return;}
-                awaitCheck(owner,session,chosen);
+                if(buddy.role()!=BuddySetup.RELAY)awaitCheck(owner,session,chosen);
             }).show();
     }
     private void compatibility(JSONObject v) {
@@ -234,10 +351,12 @@ public final class MainActivity extends Activity {
         if(!G2mHost.restoreName(this)){
             toast("正在核对 G2M 的原蓝牙名，请保持蓝牙开启，稍后再试。");return;
         }
+        stopBuddy();manualCheck=false;
         service.scan(only);
     }
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){
         super.onRequestPermissionsResult(req,p,g);
+        if(req==93){asking=false;nextCheck=0;render();return;}
         if(req==92){
             boolean pending=asking;
             asking=false;nextCheck=0;
@@ -382,6 +501,7 @@ public final class MainActivity extends Activity {
             toast("旧版安卓请打开定位开关后再试。");return;
         }
         endCheck();
+        manualCheck=true;stopBuddy();
         broadcast=new BroadcastDialog(this,service,null,null);
         broadcast.show();
     }
@@ -394,13 +514,17 @@ public final class MainActivity extends Activity {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setHint("XX:XX:XX:XX:XX:XX");
+        android.widget.CheckBox remember=BroadcastDialog.rememberBox(this);
+        android.widget.LinearLayout fields=new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        fields.addView(input);fields.addView(remember);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("核对本次广播（可选）")
-            .setMessage("仅在魔方星球已连接但不跟转时尝试。请用另一台安卓设备扫描 "+service.previewName()+"，确认是这部中转手机当前的广播。只扫描，先别连接。\n\n仅填本次扫描显示的中转手机广播地址。请勿填实体魔方、系统设置或其他设备的地址。无法确认时请跳过。\n\n只更新本次广播内容，不更改系统地址，不记入摘要。断开后失效。")
-            .setView(input).setNegativeButton("跳过",null).setPositiveButton("本次使用",null).create();
+            .setMessage("仅在魔方星球已连接但不跟转时尝试。请用另一台安卓设备扫描 "+service.previewName()+"，确认是这部中转手机当前的广播。只扫描，先别连接。\n\n仅填本次扫描显示的中转手机广播地址。请勿填实体魔方、系统设置或其他设备的地址。无法确认时请跳过。\n\n不更改系统地址，不记入摘要。取消勾选则仅本次有效。")
+            .setView(fields).setNegativeButton("跳过",null).setPositiveButton("使用",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             byte[] address=GanBridge.localAddress(input.getText().toString());
             if(address==null){input.setError("请核对六组十六进制数及分隔符");return;}
-            if(!here || service==null || !service.setAddress(ticket,address))toast("当前广播已变化，未更新。");
+            if(!here || service==null || !service.setAddress(ticket,address,remember.isChecked()))toast("当前广播已变化，未更新。");
             dialog.dismiss();
         }));
         dialog.show();
@@ -420,6 +544,9 @@ public final class MainActivity extends Activity {
             case "clearG2m":service.clearG2m(argument);break;
             case "assistGan":assist(true);break;
             case "ganAddress":openCheck(argument);break;
+            case "forgetGan":forgetBroadcast(argument);break;
+            case "buddySetup":if(service.canAssist()){manualCheck=true;stopBuddy();buddy.show();render();}break;
+            case "buddyRetry":if(!activeCheck.isEmpty()){nextCheck=0;requestBuddy();}break;
             case "rescueGan":retryGanCheck(argument);break;
             case "scMode":
                 if ("gen2".equals(argument)||"gen4".equals(argument)||"i3".equals(argument)||"auto".equals(argument)){

@@ -5,7 +5,22 @@ public class BluetoothLeAdvertiser {
  public int starts,failNext,forcedFailure,mode;
  public boolean failResponseName;
  public boolean unsupportedSet,delayUpdate;
- public int setStarts,updates,updateFailure;
+ public int setStarts,updates,updateFailure,pauses,resumes,enableFailure;
+ public boolean delayEnable,unsupportedEnable,setStopped;
+ private final ArrayDeque<Runnable> switches=new ArrayDeque<>();
+ void enable(AdvertisingSet set,boolean enabled,int duration,int events){
+  if(unsupportedEnable)throw new UnsupportedOperationException();
+  if(set!=currentSet || duration!=0 || events!=0)throw new AssertionError("invalid resume");
+  if(enabled)resumes++;else pauses++;
+  AdvertisingSetCallback target=setCallback;
+  int status=enableFailure;
+  Runnable complete=()->{
+   if(status==0 && !setStopped && currentSet==set && target==setCallback)active=enabled;
+   target.onAdvertisingEnabled(set,enabled,status);
+  };
+  if(delayEnable)switches.add(complete);else complete.run();
+ }
+ public void finishEnable(){switches.remove().run();}
  public AdvertisingSet currentSet;
  public AdvertisingSetCallback setCallback;
  public AdvertisingSetParameters parameters;
@@ -34,7 +49,7 @@ public class BluetoothLeAdvertiser {
   int status=startStatus(p.getInterval()==AdvertisingSetParameters.INTERVAL_LOW ?
       AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY : AdvertiseSettings.ADVERTISE_MODE_BALANCED,d,r);
   if(status!=0){c.onAdvertisingSetStarted(null,0,status);return;}
-  cb=null;parameters=p;setCallback=c;currentSet=new AdvertisingSet(this);
+  cb=null;setStopped=false;parameters=p;setCallback=c;currentSet=new AdvertisingSet(this);
   if(!delay)success();
  }
  public void success(){
@@ -43,7 +58,7 @@ public class BluetoothLeAdvertiser {
   else cb.onStartSuccess(null);
  }
  public void stopAdvertising(AdvertiseCallback c){if(c!=null&&cb==c)active=false;}
- public void stopAdvertisingSet(AdvertisingSetCallback c){if(c!=null&&setCallback==c)active=false;}
+ public void stopAdvertisingSet(AdvertisingSetCallback c){if(c!=null&&setCallback==c){active=false;setStopped=true;}}
  void update(AdvertisingSet set,AdvertiseData next){
   if(set!=currentSet||!active)throw new AssertionError("inactive advertising set");
   updates++;

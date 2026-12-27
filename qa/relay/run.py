@@ -208,10 +208,41 @@ add("com.example.cubebridge.G2mSession","""public class G2mSession {
     public void start(Object... args){throw new AssertionError();}
 }""")
 
+# Exercise the production foreground companion, including the independent
+# advertiser and scan records. Android continues to own the actual address.
+add("android.annotation.SuppressLint","public @interface SuppressLint {String[] value();}")
+extend("android.os.ParcelUuid","""
+    public java.util.UUID getUuid(){return id;}
+    public boolean equals(Object v){return v instanceof ParcelUuid && id.equals(((ParcelUuid)v).id);}
+    public int hashCode(){return id.hashCode();}""")
+extend("android.os.SystemClock","public static long elapsedRealtimeNanos(){return elapsedRealtime()*1000000L;}")
+extend("android.bluetooth.le.ScanResult","public long getTimestampNanos(){return SystemClock.elapsedRealtimeNanos();}")
+extend("android.bluetooth.le.ScanRecord","""
+    public Map<ParcelUuid,byte[]> getServiceData(){return null;}
+    public byte[] getManufacturerSpecificData(int company){return null;}""")
+extend("android.bluetooth.le.BluetoothLeAdvertiser","""
+    public void startAdvertising(AdvertiseSettings s,AdvertiseData d,AdvertiseCallback cb){
+        throw new AssertionError("missing test observer radio");
+    }""")
+ad = 'android.bluetooth.le.AdvertiseData'
+stubs[ad] = stubs[ad].replace("public static class Builder", """
+ public android.os.ParcelUuid tag;
+ public byte[] value;
+ public static class Builder""").replace("public AdvertiseData build()", """
+  public Builder addServiceData(android.os.ParcelUuid u,byte[] value){
+      d.tag=u;d.value=value.clone();return this;
+  }
+  public AdvertiseData build()""")
+settings = 'android.bluetooth.le.AdvertiseSettings'
+stubs[settings] = stubs[settings].replace('int mode;', 'int mode,timeout;public boolean connection=true;').replace(
+    'setConnectable(boolean b){', 'setConnectable(boolean b){connection=b;').replace(
+    'setTimeout(int ms){', 'setTimeout(int ms){timeout=ms;').replace(
+    'settings.mode=mode;', 'settings.mode=mode;settings.connection=connection;settings.timeout=timeout;')
+
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
-         ('MainActivity','G2mHost','BroadcastDialog','SelfCheck')]
-files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming')]
+         ('MainActivity','G2mHost','BroadcastDialog','SelfCheck','BuddySetup')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming','BuddyFlow')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():

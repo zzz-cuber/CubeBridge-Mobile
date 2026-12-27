@@ -1,6 +1,6 @@
 # 简洁版和全面版怎么选
 
-**只需安装一个 [CubeBridge Mobile beta.21 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.21/CubeBridge-Mobile-0.2.0-beta.21.apk)。** 首次使用这个版本时默认进入简洁版。点顶部的「全面版」或「简洁版」，下次打开会记住选择。偏好只保存在这台设备。
+**只需安装一个 [CubeBridge Mobile beta.22 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.22/CubeBridge-Mobile-0.2.0-beta.22.apk)。** 全新安装默认进入简洁版，升级保留上次选择。点顶部的「全面版」或「简洁版」，下次打开会记住选择。偏好只保存在这台设备。
 
 ## 日常连接
 
@@ -33,8 +33,8 @@
 
 - **中转手机**按提示选择「改名并核对」，也可按连接状态选择「核对本次广播」或「重开并核对广播」。
 - **协助手机或平板**打开三阶首页，不连接实物。点「协助手机核对广播」，核对名称和六位码后回传。中转端比对尾号并确认。等复查完成后回魔方星球刷新列表，再连接。
-- 同一次广播下，切换界面不需要重新核对。断开、重新广播或地址轮换后，若又无法跟转，才需要针对当次广播排查。程序不会沿用上次的广播地址。
+- 切换界面不影响核对。第 22 版在勾选记住并完成验证后，可以优先沿用同一品牌和模拟型号的记录。地址也可能变化。[何时需要重新核对和常用协助](broadcast22.md)
 
-本页截图使用模拟数据。第 21 版沿用第 20 版的三阶转译和二阶 G2M Bridge V1.1，原作者 **hjleva**，Android 版开发与集成 **z的三次方**。本次调整聚焦界面，真机表现请在练习页核对。
+本页截图使用模拟数据。二阶 G2M Bridge V1.1 原作者 **hjleva**，Android 版开发与集成 **z的三次方**。目标 App 的实际画面请在练习页核对。
 
 [安装教程](install.md) · [连接复测](retest.txt) · [验证范围](../验证记录.md) · [作者和许可](../THIRD_PARTY_NOTICES.md)
