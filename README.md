@@ -1,5 +1,7 @@
 # CubeBridge Mobile · 魔友测试版
 
+**[下载安卓 APK · beta.17](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.17/CubeBridge-Mobile-0.2.0-beta.17.apk)**　·　[安装教程](docs/install.md)　·　[更新说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.17)
+
 [![APK 和 ZIP 累计下载次数](https://raw.githubusercontent.com/zzz-cuber/CubeBridge-Mobile/download-badge/downloads.svg)](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
 
 **制作者：z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）　｜　Android 8.0 及以上　｜　0.2.0-beta.17
@@ -14,7 +16,7 @@ CubeBridge Mobile 就是一个装在安卓手机里的「魔方翻译器」。�
 
 ## 下载安装
 
-**[下载安卓版 APK（推荐）](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.17/CubeBridge-Mobile-0.2.0-beta.17.apk)**　·　[完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.17/CubeBridge-Mobile-0.2.0-beta.17-test-kit.zip)　·　[发布说明](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.17)
+**[下载安卓版 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.17/CubeBridge-Mobile-0.2.0-beta.17.apk)**　·　[完整测试包 ZIP](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.17/CubeBridge-Mobile-0.2.0-beta.17-test-kit.zip)　·　[全部发布版本](https://github.com/zzz-cuber/CubeBridge-Mobile/releases)
 
 **只需在中转安卓手机上安装 APK。** 另一台设备打开魔方星球、WCU CUBE 或 Smart Player Pro 即可。
 
