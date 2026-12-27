@@ -2,10 +2,10 @@
 :root{font-family:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#162842;background:#f4f6fa;font-size:14px;line-height:1.55;--blue:#245edc;--gray:#566980;--line:#dfe6f0}
 body,h1,h2,h3,p{margin:0}button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0;touch-action:manipulation}button:active{filter:brightness(.94);transform:scale(.99)}button:disabled{opacity:.48;cursor:default}button:focus-visible,summary:focus-visible{outline:3px solid #88b4ff}button[hidden],[hidden]{display:none!important}main{margin:auto;max-width:556px;padding:0 18px 24px}
 header,.row,.chip,.steps,.steps span,.buttons,.apps button,.toggle,.live{display:flex;align-items:center}
-header{height:76px}header .identity{margin-left:10px;min-width:0;line-height:1.25}header .identity strong{margin-left:0}.identity .ver{vertical-align:3px}#creator{display:block;font-size:12px;font-weight:550;margin-top:3px;color:#49617f;letter-spacing:.15px}footer b{font-size:13px;color:#435b77;line-height:1.95}header strong{font-size:21px;letter-spacing:-.7px;margin-left:9px;font-weight:750}.ver{border-radius:5px;color:#536786;font-size:10.5px;padding:1px 5px;background:#e5ebf5;margin-left:8px}.chip{margin-left:auto;background:white;border:1px solid var(--line);border-radius:20px;padding:5px 10px;font-size:12px;color:#334d6e;font-weight:550}.chip i{width:7px;height:7px;border-radius:50%;background:#99a8b8;margin-right:6px}.chip[data-on=ON] i{background:#0eb381}.chip[data-on=SCAN_ONLY] i,.chip[data-on=OFF] i{background:#f99822}
+header{min-height:76px;padding:7px 0;gap:0 4px}header .identity{margin-left:5px;overflow-wrap:anywhere;min-width:0;line-height:1.25}header .identity strong{margin-left:0}.identity .ver{vertical-align:3px}#creator{display:block;font-size:12px;font-weight:550;margin-top:3px;color:#49617f;letter-spacing:.15px}footer b{font-size:13px;color:#435b77;line-height:1.95}header strong{font-size:21px;letter-spacing:-.7px;margin-left:9px;font-weight:750}.ver{border-radius:5px;color:#536786;font-size:10.5px;padding:1px 5px;background:#e5ebf5;margin-left:8px}.chip{margin-left:auto;background:white;border:1px solid var(--line);border-radius:20px;padding:5px 10px;font-size:12px;color:#334d6e;font-weight:550}.chip i{width:7px;height:7px;border-radius:50%;background:#99a8b8;margin-right:6px}.chip[data-on=ON] i{background:#0eb381}.chip[data-on=SCAN_ONLY] i,.chip[data-on=OFF] i{background:#f99822}
 .hero{border-radius:20px;color:white;padding:17px 18px 16px;position:relative;overflow:hidden;background:linear-gradient(119deg,#102843,#173763 66%,#244d89);box-shadow:0 7px 15px #14376812}
 #mode{font-size:12px;color:#c3dafa;font-weight:600;position:relative}h1{font-size:clamp(20px,5.7vw,26px);letter-spacing:-.7px;font-weight:690;position:relative;display:flex;align-items:center;line-height:1.24;margin:8px 0 10px;white-space:nowrap}#arrow{color:#a1c4fa;font-weight:400;margin:0 9px;font-size:.94em}#how{font-size:12.8px;color:#e1edff;position:relative}
-#drawing{width:102px;position:absolute;right:9px;top:7px}#drawing svg{display:block;width:100%}.long #drawing{width:61px;right:13px;top:2px}.long #right{font-size:.87em}
+#drawing{width:102px}#drawing svg{display:block;width:100%}.long #drawing{width:61px}.long #right{font-size:.87em}
 .steps{margin-top:15px;padding-top:12px;border-top:1px solid #ffffff24;font-size:12px;color:#c5d7ed;justify-content:space-between;position:relative}.steps span:before{content:"";width:7px;height:7px;border:1.5px solid #89a7cd;border-radius:50%;margin-right:6px}.steps span.on:before{background:#3beab4;border-color:#3beab4}.steps span.busy:before{border-color:#ffc76a;background:#ffc76a}.steps span.on{color:white}.steps b{height:1px;background:#ffffff3a;flex:1;margin:0 10px}
 h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size:13px;font-style:normal;color:#2a65d6;margin-right:9px;font-weight:750}h3{font-size:15px;letter-spacing:-.2px;overflow-wrap:anywhere}.row{justify-content:space-between}
 .brands{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.brands button,.apps button{border:1.5px solid var(--line);background:white;position:relative;border-radius:13px;font-weight:650;min-height:48px}
@@ -32,9 +32,9 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 .two .brands svg{margin-bottom:3px}
 .two .brands .name{display:flex;flex-direction:column;align-items:center}
 #syncRow{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);gap:10px}#syncHint{font-size:12px;color:var(--gray)}#sync{flex:none;padding:9px 14px;min-height:42px;font-weight:650;border-radius:10px}#approve .buttons button{padding:10px 5px;font-size:14px}#approve .primary{flex:2}#approve p{color:#784418}
-@media(max-width:375px){main{padding:0 12px 18px}.hero{padding:16px}header{height:69px}.ver{display:none}#drawing{width:79px}.long #drawing{display:none}.steps b{margin:0 6px}.steps{font-size:11px}.brands .pick:after{right:6px;top:6px}.brands{gap:6px}}
+@media(max-width:375px){main{padding:0 12px 18px}.hero{padding:16px}header{min-height:69px}.ver{display:none}#drawing{width:79px}.long #drawing{display:none}.steps b{margin:0 6px}.steps{font-size:11px}.brands .pick:after{right:6px;top:6px}.brands{gap:6px}}
 @media(max-width:335px){#drawing{display:none}.hero{padding:13px}#how{font-size:12px}.brands svg{height:29px}.apps button{font-size:14px}.chip{padding:5px 7px}.apps .by{margin-left:7px}.steps span:before{width:5px;height:5px;margin-right:4px}.buttons button{font-size:14px}.stats{width:38%}}
-@media(min-width:500px){.hero{padding:21px 23px 19px}#drawing{width:118px;right:16px}.long #drawing{width:99px}h1{font-size:28px}.steps{margin-top:19px}#how{font-size:14px}.brands button{flex-direction:row;padding:15px 5px}.brands svg{margin:0 9px 0 0}.apps button{padding:13px}.apps svg{margin-right:15px}}
+@media(min-width:500px){.hero{padding:21px 23px 19px}#drawing{width:118px}.long #drawing{width:99px}h1{font-size:28px}.steps{margin-top:19px}#how{font-size:14px}.brands button{flex-direction:row;padding:15px 5px}.brands svg{margin:0 9px 0 0}.apps button{padding:13px}.apps svg{margin-right:15px}}
 #tempName{width:100%;margin-top:10px;padding:10px;border-radius:10px;font-weight:650;font-size:14px}
 #nameStatus{line-height:1.65}
 
@@ -65,7 +65,7 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #ganAddress[hidden]{display:none}
 #speedHint,#scHint,#scStatus{margin-top:6px}
 #scStatus{color:#324b74;background:#f1f5ff;border-radius:9px;padding:9px 11px}
-#rescueGan,#syncGan{width:100%;margin-top:9px;min-height:44px;border-radius:10px;font-size:14px;font-weight:630}
+#rescueGan,#syncGan{width:100%;margin-top:9px;min-height:46px;border-radius:10px;font-size:14px;font-weight:630}
 @media(max-width:360px){#scMode .row{flex-wrap:wrap;gap:6px}#scMode .toggle button{min-width:58px;padding:5px 8px}}
 #inputRate,#subMetrics{font-variant-numeric:tabular-nums}
 #inputRate{margin-top:10px;flex-wrap:wrap;gap:3px 10px;color:#354d70;font-size:13px}
@@ -136,3 +136,134 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #qyTiming .row{gap:6px;flex-wrap:wrap}
 #qyTiming h3{font-size:15px}
 #qyHistoryHint{margin:0 0 6px}
+
+/* Display preference only. The relay and its live controls are shared. */
+#panelChoice{gap:4px;padding:4px;border-radius:14px;margin:0 0 14px;background:#e5ebf5}
+#panelChoice button{flex:1;display:flex;justify-content:center;align-items:center;gap:7px;
+  color:#516581;font-size:14px;font-weight:620;min-height:40px;border-radius:10px;padding:6px 0}
+#panelChoice button[aria-pressed=true]{color:#2058c0;box-shadow:0 1px 4px #10234917}
+#panelChoice svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round}
+#savedOptions,#queueAlert,.simpleOnly{display:none}
+.simple .simpleOnly{display:block}
+.simple #variant,.simple #scMode,.simple #motionChoice,.simple #speedChoice,
+.simple #performancePanel,.simple #inputRate,.simple #rateNote,.simple #identity,
+.simple #twoLogs,.simple #gyroStats,.simple #feedbackRow.empty,.simple #healthRow.empty,
+.simple #out.normalLink #outInfo,.simple.idle #steps,.simple.idle #hint,
+.simple:not(.two) #sent,.simple #poseInfo{display:none}
+.simple header{min-height:68px}
+.simple .hero{padding:15px 17px;border-radius:17px}
+.simple.idle .hero{padding:14px 17px}
+.simple.idle #mode{display:none}
+.simple.idle #drawing{width:87px}
+.simple.idle .long #drawing{width:62px}
+.simple.idle h1{margin:0 0 6px;font-size:22px}
+.simple.idle #how{font-size:12px}
+.simple #order{margin-top:14px}
+.simple #order .toggle button{min-height:38px;padding:7px 15px}
+.simple #idle h2{margin:15px 0 8px;font-size:15px}
+.simple #order h2{margin:0}
+.simple .brands button{padding:10px 5px}
+.simple .apps button{margin:0}
+.simple .apps button+button{margin-top:7px}
+.simple #savedOptions{display:flex;gap:10px;justify-content:space-between;align-items:center;
+ width:100%;min-height:40px;margin:7px 0 0;text-align:left;white-space:normal;font-size:12px}
+#optionsText{font-weight:500;color:#526580}
+#savedOptions span:last-child{flex:none}
+.simple #savedOptions:not([hidden])~#launch{margin-top:5px}
+.simple #launch{margin-top:17px}
+.simple #launch button{min-height:50px}
+.simple #queueAlert{display:block;color:#86430b;background:#fff1dc;border-radius:8px;padding:7px 9px}
+.simple #out #aliasCard{margin-top:7px;border:0;border-radius:0;padding:6px 0 0;border-top:1px solid var(--line)}
+.simple #out #aliasCard .link{display:inline-flex;align-items:center;justify-content:center;min-height:40px}
+.simple #aliasCard #ganAddress{width:100%;margin:4px 0;padding:10px 6px;border-radius:10px;
+  color:#2057b8;background:#eaf1ff;min-height:46px;font-size:14px}
+.simple #ganCheckHelp{margin:7px 0 2px}
+.simple #search,.simple #out,.simple #state,.simple #motion{margin-top:11px;padding:13px 14px}
+.simple #motion .row{gap:6px;flex-wrap:wrap}
+.simple .stats .link,.simple .diagnostics .link,.simple #retry,.simple #restartWcu{min-height:40px}
+.simple .diagnostics{margin-top:13px;padding:0;border:none;background:transparent}
+.simple #feedbackRow,.simple #healthRow{padding:0 4px}
+.simple #feedbackRow h3,.simple #health{font-size:13px;color:#516681}
+.simple #assistGan{display:flex;align-items:center;justify-content:center;width:100%;margin:0;
+  min-height:44px;border:1px solid #d9e3f1;border-radius:12px;background:white;color:#28559e;font-size:14px}
+.simple #assistHelp{margin:5px 0 0;text-align:center;font-size:12px;color:#516681}
+.simple #help{margin:12px 0 0;padding:0}
+.simple #help summary{padding:12px 1px;font-size:13px;font-weight:590}
+.simple #help p{margin:0 0 9px}
+.simple #about{display:block;margin:0 auto;font-weight:520;color:#3d5a80}
+.simple footer{margin-top:5px;color:#566980;overflow-wrap:anywhere}
+@media(max-width:375px){
+ .simple #panelChoice{margin-bottom:11px}
+ .simple.idle .hero{padding:13px 14px}
+ .simple.idle #drawing{width:73px}
+ .simple.idle h1{font-size:21px}
+}
+@media(max-width:335px),(max-height:620px){
+ .simple header{min-height:56px}
+ .simple #panelChoice{margin-bottom:9px;padding:3px}
+ .simple.idle .hero{padding:10px 13px}
+ .simple.idle h1{font-size:20px;margin-bottom:4px}
+ .simple #order{margin-top:9px}
+ .simple #idle h2{margin:8px 0 5px;font-size:14px}
+ .simple #order h2{margin:0}
+ .simple .brands button{padding:6px 3px;font-size:14px}
+ .simple .brands svg{height:27px;margin-bottom:3px}
+ .simple .apps button{padding:6px 10px;min-height:44px}
+ .simple .apps button+button{margin-top:5px}
+ .simple #launch{margin-top:11px}
+ .simple #launch button{min-height:46px;padding:11px 8px}
+}
+@media(min-width:500px){
+ .simple.idle .hero{padding:19px 22px}
+ .simple.idle h1{font-size:25px}
+ .simple.idle #drawing,.simple.idle .long #drawing{width:99px}
+ .simple.idle #how,.simple.idle .long #how{font-size:14px}
+ .simple .brands button{padding:16px 6px}
+ .simple #idle h2{font-size:16px}
+}
+
+#boundNote{color:#077154;font-size:12px;line-height:1.55}
+.simple #motion.dormant,.simple #out.ganReady #scStatus{display:none}
+.simple #out.normalLink #stage{font-size:14px}
+.simple #search.linked #phase{display:none}
+.simple #search.linked{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px;align-items:center}
+.simple #search.linked>*{grid-column:1/-1}
+.simple #search.linked>.row:first-child{grid-column:2;grid-row:1}
+.simple #search.linked #chosen{grid-column:1;grid-row:1;font-size:14px;margin:0;color:#203957}
+.simple #syncRow{padding-top:0;border:none}
+.simple #replace,.simple #sync{min-height:44px;font-size:14px}
+.simple #sync{min-width:100px}
+.simple #out.normalLink #syncGan{width:auto;padding:6px 13px}
+.simple .steps{margin-top:10px;padding-top:9px}
+.simple h1{margin:5px 0 7px}
+.simple #out #aliasCard #ganAddress{display:flex;align-items:center;justify-content:center}
+@media(min-width:336px) and (max-width:375px){
+ .simple.idle .long #drawing{display:block;width:52px}
+ .simple.idle .long h1{font-size:20px}
+}
+@media(max-width:335px){
+ .simple.idle .hero:not(.long) #drawing{display:block;width:54px}
+ .simple .brands button{padding-top:5px;padding-bottom:5px}
+ .simple #replace,.simple #sync{font-size:13px;min-width:0}
+ .simple #assistHelp{font-size:11.8px}
+}
+
+/* Allow larger Android text without placing the illustration over a label. */
+header>svg{flex:none}
+.chip{flex:none;min-height:38px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:7px}
+.hero #drawing{grid-area:1/2/3/3;align-self:center}
+.hero #mode{grid-area:1/1/2/2}
+.hero h1{grid-area:2/1/3/2}
+.hero #right{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.hero #how{grid-area:3/1/4/3}
+.hero #steps{grid-area:4/1/5/3}
+.simple.idle .hero h1{grid-area:1/1/2/2}
+.simple.idle .hero #how{grid-area:2/1/3/2}
+@supports(display:contents){
+ .simple #cubeActions{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .simple #syncRow{display:contents}
+ .simple #replace{grid-column:1;grid-row:1}
+ .simple #sync{grid-column:2;grid-row:1;margin:10px 0 0 9px}
+ .simple #syncHint{grid-column:1/-1;grid-row:2;margin-top:4px;text-align:right}
+}

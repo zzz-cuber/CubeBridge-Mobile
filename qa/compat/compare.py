@@ -40,12 +40,12 @@ with TemporaryDirectory() as temp:
         if p.parent == SRC and p.suffix == ".java":
             (root / p).write_bytes(git("show", OLD + ":" + path))
     replay("18", root / "src", root)
-    replay("20", ROOT / "src", root)
+    replay("current", ROOT / "src", root)
     files = sorted(root.glob("*.18.bin"))
     if len(files) != 12:
         raise RuntimeError("incomplete matrix")
     for case in files:
-        newer = root / case.name.replace(".18.bin", ".20.bin")
+        newer = root / case.name.replace(".18.bin", ".current.bin")
         if newer.read_bytes() != case.read_bytes():
             raise AssertionError("different logical stream for " + case.name)
         print("PASS", case.name.split(".")[0], "1024 moves + 1024 states")

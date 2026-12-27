@@ -54,7 +54,7 @@ final class BroadcastDialog {
         instruction=line(body);
         instruction.setText(tablet?
             "这台设备只做核对，无需连接实体魔方。先在魔方星球断开连接。\n\n中转端保持广播，点「核对本次广播」。在下方选择名称和六位核对码都相同的一项。":
-            relay.previewName()+"   核对码  "+BroadcastMatch.tag(expected)+"\n\n平时只需中转端安装 CubeBridge。用内置回传核对时，另一台安卓手机或平板也要装同一版本。\n\n另一台选「三阶」，不要搜索魔方。在「测试与反馈」点「协助手机核对广播」，选对名称和六位核对码，再点「回传给中转手机」。");
+            relay.previewName()+"   核对码  "+BroadcastMatch.tag(expected)+"\n\n平时只需中转端安装 CubeBridge。用内置回传核对时，另一台安卓手机或平板也要装同一版本。\n\n另一台选「三阶」，不用搜索魔方。在首页点「协助手机核对广播」，选对名称和六位核对码，再点「回传给中转手机」。");
         status=line(body);
         rows=new LinearLayout(host);rows.setOrientation(LinearLayout.VERTICAL);body.addView(rows);
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(tablet?"协助手机核对广播":"核对本次广播")

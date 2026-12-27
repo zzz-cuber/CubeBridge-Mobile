@@ -1,6 +1,8 @@
 # CubeBridge Mobile · 姿态协议与验证
 
-z的三次方 · 0.2.0-beta.20 · 构建 23 · 2026-12-27
+z的三次方 · 0.2.0-beta.21 · 构建 24 · 2026-12-27
+
+在顶部选「全面版」可查看姿态帧数和型号选项。两种界面沿用相同的姿态处理。
 
 ## 先确认是哪一步
 
@@ -22,7 +24,7 @@ z的三次方 · 0.2.0-beta.20 · 构建 23 · 2026-12-27
 
 ## 已有参考数据的格式
 
-| 来源 | 公开记录中的布局 | beta.20 行为 |
+| 来源 | 公开记录中的布局 | beta.21 行为 |
 | --- | --- | --- |
 | [GAN Gen2](https://github.com/poliva/smartcube-web-bluetooth/blob/2077416d6c828ec926dee424cf1bbfe4c0f25a47/src/gan-cube-protocol.ts#L383-L410) | 类型 1，从第 4 位开始为 w、x、y、z，每项 16 位，符号位加数值，除以 32767 | 另读类型 5 硬件回复中的能力位。能力声明与收到姿态分开展示 |
 | [GAN Gen4](https://github.com/poliva/smartcube-web-bluetooth/blob/2077416d6c828ec926dee424cf1bbfe4c0f25a47/src/gan-cube-protocol.ts#L1127-L1164) | 0xEC 记录的有效载荷开头为四个 16 位分量 | 依记录边界读入。Gen3 目前没有接入姿态，正常面转动另行处理 |

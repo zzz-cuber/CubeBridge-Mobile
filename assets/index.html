@@ -4,17 +4,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>CubeBridge 测试版 · z的三次方</title><style>/*STYLE*/</style></head>
 <body>
-<main>
+<main data-panel="/*PANEL*/">
 <header>
  <svg width="31" height="34" viewBox="0 0 38 41" aria-hidden="true">
  <path fill="#ed5057" d="M1 10 19 0 37 10 19 20Z"/><path fill="#12ac80" d="M1 12 18 22V40L1 30Z"/><path fill="#346ee9" d="M20 22 37 12V30L20 40Z"/></svg>
  <div class="identity"><div><strong>CubeBridge</strong><span class="ver">测试版</span></div><span id="creator">制作者：z的三次方</span></div><button class="chip" id="ble" data-cmd="permissions"><i></i><span id="bt">读取中</span></button>
 </header>
+<div id="panelChoice" class="toggle" role="group" aria-label="界面选择">
+ <button type="button" id="simplePanel" aria-pressed="true">
+  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2.5"/><path d="M3 8h14"/></svg>简洁版
+ </button>
+ <button type="button" id="fullPanel" aria-pressed="false">
+  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h3m4 0h7M3 14h7m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>全面版
+ </button>
+</div>
 <section class="hero">
  <div id="drawing"></div><div id="mode">手机转译</div>
  <h1><span id="left">魔域</span><span id="arrow">→</span><span id="right">魔方星球</span></h1>
- <div id="how">手机连接实体，平板使用官方 App。</div>
- <div class="steps" id="steps"><span>实体魔方</span><b></b><span>手机广播</span><b></b><span>平板订阅</span></div>
+ <div id="how">本机连魔方，另一台打开目标 App。</div>
+ <div class="steps" id="steps"><span>实体魔方</span><b></b><span>手机广播</span><b></b><span>App 订阅</span></div>
 </section>
 <section id="idle">
  <div id="order" class="row">
@@ -29,7 +37,7 @@
  <div class="row" id="twoTarget" hidden>
   <span>自动匹配</span><b id="twoApp"></b><small id="unverified" hidden>待实测</small>
  </div>
- <h2 id="appTitle"><em>02</em> 平板上的 App</h2>
+ <h2 id="appTitle"><em>02</em> 另一台设备上的 App</h2>
  <div id="apps" class="apps" role="group" aria-label="目标应用"></div>
  <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
 <section id="scMode" class="box" hidden>
@@ -71,6 +79,9 @@
 </details>
 </section>
 </section>
+<button id="savedOptions" class="link" type="button" hidden>
+ <span id="optionsText"></span><span>去全面版调整 ›</span>
+</button>
 <section id="running" hidden>
  <section class="box" id="search">
   <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
@@ -85,10 +96,12 @@
   </div>
   <div id="devices"></div>
   <button id="back" class="link" data-cmd="stop" hidden>返回选择品牌和 App</button>
-  <button id="replace" class="light" data-cmd="replace" hidden>断开并换一只</button>
-  <div class="row" id="syncRow" hidden>
-   <span id="syncHint"></span>
-   <button id="sync" class="light" data-cmd="reset" disabled>复原同步</button>
+  <div id="cubeActions">
+   <button id="replace" class="light" data-cmd="replace" hidden>断开并换一只</button>
+   <div class="row" id="syncRow" hidden>
+    <span id="syncHint"></span>
+    <button id="sync" class="light" data-cmd="reset" aria-describedby="syncHint" disabled>复原同步</button>
+   </div>
   </div>
  </section>
  <div id="approve" class="box confirm" hidden>
@@ -106,8 +119,9 @@
   <p id="loop" hidden></p>
  </section>
  <section class="box" id="out" hidden>
-  <h3 id="stage"></h3><p id="outInfo"></p>
+  <h3 id="stage"></h3><p id="boundNote" hidden>本次广播已核对，无需重复操作。</p><p id="outInfo"></p>
   <p id="scStatus" hidden></p>
+  <p id="queueAlert" hidden></p>
   <button class="light" id="rescueGan" data-cmd="rescueGan" aria-describedby="scStatus" hidden disabled>重开并核对广播</button>
   <p id="qyWarning" role="status" hidden></p>
   <button id="syncGan" class="light" data-cmd="syncGan" hidden>补发当前图案</button>
@@ -183,10 +197,10 @@
  <button id="clearG2m" class="link" data-cmd="clearG2m" disabled>清空日志</button>
 </details>
 <section class="box diagnostics">
- <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
+ <div class="row" id="feedbackRow"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <button class="link" id="assistGan" data-cmd="assistGan" aria-describedby="assistHelp" hidden>协助手机核对广播</button>
- <p id="assistHelp" hidden>仅在另一台设备正等待回传时使用。这台设备不用搜索或连接实体魔方。</p>
- <div class="row"><span id="health">离线检查转动和姿态，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
+ <p id="assistHelp" hidden>另一台设备在等回传时使用，本机不用搜索魔方。</p>
+ <div class="row" id="healthRow"><span id="health">离线检查转动和姿态，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <div id="savedDrop" role="group" aria-labelledby="dropTitle" hidden>
   <h3 id="dropTitle">上次二阶断开摘要</h3>
   <p>本机只保留最近一条，重启后仍可查看。</p>
@@ -196,11 +210,12 @@
    <button class="link" id="clearDrop" data-cmd="clearDrop" aria-label="清除上次二阶断开摘要">清除</button>
   </div>
  </div>
- <details><summary>如何测试和排查连接问题</summary>
+ <details id="help"><summary>如何测试和排查连接问题</summary>
+ <p class="simpleOnly">点顶部「全面版」可查看详细设置、运行自检和转译数据。切换界面会保留当前连接。</p>
  <div id="helpThree">
   <p><b>两台设备都要安装吗？</b> 平时只在中转端装 CubeBridge，另一台打开目标 App 即可。只有用内置回传核对魔方星球的广播时，才需要另一台安卓手机或平板也装同一版。</p>
   <p>魔方星球已连接却不跟转，先看实体步数是否增加。初始图案有回执且指令正常时，停手两秒可试「补发当前图案」。若提示「指令未识别」，先保存摘要，在魔方星球里断开并退出设备列表，保持中转端带名称广播，点「核对本次广播」。</p>
-  <p>另一台安卓设备选三阶，不搜索魔方。在「测试与反馈」点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。回传结束后协助端会自动复查。手动填写时，等中转端显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。核对只对本次广播有效，是否跟转请逐步观察。</p>
+  <p>另一台安卓设备选三阶，不搜索魔方。在首页点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。回传结束后协助端会自动复查。手动填写时，等中转端显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。核对只对本次广播有效，是否跟转请逐步观察。</p>
   <p><b>奇艺提示复原步骤不完整</b> 时先停手，保留连接，在上方查看连接摘要。图案一致也可能缺少计时步骤。先在练习页慢拧 R、U、U′、R′ 逐步核对，再试快拧。请勿用复原同步补计时。</p>
   <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。遇到「复原步骤不完整」，请先用默认的「仅当前步」在练习页测试。若仍漏步，停止转译后展开「奇艺计时」，打开「附带历史步骤」对照。转魔方星球时始终逐步发送。仅转三阶 WCU 时，极速模式允许把排队的转动合发，每包最多 3 步。转动优先，姿态只发最新一帧。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
@@ -214,7 +229,7 @@
   <p>选手上的魔方，手机会自动匹配另一家的 App。GAN 251 UI 对应魔域 WCU CUBE，魔域威魄 V5 AI 对应 GAN 魔方星球。魔域转 GAN 仍待真机测试。</p>
   <p>请先断开魔方与其他 App 的连接，转几下唤醒。GAN 251 UI 连接前请先将六面复原。点「蓝牙搜索魔方」，在列表里核对名称和尾号，点选自己的魔方。按提示确认临时更改中转手机的蓝牙名，停止时会尝试恢复原名。</p>
   <p>在另一台设备上打开目标 App，按本页显示的广播名称连接。试转 R、R′、U、U′、F、F′，再整体转动魔方，核对图案和朝向。单独关闭陀螺仪转发时，仍会同步面转动。</p>
-  <p>单机验转只在本机查看魔方数据，不会向其他设备广播。若转译中断，可在下方查看连接摘要或展开运行日志。</p>
+  <p>单机验转只在本机查看魔方数据，不会向其他设备广播。若转译中断，可在下方查看连接摘要或展开全面版的运行日志。</p>
  </div>
  <p>换魔方时点「断开并换一只」，再从列表选择。点「切换组合」后，请核对新的组合，再点连接。换好后，另一台设备也要重新连接。</p>
  <p>双设备转译时，手机和另一台设备无需在系统蓝牙里互相配对。手机发送成功后，请在目标 App 的练习页核对实际跟转。</p>
@@ -223,7 +238,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.20　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.21　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

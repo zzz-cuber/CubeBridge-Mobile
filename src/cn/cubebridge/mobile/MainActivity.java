@@ -69,7 +69,9 @@ public final class MainActivity extends Activity {
         }
         setContentView(base);
         try {
-            String html=asset("index.html").replace("/*STYLE*/",asset("style.css")).replace("/*SCRIPT*/",asset("panel.js"));
+            String panel=getPreferences(MODE_PRIVATE).getBoolean("fullPanel",false)?"full":"simple";
+            String html=asset("index.html").replace("/*PANEL*/",panel)
+                    .replace("/*STYLE*/",asset("style.css")).replace("/*SCRIPT*/",asset("panel.js"));
             web.loadDataWithBaseURL("https://appassets.androidplatform.net/",html,"text/html","UTF-8",null);
         }catch(IOException e){toast("安装包资源缺失，请重新安装。");finish();return;}
         bound=bindService(new Intent(this,RelayService.class),link,BIND_AUTO_CREATE);
@@ -404,6 +406,13 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private void command(String action,String argument){
+        // The WebView has already switched in place. Even if the service is still
+        // binding, remember only the layout. Do not request a new relay session.
+        if("panel".equals(action)){
+            if("simple".equals(argument)||"full".equals(argument))
+                getPreferences(MODE_PRIVATE).edit().putBoolean("fullPanel","full".equals(argument)).apply();
+            return;
+        }
         if(service==null||!here||isFinishing()||isDestroyed())return;
         switch(action){
             case "g2mOn":service.gyroTwo(argument,true);break;

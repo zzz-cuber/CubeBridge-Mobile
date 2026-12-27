@@ -26,6 +26,8 @@ async function run(){
   const lastCommand=()=>page.evaluate(()=>commands.pop());
   const approval=page.locator('[data-cmd=approve]'), cancel=page.locator('[data-cmd=reject]');
   await paint({});
+  assert.equal(await page.locator('#simplePanel').getAttribute('aria-pressed'),'true');
+  await page.locator('#fullPanel').tap();assert.deepEqual(await lastCommand(),['panel','full']);
   assert.equal(await page.locator('#creator').innerText(),'制作者：z的三次方');
   await page.locator('#about').tap();assert.deepEqual(await lastCommand(),['about','']);
   assert(await page.locator('#creator').isVisible());
@@ -44,7 +46,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.20/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.21/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -324,7 +326,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   assert(!(await page.locator('#out').isVisible()));assert(!(await page.locator('#aliasCard').isVisible()));
   await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
   await paint({...live,approval:true,ticket:34});
-  assert.match(await page.locator('#syncTitle').innerText(),/平板请求/);
+  assert.match(await page.locator('#syncTitle').innerText(),/目标 App 请求/);
   await cancel.tap();assert.deepEqual(await lastCommand(),['reject','34']);
   const twoLive={...live,...two,phase:'RUN',selected:{name:'WCU_MY22_1234',tail:'1234'},solo:true,stage:'OFF',turns:6,checked:-1,moves:[],faces:'UUUURRRRFFFFDDDDLLLLBBBB',outDetail:'',poseCount:48,poseSent:0};
   const reverseLive={...twoLive,solo:false,stage:'SUBSCRIBED',alias:'GAN251Ui_0123',linkMoves:6,tx:10,poseSent:37,nameStatus:'正在临时使用魔方名称，停止时会尝试恢复手机原名。',g2mLog:'已连接\n目标 App 已订阅'};
@@ -464,7 +466,7 @@ await paint({...ganMotion,stage:'SUBSCRIBED',outputMtu:247,ganInvalid:2});
 assert.match(await page.locator('#stage').innerText(),/指令未识别/);
 await paint({...ganMotion,stage:'SUBSCRIBED',outputMtu:247,qyHello:1,qyQueries:1,qyAcks:4,linkMoves:4,tx:7,modelTicket:'29-9-3-SUBSCRIBED',modelNext:'奇艺 SC',fast:true,forwardPose:true,poseSent:21});
 assert.match(await page.locator('#outInfo').innerText(),/1 次初始化、1 次图案查询、4 次确认/);
-assert.equal(await page.locator('#steps span:last-child').innerText(),'平板订阅');
+assert.equal(await page.locator('#steps span:last-child').innerText(),'App 订阅');
 assert(await page.locator('#poseOff').isVisible());assert(!await page.locator('#qiNotice').isVisible());
 assert.match(await page.locator('#poseInfo').innerText(),/已发 21/);
 await snap('xmd-live');
@@ -501,7 +503,7 @@ for(const fast of [false,true]){
   await paint({...qi,qyResyncs:1,qyCleared:2,qyUncertain:1,submitted:22,linkMoves:21,tx:24,waitMean:7,waitPeak:53,ackPeak:74});
   assert.match(await page.locator('#how').innerText(),/保存摘要/);
   assert.match(await page.locator('#qyWarning').innerText(),/取消发送 2 步，回调报错 1 次/);
-  assert.equal(await page.locator('#steps span:last-child').innerText(),'平板订阅');
+  assert.equal(await page.locator('#steps span:last-child').innerText(),'App 订阅');
   if(fast)await snap('qiyi-warning');
   await paint(qi);
   assert(!await page.locator('#qyWarning').isVisible());

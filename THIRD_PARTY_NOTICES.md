@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.20 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.21 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.20)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.21)核对版本和附件。
+
+## beta.21 · 简洁版与全面版
+
+z的三次方新增两种界面、本机偏好记忆和界面切换测试。两种界面共用 beta.20 的三阶转译服务和二阶 G2M Bridge V1.1（原作者 hjleva）。未新增第三方运行库。
 
 ## beta.20 · 三阶收发与连接重构
 
