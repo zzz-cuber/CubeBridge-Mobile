@@ -6,13 +6,14 @@ public final class RadioPortTests implements OutputPort.Listener {
     private final Deque<Runnable> ui=new ArrayDeque<>(),radio=new ArrayDeque<>();
     private final List<String> events=new ArrayList<>();
     private Endpoint server;
-    private boolean speedy=true,allowed=true;
+    private boolean speedy=true,allowed=true,history=true;
     public void onEvent(String e){events.add(e);}
     public void onQuery(){events.add("ask");}
     public void onReset(){events.add("reset");}
     public void onPhase(String p,String info){events.add(p);}
     public void onTraffic(int p,int b,long w,long c){events.add("q"+p);}
     public boolean fastMode(){return speedy;}
+    public boolean qiyiHistory(){return history;}
     public boolean allowPocketStatus(){return allowed;}
     private static void check(boolean ok){if(!ok)throw new AssertionError();}
     private static void run(Deque<Runnable> q){while(!q.isEmpty())q.removeFirst().run();}
@@ -39,6 +40,8 @@ public final class RadioPortTests implements OutputPort.Listener {
     }
     private void test(){
         RadioPort p=open();
+        history=false; // changing a later preference must not affect an active session
+        check(server.sink.qiyiHistory());
         Cube initial=new Cube(2);
         p.start("x","y",initial,90);
         initial.move(1,0);p.state(initial,90);initial.move(1,2);
@@ -57,7 +60,7 @@ public final class RadioPortTests implements OutputPort.Listener {
         next.start("x","z",initial,85);
         old.sink.onReset();old.sink.onQuery();old.sink.onEvent("late");
         run(radio);run(ui);
-        check(old.turns==2 && old.stops==1 && !server.sink.fastMode());
+        check(old.turns==2 && old.stops==1 && !server.sink.fastMode() && !server.sink.qiyiHistory());
         check(server.starts==1 && events.toString().equals("[started]"));
         events.clear();next.battery(10);next.move(1,0,80);run(radio);run(ui);
         check(server.stops==1 && server.turns==0 && events.toString().equals("[SERVER_ERROR, ERROR]"));

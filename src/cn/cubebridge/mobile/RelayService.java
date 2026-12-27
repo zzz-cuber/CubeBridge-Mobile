@@ -25,6 +25,8 @@ public final class RelayService extends Service {
     private Handler radio;
     private TurnMeter meter=new TurnMeter();
     private boolean speedChoice,fast,ganBound,ganLastBound;
+    private boolean qyHistoryChoice,qyHistoryUsed;
+    private boolean qiyiTiming(){return order==3 && !solo && "qiyi".equals(app) && !qyHistoryUsed;}
     private long ganTicket;
     private int ganControls;
     private boolean ganStateSent,ganStateAsked;
@@ -89,6 +91,12 @@ public final class RelayService extends Service {
         return new RadioPort(h::post,ui::post,listener,
                 relay->new Virtual(this,relay,3,h));
     }
+    void qiyiHistory(boolean on){
+        if(order!=3 || running || !"qiyi".equals(app) || brand.equals(app) || qyHistoryChoice==on)return;
+        qyHistoryChoice=on;
+        prefs.edit().putBoolean("qyHistory",on).apply();
+        changedNow();
+    }
     void speed(boolean on){
         if(order!=3 || running || speedChoice==on)return;
         speedChoice=on;
@@ -107,7 +115,7 @@ public final class RelayService extends Service {
     private int level=-1,turns,tx;
     private boolean recovering;
     private int linkMoves,ganCommands,ganInvalid;
-    private int qyResyncs,qyUncertain;
+    private int qyResyncs,qyUncertain,qyTurnAcks,qyRechecks;
     private int myCommands, nameEpoch, qyQueries, qyAcks, qyHello, qyOther, currentMtu;
     private WcuLink wcu=new WcuLink();
     private boolean namedAdv,leaseActive;
@@ -178,6 +186,7 @@ public final class RelayService extends Service {
         super.onCreate();
         prefs=getSharedPreferences("settings",MODE_PRIVATE);
         speedChoice=prefs.getBoolean("speed",true);
+        qyHistoryChoice=prefs.getBoolean("qyHistory",false);
         autoMotion=prefs.getBoolean("automaticMotion",true);
         prepareTemporaryName();
         brand=prefs.getString("brand","moyu"); app=prefs.getString("app","gan");profile=prefs.getString("profile","B");
@@ -386,7 +395,7 @@ public final class RelayService extends Service {
         changedNow();
     }
     private void deviceReset(){
-        qyResyncs=qyUncertain=0;
+        qyResyncs=qyUncertain=qyTurnAcks=qyRechecks=0;
         meter=new TurnMeter();wcu=new WcuLink();myCommands=qyHello=qyQueries=qyAcks=qyOther=currentMtu=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
         ganStateAsked=ganStateSent=false;
@@ -395,6 +404,7 @@ public final class RelayService extends Service {
     }
     private void prepareMode(boolean local) {
         liveModel=null;detecting=targetPoseOff=false;poseWanted=autoMotion;
+        qyHistoryUsed=qyHistoryChoice;
         solo=local;fast=order==3 && !local && speedChoice && !scFour();
         verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,outputProfile()):null;
         reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":app.equals("gan")&&!brand.equals(app)?
@@ -538,6 +548,7 @@ public final class RelayService extends Service {
             if(!local)proposeName();
             input=new Physical(this,new Physical.Listener(){
                 private boolean live(){return generation==session&&running;}
+                @Override public boolean checkBeforeResync(){return live() && qiyiTiming();}
                 @Override public void onIdentity(String protocol,boolean ad) {
                     if(!live())return;
                     motion.entered(protocol,ad);
@@ -637,6 +648,10 @@ public final class RelayService extends Service {
                             code.equals("LINK_LOST") || code.equals("DEVICE_DISCONNECT") ||
                             code.equals("INPUT_DESYNC") || code.equals("STATE_MISMATCH") ||
                             code.equals("STATE_AHEAD") || code.equals("RETRY_LIMIT"))trace("IN_"+code);
+                    if("SNAPSHOT_RECHECK".equals(code)){
+                        if("SUBSCRIBED".equals(stage))qyRechecks++;
+                        trace("IN_"+code);
+                    }
                     if("RESYNC_START".equals(code)){
                         recovering=true;
                         if(gate.pending)cancelReset("实体状态正在核对，已取消复原请求。");
@@ -778,6 +793,7 @@ public final class RelayService extends Service {
             output=livePort(new OutputPort.Listener(){
                 private boolean closeStuck;
                 private boolean live(){return token==revision&&running&&ready;}
+                @Override public boolean qiyiHistory(){return qyHistoryUsed;}
                 @Override public boolean fastMode(){return fast;}
                 @Override public void onAddressWindow(long ticket){
                     if(live()){ganTicket=ticket;changed();}
@@ -858,10 +874,11 @@ public final class RelayService extends Service {
                         trace("OUT_"+e);
                     if("QY_HELLO".equals(e) && ++qyHello==1)trace("OUT_QY_FIRST_HELLO");
                     if("QY_STATE_QUERY".equals(e) && ++qyQueries==1)trace("OUT_QY_FIRST_QUERY");
+                    if("QY_TURN_ACK".equals(e))qyTurnAcks++;
                     if("QY_ACK".equals(e) && ++qyAcks==1)trace("OUT_QY_FIRST_ACK");
                     if("QY_REQUEST".equals(e) || "QY_SYNC_REQUEST".equals(e))qyOther++;
                     if("SUBSCRIBE".equals(e)){
-                        qyResyncs=qyUncertain=myCommands=qyHello=qyQueries=qyAcks=qyOther=0;
+                        qyResyncs=qyUncertain=qyTurnAcks=qyRechecks=myCommands=qyHello=qyQueries=qyAcks=qyOther=0;
                         if(wcuTarget())trace("OUT_SUBSCRIBE");
                         linkMoves=ganCommands=ganInvalid=ganBadLength=0;
                         ganStateSent=ganStateAsked=false;
@@ -924,7 +941,7 @@ public final class RelayService extends Service {
     private void requestState(boolean manual){
         long n=SystemClock.elapsedRealtime();
         if(!ready||recovering||input==null||writing||gate.pending||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
-        lastQuery=n;input.query(false);count("STATE_REQUEST");changed();
+        lastQuery=n;input.query(!manual && qiyiTiming());count("STATE_REQUEST");changed();
     }
     private boolean canConfirm(){return running && ready && cube!=null && rawCube!=null && input!=null && input.stable();}
 
@@ -1039,7 +1056,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.18 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.19 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -1063,12 +1080,13 @@ public final class RelayService extends Service {
              .append("，确认 ").append(qyAcks).append("，其他请求 ").append(qyOther)
              .append("，未识别 ").append(ganInvalid).append("\n");
             if("qiyi".equals(targetOfReport) && seenPhone){
-                s.append("奇艺最近订阅 · 逐步发送（每 90° 一包）\n")
+                s.append("奇艺最近订阅 · 逐步发送（每 90° 一包）").append(qyHistoryUsed?" · 附带历史\n":" · 仅当前步\n")
+                 .append("动作回执 ").append(qyTurnAcks).append(" 次，同序号图案复核 ").append(qyRechecks).append(" 次\n")
                  .append("转动入队 ").append(meter.enqueued).append(" 步，已提交 ").append(meter.submitted)
                  .append(" 步，待发 ").append(meter.queued).append(" 步，清队未发 ").append(meter.cleared).append(" 步\n")
                  .append("转动回调成功 ").append(linkMoves).append(" 次，回调报错 ").append(qyUncertain)
                  .append(" 次，实体重新同步 ").append(qyResyncs).append(" 次\n")
-                 .append("手机回调无法确认奇艺已记步。重新同步只能更新图案，不能补齐计时记录。\n");
+                 .append("手机回调和动作回执都无法确认奇艺已记全步骤。重新同步只能更新图案，不能补齐计时记录。\n");
             }
         }
         if(!motion.protocol.isEmpty())s.append("实体协议 ").append(motion.protocol)
@@ -1120,6 +1138,7 @@ public final class RelayService extends Service {
               .put("ganTicket",ganTicket!=0 && addressAllowed(Long.toString(ganTicket))?Long.toString(ganTicket):"")
               .put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
               .put("ganBadLength",ganBadLength)
+              .put("qyHistory",running?qyHistoryUsed:qyHistoryChoice)
               .put("fast",order==3 && !scFour() && (running?fast:speedChoice))
               .put("tps",meter.tps(SystemClock.elapsedRealtime())).put("peakTps",meter.peakTps)
               .put("queued",meter.queued).put("peakQueue",meter.peakQueue)
@@ -1132,6 +1151,7 @@ public final class RelayService extends Service {
               .put("namedAdv",namedAdv).put("myCommands",myCommands)
               .put("qyCleared",meter.cleared).put("qyEnqueued",meter.enqueued)
               .put("qyResyncs",qyResyncs).put("qyUncertain",qyUncertain)
+              .put("qyTurnAcks",qyTurnAcks).put("qyRechecks",qyRechecks)
               .put("qyHello",qyHello).put("qyQueries",qyQueries).put("qyAcks",qyAcks).put("qyOther",qyOther).put("outputMtu",currentMtu)
               .put("hasDrop",prefs.contains(LAST_DROP))
               .put("wcuTicket",wcuTarget()?wcu.ticket(generation,revision):"")

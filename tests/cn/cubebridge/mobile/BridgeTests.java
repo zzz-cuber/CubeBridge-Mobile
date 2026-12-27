@@ -35,7 +35,10 @@ public final class BridgeTests {
         Link(String brand, byte[] address, Cube cube, int battery) {
             this.brand = brand;
             this.address = address;
-            server = Frames.create(brand, address, cube, battery);
+            // This suite deliberately drops complete notifications on
+            // both links. Select the history-capable SC peer for that test.
+            // QiyiBridgeTests separately verifies loss with empty history.
+            server = Frames.output(brand, "B", address, cube, battery, true);
             connect(cube, battery);
         }
 
@@ -174,7 +177,7 @@ public final class BridgeTests {
         // Same-brand pairs are codec controls. The Android UI uses direct connection.
         for (String source : BRANDS) for (String target : BRANDS) exercise(source, target);
         System.out.println("BridgeTests PASS: 6 cross-brand routes + 3 same-brand codec controls, "
-                + turns + " quarter turns, " + dropped + " lost frames recovered, "
+                + turns + " quarter turns (QiYi with history), " + dropped + " lost frames recovered, "
                 + resets + " verified simulated resets, " + reconnects + " reconnections");
     }
 }

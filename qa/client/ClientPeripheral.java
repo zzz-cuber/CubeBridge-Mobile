@@ -29,7 +29,8 @@ public final class ClientPeripheral {
         InputProfile svc=service["G4".equals(model)?0:service.length-1];
         byte[] id=Wire.mac(args[3]);
         Cube cube=new Cube();
-        LiveFrames device=Frames.output(brand,model,id,cube,73);
+        boolean history=args.length>5 && "history".equals(args[5]);
+        LiveFrames device=Frames.output(brand,model,id,cube,73,history);
         boolean gyro=MotionRoute.supports(brand,model) && !"no".equals(args[4]);
         if(device instanceof MoyuBridge)((MoyuBridge)device).sourceMotion(gyro);
         if(device instanceof GanTwo)((GanTwo)device).sourceMotion(gyro);

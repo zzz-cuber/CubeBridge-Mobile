@@ -1,4 +1,4 @@
-CubeBridge Mobile 0.2.0-beta.18 · 构建 21 · 三阶魔域或奇艺 SC 转魔方星球
+CubeBridge Mobile 0.2.0-beta.19 · 构建 22 · 三阶魔域或奇艺 SC 转魔方星球
 安卓开发与集成　z的三次方
 
 【这次只改变一件事】

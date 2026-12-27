@@ -12,9 +12,12 @@ interface Frames {
         return output(brand,"B",id,cube,level);
     }
     static LiveFrames output(String brand,String profile,byte[] id,Cube cube,int level){
+        return output(brand,profile,id,cube,level,false);
+    }
+    static LiveFrames output(String brand,String profile,byte[] id,Cube cube,int level,boolean qiyiHistory){
         if(cube==null || cube.order!=3)throw new IllegalArgumentException("3x3 output only");
         if("gan".equals(brand))return GanBridge.make(profile,id,cube,level);
-        if("qiyi".equals(brand))return new QiyiBridge(id,cube,level);
+        if("qiyi".equals(brand))return new QiyiBridge(id,cube,level,qiyiHistory);
         if("moyu".equals(brand))return new MoyuBridge(id,cube,level);
         throw new IllegalArgumentException("unrecognized output");
     }

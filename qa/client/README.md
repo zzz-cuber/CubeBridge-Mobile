@@ -10,6 +10,6 @@
 .\qa\client\run.ps1 -Zip "D:\work\poliva.zip" -Modules "D:\work\client\node_modules" -Esbuild "D:\work\esbuild.exe" -JdkBin "D:\work\jdk\bin"
 ~~~
 
-脚本在临时目录编译 Java 虚拟外设，将 Check.ts 和未改动的上游 TypeScript 驱动一起构建，测试时不访问互联网。运行结束清除该临时目录。13 组包含 GAN iCarry、i3、i4，魔域 MY32 A/B 和奇艺 SC、XMD。每组 360 步，核对侧面、方向、顺序、最终图案、启动查询、控制指令和有传感器的旋转四元数。
+脚本在临时目录编译 Java 虚拟外设，将 Check.ts 和未改动的上游 TypeScript 驱动一起构建，测试时不访问互联网。运行结束清除该临时目录。15 组包含 GAN iCarry、i3、i4，魔域 MY32 A/B 和奇艺 SC、XMD。奇艺两款型号各测默认逐条接收、附带历史逐条接收、附带历史每六步抽收一包三组。每组 360 步，核对侧面、方向、顺序、最终图案、启动查询、控制指令和有传感器的旋转四元数。
 
 蓝牙服务和通知由模拟器连接。GAN 客户端显式请求硬件、图案和电量。奇艺与 GAN 使用虚拟广播中的厂商标识。上游的 MY32 驱动假设两字节前缀，项目采用的安卓布局有三字节前缀，因此此项用已知的合成标识单独核对收发。广播布局另由 qa/ble 验证。不能用此项断言官方 WCU 一定能识别某台手机的广播。

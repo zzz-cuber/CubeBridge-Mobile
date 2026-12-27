@@ -11,7 +11,7 @@ final class OutputCodec {
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
         int sensor=-1; // unchanged, off, on
-        boolean reset, query, stateQuery, close, ignored, passive, hello;
+        boolean reset, query, stateQuery, close, ignored, passive, hello, turnAck;
     }
 
 }

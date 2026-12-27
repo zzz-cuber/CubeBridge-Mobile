@@ -18,9 +18,9 @@ const cases=[
  ['qiyi','B','QY-QYSC-S-27D0','CC:A3:00:00:27:D0','no'],
  ['qiyi','XMD','XMD-TornadoV4-i-27D0','CC:A6:00:00:27:D0','yes']
 ];
-async function run([brand,model,name,mac,sensor]:string[],stride:number){
+async function run([brand,model,name,mac,sensor]:string[],stride:number,history:boolean){
   const proc=spawn(process.argv[2],['-ea','-cp',process.argv[3],
-      'cn.cubebridge.mobile.ClientPeripheral',brand,model,''+stride,mac,sensor],
+      'cn.cubebridge.mobile.ClientPeripheral',brand,model,''+stride,mac,sensor,history?'history':'single'],
       {windowsHide:true,stdio:['pipe','pipe','inherit']});
   const reader=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   async function line(){
@@ -115,7 +115,7 @@ async function run([brand,model,name,mac,sensor]:string[],stride:number){
     });
     const pass=!invalid && moves.length===expected.length && wrong===-1 &&
         axes && gyro.length===poses.length && endOK;
-    console.log((pass?'PASS':'CHECK')+' '+brand+'/'+model+' stride='+stride+' identity='+(mf?'broadcast':'fixture')+' start-query='+ready+
+    console.log((pass?'PASS':'CHECK')+' '+brand+'/'+model+' stride='+stride+(brand==='qiyi'?' history='+history:'')+' identity='+(mf?'broadcast':'fixture')+' start-query='+ready+
         ' commands='+commands+' unmatched='+invalid+' packets='+sent+' moves='+moves.length+
         ' firstError='+wrong+' gyro='+gyro.length+'/'+poses.length+' axes='+axes+' final='+endOK);
     return pass;
@@ -129,8 +129,11 @@ async function run([brand,model,name,mac,sensor]:string[],stride:number){
   let ok=true;
   for(const row of cases){
     if(process.argv[4]&&!row[2].startsWith(process.argv[4]))continue;
-    for(const stride of row[1]==='G4'?[1]:[1,row[0]==='moyu'?4:6]){
-      try { if(!await run(row,stride))ok=false; }
+    // The default QiYi timer sends single actions only. Retain the
+    // intentional loss test explicitly on the opt-in history route.
+    for(const history of row[0]==='qiyi'?[false,true]:[false])
+    for(const stride of row[1]==='G4'||(row[0]==='qiyi'&&!history)?[1]:[1,row[0]==='moyu'?4:6]){
+      try { if(!await run(row,stride,history))ok=false; }
       catch(err:any){console.error('ERROR',row[2],String(err.message).slice(0,150));ok=false;}
     }
   }

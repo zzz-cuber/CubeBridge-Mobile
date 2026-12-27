@@ -44,7 +44,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.18/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.19/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -435,8 +435,25 @@ for(const fast of [false,true]){
   const qi={...ganMotion,running:true,stage:'SUBSCRIBED',fast,outputMtu:185,qyHello:1,qyEnqueued:24,submitted:24,linkMoves:24,turns:24,tx:26,peakTps:15,peakQueue:3};
   await paint({...qi,running:false});
   assert.match(await page.locator('#speedHint').innerText(),/两种模式都逐步发送/);
+  const qToggle=page.locator('#qyHistorySwitch');
+  assert(await page.locator('#qyTiming').isVisible());
+  assert.equal(await page.locator('#qyPolicy').innerText(),'仅当前步');
+  assert(!await qToggle.isVisible());
+  await page.locator('#qyTiming summary').tap();
+  assert.equal(await qToggle.getAttribute('aria-checked'),'false');
+  await qToggle.tap();assert.deepEqual(await lastCommand(),['qyHistory','on']);
+  await paint({...qi,running:false,qyHistory:true});
+  assert.equal(await qToggle.getAttribute('aria-checked'),'true');
+  assert.equal(await page.locator('#qyPolicy').innerText(),'附带历史');
+  await qToggle.tap();assert.deepEqual(await lastCommand(),['qyHistory','off']);
+  await paint({brand:'moyu',order:3,app:'qiyi',suggestion:'QY-QYSC-S-5108',fast});
+  assert(await qToggle.isEnabled());
+  if(fast)await snap('qiyi-timing');
+  await paint({...qi,qyHistory:true});
+  assert(!await qToggle.isVisible());assert(!await qToggle.isEnabled());
+  assert.match(await page.locator('#packetTotals').innerText(),/附带历史/);
   await paint(qi);
-  assert.match(await page.locator('#packetTotals').innerText(),/24 步.*单独发送/);
+  assert.match(await page.locator('#packetTotals').innerText(),/24 步.*单独发送.*仅当前步/);
   assert.doesNotMatch(await page.locator('#packetTotals').innerText(),/合并/);
   assert.match(await page.locator('#outInfo').innerText(),/入队 24 步，手机回调成功 24 步/);
   assert(!await page.locator('#qyWarning').isVisible());
@@ -523,6 +540,14 @@ await paint(my32);await snap('my32');
           box('gyroSwitch').height>=44 && box('start').height>=44 && box('twoCredits').bottom<innerHeight;
        }),'two-layer UI fits at '+width);
      }else await g2mBlocked();
+     const timing=order===3&&app==='qiyi'&&brand!=='qiyi';
+     assert.equal(await page.locator('#qyTiming').isVisible(),timing);
+     if(timing){
+       await page.locator('#qyTiming').evaluate(el=>{el.open=true});
+       assert(await page.locator('#qyHistorySwitch').isEnabled());
+       assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'timer settings '+width);
+       await page.locator('#qyTiming').evaluate(el=>{el.open=false});
+     }
      assert.equal(await fast.isVisible(),order===3&&brand!==app);
      assert.equal(await fast.isEnabled(),order===3&&brand!==app);
      assert.equal(await page.locator('#brandsqiyi').isVisible(),order===3);
@@ -552,7 +577,7 @@ assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'per
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts plus 25 GAN output layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, gyro toggles, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts plus 25 GAN output layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, gyro toggles, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, QiYi timing choice on both sources, zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});

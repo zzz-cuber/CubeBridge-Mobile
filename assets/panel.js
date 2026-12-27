@@ -74,6 +74,10 @@ if(!current||current.order===2||current.running||current.brand===current.app||$(
 send('speed',value);
 };
 }
+$('qyHistorySwitch').onclick=()=>{
+ if(!current||current.order!==3||current.running||current.app!=='qiyi'||current.brand===current.app||$('qyHistorySwitch').disabled)return;
+ send('qyHistory',current.qyHistory?'off':'on');
+};
 $('motionSwitch').onclick=()=>{
  if(!current||current.order!==3||current.running||current.brand===current.app||$('motionSwitch').disabled)return;
  send('autoMotion',current.autoMotion===false?'on':'off');
@@ -257,6 +261,15 @@ $('speedNormal').setAttribute('aria-pressed',String(!fast));
 $('speedFast').setAttribute('aria-pressed',String(fast));
 const advice='若目标 App 漏步，请停止转译并切回标准。';
 const qi=!two&&v.app==='qiyi'&&v.brand!==v.app;
+const timing=qi&&selectable;
+show('qyTiming',timing);
+if(!timing)$('qyTiming').open=false;
+$('qyHistorySwitch').disabled=!timing;
+$('qyHistorySwitch').setAttribute('aria-checked',String(!!v.qyHistory));
+txt('qyPolicy',v.qyHistory?'附带历史':'仅当前步');
+txt('qyHistoryState',v.qyHistory?'开启':'关闭');
+txt('qyHistoryHint',v.qyHistory?'与 beta.18 一样，每步附带最多 11 步历史。若提示复原步骤不完整，请关闭后重试。':
+ '默认每次只发当前一步。若练习时仍漏步，可打开此项对照。切换后会记住选择。');
 txt('speedHint',qi?'转到奇艺时，两种模式都逐步发送。极速会降低中转端的画面刷新频率，减轻手机负担。':fast?
 '排队时合发连续步。转动优先，姿态只发最新一帧。'+advice:
 '标准逐步发送。快速连拧或对战可试极速。手机会记住选择。');
@@ -279,6 +292,7 @@ for(const key of ['waitMean','waitPeak','ackMean','ackPeak']){
 txt(key,Number.isFinite(v[key])&&v[key]>=0?v[key]+' ms':'—');
 }
 show('packedNote',v.app!=='qiyi');show('qyNote',v.app==='qiyi');
+if(v.app==='qiyi')txt('qyNote','，每 90° 单独发送 · '+(v.qyHistory?'附带历史':'仅当前步'));
 txt('submitted',v.submitted||0);txt('packed',v.packed||0);
 }
 function twoPanel(v,first,third,alone){
@@ -327,7 +341,7 @@ const qiSmall=!two&&third&&a==='qiyi'&&v.outputMtu>0&&v.outputMtu<99;
 const qiBusy=!two&&third&&a==='qiyi'&&(v.queued||0)>=4;
 const invalid=scInvalid||(!two&&third&&!!v.ganInvalid&&
   ((a==='qiyi'&&!v.qyHello&&!v.qyQueries&&!v.qyAcks&&!v.qyOther)||(a==='moyu'&&!v.myCommands)));
-const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,qiBusy,fast,!!v.scFour,!!v.scI3].join('|');
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,qiBusy,fast,!!v.qyHistory,!!v.scFour,!!v.scI3].join('|');
 if(route!==lastRoute){
 lastRoute=route;
 speedControls(v,fast,two);

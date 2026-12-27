@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.18 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.19 · 魔友测试版**
 
 Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.18)核对版本和附件。
+
+## beta.19 · 奇艺计时兼容
+
+z的三次方依据自己此前的 [qybridge 开发板项目](https://github.com/zzz-cuber/qybridge/tree/a61161ec45edbe7beb01343fa31650702d2c7323) 的实测记录、[奇艺动作帧](https://github.com/zzz-cuber/qybridge/blob/a61161ec45edbe7beb01343fa31650702d2c7323/main/qy_codec.c#L103-L124)和当前安卓实现调整了三阶通知策略、时间戳、后台核对、计时选项与测试。该开发板仓库附有 [GPL 第 3 版许可](https://github.com/zzz-cuber/qybridge/blob/a61161ec45edbe7beb01343fa31650702d2c7323/LICENSE)。开发板代码仅在本地用于生成合成测试的对照结果，未作为新运行依赖加入 APK。保留下列原作者、移植来源与许可。测试包不包含原厂客户端代码、安装包或用户资料。
 
 ## beta.18 · 三阶奇艺计时与广播核对提示
 

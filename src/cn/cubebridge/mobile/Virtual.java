@@ -249,7 +249,10 @@ final class Virtual implements OutputPort {
     public void battery(int level) {
         Session s=active;
         if (s!=null) s.run(() -> {
-            if (!s.out.setBattery(level) || !s.streaming()) return;
+            // QiYi already gets the current level on each move and read.
+            // Do not inject a synthetic position in a timed solve for a
+            // battery poll alone, including while a move is in flight.
+            if (!s.out.setBattery(level) || !s.streaming() || s.qiyiTiming) return;
             ++s.group;
             if (s.moving()) {
                 s.deferPower=true;
@@ -305,7 +308,7 @@ final class Virtual implements OutputPort {
     }
 
     private final class Session extends BluetoothGattServerCallback {
-        final boolean qiyi, gan, gan4, compact;
+        final boolean qiyi, qiyiTiming, gan, gan4, compact;
         LiveFrames out;
         final GanBridge bridge=new GanBridge();
         AdvertisingSetCallback setCallback;
@@ -351,17 +354,18 @@ final class Virtual implements OutputPort {
             gan="gan".equals(app);
             gan4=gan && "G4".equals(profile);
             qiyi="qiyi".equals(app);
+            qiyiTiming=qiyi && !listener.qiyiHistory();
             hasPose=MotionRoute.supports(app,profile);
             poses.reset();
             compact=!(gan || qiyi || "A".equals(profile));
             // GAN Gen2 has 7 slots incl. live, MY32 has 5. Keep a spare.
             // Timing clients can count only the current QiYi action. Preserve
             // every quarter turn even when the previous Android callback is late.
-            // Earlier actions remain in the frame solely for loss recovery.
+            // Earlier actions are optional and never substitute for this FIFO.
             batchLimit=fast && !gan4 && !qiyi ? (gan ? 6 : 4) : 1;
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
-            out=Frames.output(app,profile,id,initial,battery);
+            out=Frames.output(app,profile,id,initial,battery,qiyi && !qiyiTiming);
             InputProfile[] options=InputProfile.profiles(app);
             layout=options[gan4?0:options.length-1]; // GAN4, GAN2, QYSC or MY3
             configure();
@@ -981,7 +985,11 @@ final class Virtual implements OutputPort {
             ++group; // A command can also be ACK-only, with no reply in the FIFO.
             OutputCodec.Reply reply=out.command(frame,now());
             if (reply.ignored) { listener.onEvent("RX_INVALID"); return; }
-            if (reply.passive) { listener.onEvent(gan?"GAN_CONTROL":"QY_ACK"); return; }
+            if (reply.passive) {
+                listener.onEvent(gan?"GAN_CONTROL":"QY_ACK");
+                if (qiyi && reply.turnAck) listener.onEvent("QY_TURN_ACK");
+                return;
+            }
             if (qiyi)listener.onEvent(reply.hello?"QY_HELLO":reply.query?"QY_STATE_QUERY":reply.reset?"QY_SYNC_REQUEST":"QY_REQUEST");
             if (reply.sensor>=0) {
                 poses.enable(reply.sensor!=0);

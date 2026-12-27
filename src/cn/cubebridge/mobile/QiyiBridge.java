@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// CubeBridge Mobile, z的三次方, 2026-12-26.
+// CubeBridge Mobile, z的三次方, 2026-12-27.
 // Adapted from Alex-Beng/GAN (25e1573b74432de084f9322a5a40cf386e2cfc5e),
 // shared/src/protocol.rs and emu/src/ble.rs. See docs/qiyi16-port.md.
-// SC history and sync guards adapted from CubeBridge3/main/{qy_proto,qiyi_gatt}.c,
+// Default change-frame policy follows zzz-cuber/qybridge (a61161e): one
+// live turn with empty history. Optional history and sync guards adapted from
+// CubeBridge3/main/{qy_proto,qiyi_gatt}.c,
 // Copyright (C) 2026 The cubebridge authors, GPLv3.
 /*
  * MIT License
@@ -39,7 +41,7 @@ final class QiyiBridge extends LiveFrames {
     // Alex Beng's build_move_qiyi: positions remain URFDLB, codes index LRDUFB.
     private static final int[] FACE = {3, 1, 4, 2, 0, 5};
     private static final int SLOT = 5, HISTORY = 11 * SLOT;
-    private final byte[] past = new byte[HISTORY];
+    private final byte[] past;
     private int head, ticks, level;
     private long lastMs, fraction;
     private boolean initialized, timed, solvedInBatch;
@@ -50,6 +52,11 @@ final class QiyiBridge extends LiveFrames {
     private long poseStart;
 
     QiyiBridge(byte[] id, Cube initial, int battery) {
+        this(id, initial, battery, false);
+    }
+
+    QiyiBridge(byte[] id, Cube initial, int battery, boolean includeHistory) {
+        past = includeHistory ? new byte[HISTORY] : null;
         // The displayed identity belongs to advertising, not to the SC state packet.
         if (initial.order != 3) throw new IllegalArgumentException("3x3 only");
         cube = initial.copy();
@@ -89,7 +96,7 @@ final class QiyiBridge extends LiveFrames {
 
     void forgetHistory() {
         // The device clock survives a re-read. No old turn may cross the boundary.
-        Arrays.fill(past, (byte)0xff);
+        if (past != null) Arrays.fill(past, (byte)0xff);
         head = 0;
         timed = advanced = solvedInBatch = false;
         echoed = null;
@@ -113,15 +120,19 @@ final class QiyiBridge extends LiveFrames {
         // 1,600 ticks/s. Preserve a real pause, including pauses > 65,535 ms.
         // The receiver compares unsigned differences over a half-range. A
         // restarted source clock gets a fresh anchor on this virtual timeline.
+        // 1 tick = 0.625 ms. For timing, keep even a split half turn
+        // distinct when a receiver converts ticks to whole milliseconds.
+        // The history compatibility mode keeps the original 1-tick step.
+        int minimum = past == null ? 2 : 1;
         long elapsed = ms - lastMs;
         if (!timed || ms < lastMs || elapsed < 0 || elapsed > Integer.MAX_VALUE * 5L / 8) {
-            ++ticks;
+            ticks += minimum;
             fraction = 0;
         } else {
             // Equal-time turns (including split 180s) need distinct stamps.
             // Repay each borrowed tick on the next gap instead of drifting.
             long fifths = elapsed * 8 + fraction;
-            long delta = Math.max(1L, fifths / 5);
+            long delta = Math.max(minimum, fifths / 5);
             ticks += (int)delta;
             fraction = fifths - delta * 5;
         }
@@ -139,9 +150,14 @@ final class QiyiBridge extends LiveFrames {
         body[32] = (byte)code;
         body[33] = (byte)level;
         if (op == CHANGE) {
-            // SC: eleven *preceding* turns, newest first, then the ACK flag.
-            System.arraycopy(past, head, body, 34, HISTORY - head);
-            System.arraycopy(past, 0, body, 34 + HISTORY - head, head);
+            // Never repeat a turn as a live action. In timing mode every
+            // byte of the eleven slots (including the times) must be FF.
+            if (past == null) {
+                Arrays.fill(body, 34, 34 + HISTORY, (byte)0xff);
+            } else {
+                System.arraycopy(past, head, body, 34, HISTORY - head);
+                System.arraycopy(past, 0, body, 34 + HISTORY - head, head);
+            }
             body[89] = (byte)(solved() ? 1 : 0);
         }
         return Wire.qySeal(body);
@@ -176,9 +192,11 @@ final class QiyiBridge extends LiveFrames {
         advanceClock(ms);
         int code = (FACE[face] << 1) + (turn == 0 ? 2 : 1);
         byte[] packet = frame(CHANGE, code);
-        head = (head == 0 ? HISTORY : head) - SLOT;
-        writeTime(past, head, ticks);
-        past[head + 4] = (byte)code;
+        if (past != null) {
+            head = (head == 0 ? HISTORY : head) - SLOT;
+            writeTime(past, head, ticks);
+            past[head + 4] = (byte)code;
+        }
         advanced = true;
         if (solved()) solvedInBatch = true;
         return packet;
@@ -228,6 +246,7 @@ final class QiyiBridge extends LiveFrames {
             result.data.add(refreshed(now, false));
         } else if (msg.length == 9 && (op == HELLO || op == CHANGE)) {
             result.passive = true; // ACKs do not generate another ACK.
+            result.turnAck = op == CHANGE;
         } else if (op == SYNC && msg.length == 38 && initialized) {
             sync(result, Wire.qyUnpack(msg, 7), now);
         } else result.ignored = true;

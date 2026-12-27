@@ -26,7 +26,7 @@ final class InputCodec {
         String hardware;
         int gyroFlag=-1;
         int battery = -1;
-        boolean resetConfirmed, unsupportedSlice, mismatch;
+        boolean resetConfirmed, unsupportedSlice, mismatch, recheck;
         String diagnostic;
         boolean suspect, accepted=true;
         final List<Move> moves = new ArrayList<>();
@@ -46,7 +46,7 @@ final class InputCodec {
     private final int gen;
     private final byte[] mac;
     private final Wire.Codec wire;
-    private boolean stateWanted, resetPending, readAfterReset, discarded;
+    private boolean stateWanted, allowRecheck, resetPending, readAfterReset, discarded;
     private int serial = -1, battery = -1;
     private Cube shadow;
     private long ms, qyTicks, rawTime = -1;
@@ -138,7 +138,11 @@ final class InputCodec {
         return out;
     }
 
-    byte[] stateRequest() {
+    byte[] stateRequest() { return stateRequest(false); }
+
+    byte[] stateRequest(boolean advisory) {
+        allowRecheck = advisory && stream && !qiyi && ready() && !resetPending &&
+                !missing() && !waitingForTurn();
         stateWanted = true;
         if (resetPending) readAfterReset = true;
         if (qiyi) return Wire.qySeal(new byte[]{5,5,5,5,5});
@@ -256,8 +260,10 @@ final class InputCodec {
         } else if (ready()) {
             if (!stateWanted || count != serial) return;
             if (!state.facelets().equals(shadow.facelets())) {
-                // A delayed snapshot must never roll the displayed model back.
-                b.mismatch = true;
+                // Only a background read with the SAME serial may be
+                // confirmed once. A gap, reset, or explicit read stays strict.
+                if (allowRecheck && !missing() && !waitingForTurn()) b.recheck = true;
+                else b.mismatch = true;
                 stateWanted = false;
                 return;
             }

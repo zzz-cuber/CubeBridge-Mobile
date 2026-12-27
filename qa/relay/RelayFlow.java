@@ -24,7 +24,7 @@ final class RelayFlow {
     QiyiTiming timer;
     int seen,orientations,replies,submitted,completed;
     String override="auto";
-    boolean forceOff;
+    boolean forceOff, qyHistory;
     long ackAt=-1;
     Cube cube=new Cube(),target=new Cube();
     final ArrayDeque<Integer> fifo=new ArrayDeque<>();
@@ -94,10 +94,22 @@ final class RelayFlow {
         Build.VERSION.SDK_INT=api;
         app.onCreate();
         check(num("order")==3&&yes("autoMotion")&&yes("fast"),"first launch");
+        check(!yes("qyHistory"),"default history must be off");
         app.choose(from,to,"B",3);app.speed(fast);
+        if (to.equals("qiyi")) {
+            app.qiyiHistory(qyHistory);
+            check(yes("qyHistory")==qyHistory &&
+                  app.getSharedPreferences("settings",0).getBoolean("qyHistory",false)==qyHistory,
+                  "timing choice persisted");
+        } else {
+            app.qiyiHistory(true);
+            check(!yes("qyHistory"),"unrelated route changed QiYi settings");
+        }
         if(!"auto".equals(override))app.scMode(override);
         if(forceOff)app.automaticMotion(false);
         app.scan(false);
+        app.qiyiHistory(!qyHistory);
+        check(yes("qyHistory")==qyHistory,"setting locked while scanning");
         ScanResult ad=new ScanResult();
         String model="B";
         if(from.equals("gan")){

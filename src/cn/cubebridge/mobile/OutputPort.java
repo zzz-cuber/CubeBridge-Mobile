@@ -8,6 +8,7 @@ interface OutputPort {
         void onReset();
         void onQuery();
         default boolean allowPocketStatus(){return true;}
+        default boolean qiyiHistory(){return false;}
         default boolean fastMode(){return false;}
         default void onAddressWindow(long ticket){}
         // Queue depth in turns, excluding an in-flight notification. batch > 0 only on

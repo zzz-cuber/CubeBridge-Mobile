@@ -19,7 +19,7 @@ final class RadioPort implements OutputPort {
     RadioPort(Consumer<Runnable> radio,Consumer<Runnable> ui,Listener owner,
               Function<Listener,OutputPort> make){
         this.radio=radio;this.ui=ui;this.owner=owner;
-        boolean fast=owner.fastMode();
+        boolean fast=owner.fastMode(), history=owner.qiyiHistory();
         refreshPermission();
         target=make.apply(new Listener(){
             public void onPhase(String phase,String info){publish(()->owner.onPhase(phase,info));}
@@ -28,6 +28,7 @@ final class RadioPort implements OutputPort {
             public void onQuery(){publish(owner::onQuery);}
             public void onReset(){publish(owner::onReset);}
             public boolean fastMode(){return fast;}
+            public boolean qiyiHistory(){return history;}
             public boolean allowPocketStatus(){return !closed && allowStatus;}
             public void onTraffic(int pending,int batch,long wait,long callback){
                 publish(()->owner.onTraffic(pending,batch,wait,callback));

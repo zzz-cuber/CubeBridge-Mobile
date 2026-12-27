@@ -373,6 +373,9 @@ public final class MainActivity extends Activity {
                     service.automaticMotion("on".equals(argument));nextCheck=0;render();
                 }
                 break;
+            case "qyHistory":
+                if("on".equals(argument)||"off".equals(argument))service.qiyiHistory("on".equals(argument));
+                break;
             case "speed":
                 if("fast".equals(argument)||"normal".equals(argument))service.speed("fast".equals(argument));
                 break;

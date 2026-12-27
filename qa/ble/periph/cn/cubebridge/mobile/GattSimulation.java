@@ -362,6 +362,25 @@ public class GattSimulation implements OutputPort.Listener {
  chk(s.packets.size()==11,"MY default timeout initial");
  stop();
  }
+ boolean qyLegacy;
+ public boolean qiyiHistory(){return qyLegacy;}
+ void qiyiBattery(boolean history){
+   qyLegacy=history;
+   InputCodec app=trafficStart("qiyi",true);
+   int n=s.packets.size();
+   v.battery(33);elapse(800);
+   chk(s.packets.size()==n+(history?1:0),"idle battery must not interrupt timing");
+   n=s.packets.size();
+   v.move(1,0,40);run();v.battery(32);v.move(1,2,90);run();elapse(950);
+   chk(s.packets.size()==n+(history?3:2),"no synthetic position after live turns");
+   byte[] a=Wire.qyOpen(s.packets.get(n)),b=Wire.qyOpen(s.packets.get(n+1));
+   chk(a[35]==33&&b[35]==32&&a[91]==0&&b[91]==1,"real battery and final action");
+   chk(b[40]==(history?4:-1),"route history");
+   write(app.stateRequest());elapse(150);
+   byte[] state=Wire.qyOpen(s.packets.get(s.packets.size()-1));
+   chk(state[2]==5 && state[35]==32 && Wire.qyUnpack(state,7).solved(),"explicit query still replies");
+   stop();
+ }
  void qiyi(boolean small){
  setup("qiyi","B",false);link();subscribe();
  byte[] hello=Wire.qySeal(new byte[17]);
@@ -920,7 +939,8 @@ public class GattSimulation implements OutputPort.Listener {
     new GattSimulation().earlyQuery();
  }
  new GattSimulation().moyu("A");new GattSimulation().moyu("B");
- new GattSimulation().qiyi(false);new GattSimulation().qiyi(true);
+ new GattSimulation().qiyiBattery(false);new GattSimulation().qiyiBattery(true);
+  new GattSimulation().qiyi(false);new GattSimulation().qiyi(true);
  for(boolean mtu:new boolean[]{true,false})for(boolean hello:new boolean[]{true,false})
     for(boolean fast:new boolean[]{true,false})new GattSimulation().qiyiFirst(mtu,hello,fast);
  for(boolean control:new boolean[]{true,false})new GattSimulation().qiyiPressure(control);

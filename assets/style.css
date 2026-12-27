@@ -113,12 +113,12 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 .two #nameHint{margin-top:0}
 .two #hint{line-height:1.45}
 
-#motionSwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
-#motionSwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
-#motionSwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
-#motionSwitch[aria-checked=true]{color:var(--blue)}
-#motionSwitch[aria-checked=true] .track{background:var(--blue)}
-#motionSwitch[aria-checked=true] .track:before{transform:translateX(18px)}
+#motionSwitch,#qyHistorySwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
+#motionSwitch .track,#qyHistorySwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
+#motionSwitch .track:before,#qyHistorySwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
+#motionSwitch[aria-checked=true],#qyHistorySwitch[aria-checked=true]{color:var(--blue)}
+#motionSwitch[aria-checked=true] .track,#qyHistorySwitch[aria-checked=true] .track{background:var(--blue)}
+#motionSwitch[aria-checked=true] .track:before,#qyHistorySwitch[aria-checked=true] .track:before{transform:translateX(18px)}
 #motionChoice{padding:8px 14px 12px}
 #motionChoice .row{gap:6px;flex-wrap:wrap}
 #motionHint{margin-top:2px}
@@ -130,3 +130,9 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #stage.pending{color:#95520d}
 #qyWarning{background:#fff4df;color:#804609;border-radius:9px;padding:9px 11px;margin:8px 0 0}
 #assistHelp,#ganCheckHelp{font-size:13px;line-height:1.6;margin:0 0 8px}
+
+#qyTiming{margin-top:9px;border-top:1px solid var(--line)}
+#qyTiming summary{min-height:44px;line-height:22px;padding:11px 0;color:var(--blue);font-size:14px;font-weight:600;cursor:pointer}
+#qyTiming .row{gap:6px;flex-wrap:wrap}
+#qyTiming h3{font-size:15px}
+#qyHistoryHint{margin:0 0 6px}

@@ -45,6 +45,7 @@ final class Physical {
         void onBattery(int level);
         void onEvent(String code);
         default void onPose(Attitude pose) {}
+        default boolean checkBeforeResync(){return false;}
         default void onHardware(String model,int flag) {}
         default void onIdentity(String protocol,boolean advertised) {}
     }
@@ -291,7 +292,7 @@ final class Physical {
         if (s != null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
                 && !s.codec.waitingForTurn() && s.active==null && s.queue.isEmpty()
                 && now()-s.lastQuery >= 450 && (!background || now()-s.lastMove>=850)) {
-            s.guarded(()->s.requestState());
+            s.guarded(()->{ if(background) s.poll(true); else s.requestState(); });
         }
     }
 
@@ -347,7 +348,7 @@ final class Physical {
         private long nextHistory;
         private int historyAnchor=-1, attempts;
         private boolean verifying;
-        private boolean recovering, endCheck, quietRead;
+        private boolean recovering, endCheck, quietRead, rechecking;
         private long runningSince, lastFrame=-1, resyncUntil;
         private int reads;
 
@@ -531,7 +532,9 @@ final class Physical {
                 lastQuery=now();
                 endCheck=false;
                 quietRead=true;
-                optional=codec.stateRequest();
+                // Ignore one conflicting same-counter reply on the timing
+                // route, then verify again at rest without dropping turns.
+                optional=codec.stateRequest(!rechecking && listener.checkBeforeResync());
             }else optional=codec.batteryRequest();
             enqueue(optional);
             pump();
@@ -616,6 +619,7 @@ final class Physical {
             if("qiyi".equals(brand) && !codec.ready() && codec.anchor()==-1 && reads==0){
                 fail(cause);return;
             }
+            rechecking=false;
             codec.reanchor();
             // Keep outstanding QiYi acknowledgements; other protocols have
             // only redundant reads here. Never overlap ATT operations.
@@ -644,6 +648,11 @@ final class Physical {
                 return;
             }
             if (batch.mismatch) { resync("STATE_MISMATCH"); return; }
+            if (batch.recheck) {
+                rechecking=endCheck=true;
+                listener.onEvent("SNAPSHOT_RECHECK");
+                // A Gen4 packet may also contain a valid turn or pose.
+            }
             guarded(() -> {
                 if(batch.hardware!=null || batch.gyroFlag!=-1)listener.onHardware(batch.hardware,batch.gyroFlag);
                 for (byte[] reply : batch.writes) enqueue(reply);
@@ -656,7 +665,7 @@ final class Physical {
                 }
                 if (batch.state != null && current == this) {
                     boolean silent=quietRead && running() && !batch.resetConfirmed && !recovering;
-                    endCheck=quietRead=false;
+                    rechecking=endCheck=quietRead=false;
                     if (stage == INITIAL) {
                         stage = RUN;
                         lastMove = now(); // observe a quiet interval even after reconnect
@@ -712,7 +721,7 @@ final class Physical {
                 aheadDeadline=0;
                 Cube state=codec.takeLeading();
                 if(state!=null){
-                    endCheck=quietRead=false;
+                    rechecking=endCheck=quietRead=false;
                     lastMove=time;
                     listener.onEvent("STATE_AHEAD");
                     listener.onEvent("RESYNC_START");

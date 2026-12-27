@@ -59,6 +59,16 @@
 <button id="speedFast" aria-pressed="false" disabled>极速</button>
 </div></div>
 <p id="speedHint"></p>
+<details id="qyTiming" hidden>
+ <summary>奇艺计时 · <span id="qyPolicy">仅当前步</span></summary>
+ <div class="row">
+  <h3 id="qyHistoryTitle">附带历史步骤</h3>
+  <button id="qyHistorySwitch" type="button" role="switch" aria-checked="false" aria-labelledby="qyHistoryTitle" aria-describedby="qyHistoryHint" disabled>
+   <span id="qyHistoryState">关闭</span><span class="track" aria-hidden="true"></span>
+  </button>
+ </div>
+ <p id="qyHistoryHint"></p>
+</details>
 </section>
 </section>
 <section id="running" hidden>
@@ -191,7 +201,7 @@
   <p>魔方星球已连接却不跟转，先看实体步数是否增加。初始图案有回执且指令正常时，停手两秒可试「补发当前图案」。若提示「指令未识别」，先保存摘要，在魔方星球里断开并退出设备列表，保持中转端带名称广播，点「核对本次广播」。</p>
   <p>另一台安卓设备选三阶，不搜索魔方。在「测试与反馈」点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。等显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。核对只对本次广播有效，是否跟转请逐步观察。</p>
   <p><b>奇艺提示复原步骤不完整</b> 时先停手，保留连接，在上方查看连接摘要。图案一致也可能缺少计时步骤。先在练习页慢拧 R、U、U′、R′ 逐步核对，再试快拧。请勿用复原同步补计时。</p>
-  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。其他支持合并的方向在极速模式下可能使用历史记录合发连续步，若漏步可停下转译切回标准。转动优先，姿态只发最新一帧。</p>
+  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。遇到「复原步骤不完整」，请先用默认的「仅当前步」在练习页测试。若仍漏步，停止转译后展开「奇艺计时」，打开「附带历史步骤」对照。其他支持合并的方向在极速模式下可能使用历史记录合发连续步，若漏步可停下转译切回标准。转动优先，姿态只发最新一帧。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
   <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
   <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶自动姿态默认开启。连接时请整体转动魔方，若稍后才收到姿态，可在「空间姿态」切换广播型号，再用目标 App 重连。手动指定 GAN 型号时请先改选自动。请在目标 App 中核对实际方向。</p>
@@ -212,7 +222,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.18　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.19　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>
