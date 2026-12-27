@@ -8,6 +8,10 @@ interface OutputPort {
         void onReset();
         void onQuery();
         default boolean allowPocketStatus(){return true;}
+        // Service-first is a second standard legacy BLE layout. No peer
+        // address, private API or change of the live protocol is involved.
+        default boolean serviceFirst(){return false;}
+        default int previousLayouts(){return 0;}
         default boolean qiyiHistory(){return false;}
         default boolean fastMode(){return false;}
         default void onAddressWindow(long ticket){}

@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         boolean active=owner.view().optBoolean("running");
         new AlertDialog.Builder(this).setTitle(active?"改用新广播？":"清除此路线的广播记忆？")
             .setMessage(active?"清除当前虚拟型号的记录，保留实物连接、图案和步数。重开后可重新核对。":
-                "删除当前品牌转魔方星球的所有虚拟型号记录和自动改名选择。常用协助设备可单独解除。")
+                "删除当前品牌转魔方星球的直连偏好、核对记录和自动改名选择。常用协助设备可单独解除。")
             .setPositiveButton(active?"重开并核对":"清除记录",(d,w)->{
                 if(!here || service!=owner)return;
                 String session=owner.view().optString("session"),name=suggestion;
@@ -196,7 +196,7 @@ public final class MainActivity extends Activity {
             if(needAlias){
                 suggestion=v.optString("alias","");
                 if(suggestion.isEmpty())suggestion=service.previewName();
-                boolean match=suggestion.equals(cachedAlias);
+                boolean match="NAME".equals(v.optString("stage"))?v.optBoolean("nameOkay"):suggestion.equals(cachedAlias);
                 v.put("match",match).put("suggestion",suggestion);
             }else suggestion="";
             String permissionHint="";
@@ -247,41 +247,49 @@ public final class MainActivity extends Activity {
         if(owner.autoAlias(session,chosen)){
             nextCheck=0;owner.borrowName(session,chosen);return;
         }
-        boolean known=v.optBoolean("ganSaved");
+        boolean known=v.optBoolean("ganSaved"),paired=buddy.role()==BuddySetup.RELAY;
         android.widget.CheckBox auto=new android.widget.CheckBox(this);
-        auto.setText("记住广播后，下次自动临时改名");
+        auto.setText("验证通过后，下次自动临时改名");
         auto.setSaveEnabled(false);
-        if(known || buddy.role()==BuddySetup.RELAY){
-            AlertDialog.Builder prompt=new AlertDialog.Builder(this).setTitle("在魔方星球连接 "+chosen)
-                .setMessage((known?"将先用上次成功的广播。请直接试连，若不跟转再核对。":
-                  "请在协助设备打开三阶首页，自动核对完成后再连接。也可直接试连。")+
-                  "\n\n允许临时更改系统蓝牙名？附近设备可见，部分系统也会改变手机设备名。停止转译时会尝试恢复。")
-                .setNegativeButton("保持原名",null)
-                .setPositiveButton("临时改名",(d,w)->{
-                    if(here && service==owner && owner.canBorrowName(session,chosen)){
-                        owner.allowSavedAlias(session,chosen,auto.isChecked());
-                        nextCheck=0;owner.borrowName(session,chosen);
-                    }
-                });
-            prompt.setView(auto);
-            prompt.show();return;
-        }
-        new AlertDialog.Builder(this).setTitle("在魔方星球搜索 "+chosen)
-            .setMessage("魔方星球可能会读取手机蓝牙名。可临时改为 "+chosen+"，停止转译时会尝试恢复。原名只保存在本机。附近设备可见，部分系统也会更改手机设备名。\n\n先选「只改名」直接试连，跟转正常就无需核对。之前连上却不跟转？选「改名并核对」，可以记住成功的广播。")
+        String tip=known?"先用上次核对过的广播。":paired?"已设置常用协助，协助设备可以自动复查。":
+                "先直接连接。安卓和 iPad 上只需打开魔方星球，搜到此名称后在练习页试转。";
+        AlertDialog.Builder prompt=new AlertDialog.Builder(this).setTitle("用 "+chosen+" 连接魔方星球")
+            .setMessage(tip+"\n\n允许临时更改手机蓝牙名？附近设备可见，部分系统也会更改设备名。原名只保存在本机，停止转译时会尝试恢复。")
             .setView(auto)
-            .setNegativeButton("保持原名",null)
-            .setNeutralButton("只改名",(d,w)->{
-                if(here && service==owner && owner.canBorrowName(session,chosen)){
-                    owner.allowSavedAlias(session,chosen,auto.isChecked());
-                    nextCheck=0;owner.borrowName(session,chosen);
-                }
+            .setNegativeButton("保持原名",(d,w)->{
+                if(here && service==owner)owner.keepCurrentName(session,chosen);
             })
-            .setPositiveButton("改名并核对",(d,w)->{
+            .setPositiveButton("临时改名并广播",(d,w)->{
                 if(here && service==owner && owner.canBorrowName(session,chosen)){
                     owner.allowSavedAlias(session,chosen,auto.isChecked());
-                    awaitCheck(owner,session,chosen);
                     nextCheck=0;owner.borrowName(session,chosen);
                 }
+            });
+        // Dismissing the prompt grants no permission and sends no packet.
+        // Both choices remain available on the relay screen.
+        prompt.show();
+    }
+    private void retryDirect(String ticket){
+        final RelayService owner=service;
+        if(!owner.directAllowed(ticket))return;
+        new AlertDialog.Builder(this).setTitle("换一种广播方式？")
+            .setMessage("先停手并退出练习或对战。只重开魔方星球这一端，保留实体连接、图案和步数。请在安卓或 iPad 的魔方星球中重新搜索并连接。\n\n这会调整名称和服务的发送顺序。若目标 App 使用不同的蓝牙标识，仍可能需要安卓协助。")
+            .setNegativeButton("取消",null).setPositiveButton("换方式直连",(d,w)->{
+                if(!here || service!=owner)return;
+                if(!owner.retryDirect(ticket)){toast("连接已变化或仍在转动，请停手后再试。");return;}
+                checkOwner=null;
+            }).show();
+    }
+    private void retryDirectModel(String ticket){
+        final RelayService owner=service;
+        String label=owner.directModelLabel(ticket);
+        if(label.isEmpty())return;
+        new AlertDialog.Builder(this).setTitle("换成 "+label+" 直连？")
+            .setMessage("先退出练习或对战并停手。手机会切换模拟型号和蓝牙服务，保留实体连接与步数。按提示使用新名称，再回魔方星球刷新并重新连接。\n\n收到图案查询、图案和转动回执后会记住这次选择。停止后可清除。")
+            .setNegativeButton("取消",null).setPositiveButton("切换型号",(d,w)->{
+                if(!here || service!=owner)return;
+                if(!owner.retryDirectModel(ticket)){toast("连接已变化或仍在转动，请停手后再试。");return;}
+                checkOwner=null;nextCheck=0;
             }).show();
     }
     private void retryGanCheck(String ticket){
@@ -548,6 +556,9 @@ public final class MainActivity extends Activity {
             case "buddySetup":if(service.canAssist()){manualCheck=true;stopBuddy();buddy.show();render();}break;
             case "buddyRetry":if(!activeCheck.isEmpty()){nextCheck=0;requestBuddy();}break;
             case "rescueGan":retryGanCheck(argument);break;
+            case "retryDirect":retryDirect(argument);break;
+            case "retryDirectModel":retryDirectModel(argument);break;
+            case "keepName":service.keepCurrentName(argument,suggestion);break;
             case "scMode":
                 if ("gen2".equals(argument)||"gen4".equals(argument)||"i3".equals(argument)||"auto".equals(argument)){
                     service.scMode(argument);nextCheck=0;render();

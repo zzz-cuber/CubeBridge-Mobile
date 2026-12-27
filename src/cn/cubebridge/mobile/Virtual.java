@@ -350,6 +350,14 @@ final class Virtual implements OutputPort {
         long settleAt;
         boolean settleTimer;
         int advRetries;
+        // Named GAN advertisements carry both the full local name and the
+        // matching public identifier in one packet. Some scanners filter on
+        // the service before requesting the scan response, others do not.
+        boolean preferService=listener.serviceFirst(), serviceFirst, sizeRetry;
+        int announced=listener.previousLayouts();
+        boolean canResume(){
+            return gan && namedBroadcast && (lease.reusable() || !bound);
+        }
         int epoch, mtu=23;
         long lastQuery=-1000;
         byte[] staged, inFlight, mtuBlocked, retrying;
@@ -467,7 +475,10 @@ final class Virtual implements OutputPort {
             });
         }
 
-        void advertise(boolean allowName) { advertise(allowName,false); }
+        void advertise(boolean allowName) {
+            sizeRetry=false;
+            advertise(allowName,gan && allowName && preferService);
+        }
         void advertise(boolean allowName, boolean split) {
             if (peer!=null || advert!=null || !services.isEmpty()) return;
             // Legacy Android advertisements use the system name or no name.
@@ -488,7 +499,11 @@ final class Virtual implements OutputPort {
                 emitted=initial;
             }
             byte[] payload=BroadcastMatch.manufacturer(target,emitted);
-            if (qiyi) {
+            if (gan && named && split) {
+                // 21 bytes including flags, then at most 27 (name and manufacturer).
+                data.addServiceUuid(new ParcelUuid(layout.service));
+                response.setIncludeDeviceName(true).addManufacturerData(company,payload);
+            } else if (qiyi) {
                 if(named && split) response.setIncludeDeviceName(true);
                 data.addServiceUuid(new ParcelUuid(layout.service));
                 // A 20-byte XMD name plus this AD element needs 32 bytes.
@@ -511,6 +526,14 @@ final class Virtual implements OutputPort {
                         advStarted=true;
                         advRetries=0;
                         namedBroadcast=named;
+                        if (gan) {
+                            serviceFirst=named && split;
+                            if(named){
+                                preferService=serviceFirst;
+                                announced|=serviceFirst?2:1;
+                                listener.onEvent(serviceFirst?"GAN_SERVICE_FIRST":"GAN_NAME_FIRST");
+                            }
+                        }
                         if (named && split) listener.onEvent("ADV_NAME_RESPONSE");
                         listener.onEvent(named?"ADV_OK":"ADV_NO_NAME");
                         if(lease.restored())listener.onEvent("GAN_REUSE");
@@ -522,7 +545,11 @@ final class Virtual implements OutputPort {
                         if (advert!=this) return;
                         advert=null;
                         if (code==ADVERTISE_FAILED_DATA_TOO_LARGE && named) {
-                            if (!split && qiyi) advertise(true,true);
+                            if (gan && !sizeRetry) {
+                                sizeRetry=true;
+                                listener.onEvent("GAN_SIZE_RETRY");
+                                advertise(true,!split);
+                            }else if (!split && qiyi) advertise(true,true);
                             else advertise(false);
                             return;
                         }
@@ -587,14 +614,20 @@ final class Virtual implements OutputPort {
                         if(enabled){
                             waitingToResume=false;
                             advStarted=true;
-                            listener.onEvent(lease.selectedRecord()?"GAN_RESUME":"GAN_CONTINUE");
+                            listener.onEvent(!bound && !lease.reusable()?"GAN_DIRECT_RESUME":lease.selectedRecord()?"GAN_RESUME":"GAN_CONTINUE");
                             if(peer==null && prospective==null)advertisingPhase();
                         }else if(waitingToResume)toggle(true);
                     });
                 }
                 @Override public void onAdvertisingDataSet(AdvertisingSet set,int status){
+                    finishUpdate(set,status,false);
+                }
+                @Override public void onScanResponseDataSet(AdvertisingSet set,int status){
+                    finishUpdate(set,status,true);
+                }
+                private void finishUpdate(AdvertisingSet set,int status,boolean response){
                     post(()->{
-                        if(setCallback!=this || currentSet!=set || updating==null)return;
+                        if(setCallback!=this || currentSet!=set || updating==null || serviceFirst!=response)return;
                         if(status!=0){addressFailure();return;}
                         out=GanBridge.withIdentity(out,updating);
                         emitted=updating;
@@ -639,19 +672,25 @@ final class Virtual implements OutputPort {
             saveUpdate=remember;
             updating=address;
             listener.onPhase("STARTING","正在更新本次广播，请稍候再连接");
-            currentSet.setAdvertisingData(new AdvertiseData.Builder().setIncludeDeviceName(true)
-                .addManufacturerData(BroadcastMatch.COMPANY,GanBridge.manufacturer(address)).build());
+            AdvertiseData next=new AdvertiseData.Builder().setIncludeDeviceName(true)
+                .addManufacturerData(BroadcastMatch.COMPANY,GanBridge.manufacturer(address)).build();
+            try{
+                if(serviceFirst)currentSet.setScanResponseData(next);
+                else currentSet.setAdvertisingData(next);
+            }catch(RuntimeException unsupported){addressFailure();return;}
             laterEpoch(4000,()->{if(updating==address)addressFailure();});
         }
 
         void advertisingPhase() {
             addressWindow(currentSet!=null && (!bound || lease.selectedRecord()) && updating==null && peer==null && prospective==null);
             listener.onPhase("ADVERTISING",lease.selectedRecord() || lease.restored() ? "已载入上次核对。请在魔方星球连接 "+suggested :
-                    bound ? "本次广播已更新。可在安卓平板复查，再连接 "+suggested : namedBroadcast ? "广播已开启，请在平板中选择 "+suggested :
+                    bound ? "本次广播已更新。可在安卓平板复查，再连接 "+suggested :
+                    gan && namedBroadcast ? "请在安卓或 iPad 的魔方星球里选择 "+suggested :
+                    namedBroadcast ? "广播已开启，请在平板中选择 "+suggested :
                     "已广播协议字段。先在另一台设备搜索，搜不到时再试建议名。");
         }
 
-        // Pause instead of destroying a confirmed advertising set. All
+        // Keep both direct and remembered sets across short reconnects. All
         // transitions are fenced by set identity, operation and session.
         void toggle(boolean enable){
             final int op=++operation;
@@ -669,6 +708,14 @@ final class Virtual implements OutputPort {
             if(resume && peer==null && prospective==null)laterEpoch(200,()->advertise(true));
         }
         void afterDisconnect(){
+            // Never evict a live client. If a fresh unverified session received
+            // *only* unrecognised writes before it ended, try the other discovery
+            // layout once. Do not alter a remembered or one-time manual choice.
+            if(gan && !bound && namedBroadcast && !lease.reusable() && announced!=3 && lease.failed()){
+                preferService=!serviceFirst;
+                stopAdvert();
+                listener.onEvent("GAN_NEXT_LAYOUT");
+            }
             if(gan && lease.forgetOnDrop()){
                 if(lease.selectedRecord())listener.onSavedBroadcast(null);
                 lease.forget();
@@ -681,7 +728,7 @@ final class Virtual implements OutputPort {
             listener.onPhase("STARTING","平板已断开，正在恢复广播");
             laterEpoch(200,()->{
                 if(peer!=null || prospective!=null)return;
-                if(currentSet!=null && lease.reusable() && suggested.equals(adapter.getName())){
+                if(currentSet!=null && canResume() && suggested.equals(adapter.getName())){
                     waitingToResume=true;
                     if(setState==PARKED)toggle(true);
                     else if(setState!=DISABLING)restartInstead();
@@ -753,7 +800,7 @@ final class Virtual implements OutputPort {
             peer=d;
             Integer initialMtu=mtus.get(d);
             mtu=initialMtu==null ? 23 : initialMtu;
-            if(currentSet!=null && lease.reusable() && setState==ON){
+            if(currentSet!=null && canResume() && setState==ON){
                 addressWindow(false);
                 toggle(false);
             }else stopAdvert();

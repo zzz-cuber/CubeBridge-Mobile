@@ -157,7 +157,7 @@ final class RelayFlow {
         physical.notify(f);
     }
     void named(){
-        check("ADVERTISING".equals(str("stage")),"broadcast inactive "+str("outDetail"));
+        check("ADVERTISING".equals(str("stage")) || (to.equals("gan") && "NAME".equals(str("stage"))),"broadcast inactive "+str("outDetail"));
         String name=str("alias");
         check(name.length()>5,"no advertised name");
         if(!yes("namedAdv")){
@@ -175,14 +175,23 @@ final class RelayFlow {
         }
     }
     void attach(){attach(false);}
-    void attach(boolean badStart){
+    void attach(boolean badStart){attach(badStart,false);}
+    void attach(boolean badStart,boolean publicFields){
         BluetoothLeAdvertiser adv=app.m.adapter.radio;
         check(adv.active,"missing advertisement");
         AdvertiseData ad=adv.data.company>=0?adv.data:adv.rsp;
-        byte[] id=InputProfile.advertised(to,ad.company,ad.payload);
-        check(id!=null,"missing display identifier");
-        InputProfile[] types=InputProfile.profiles(to);
-        InputProfile type=types[yes("scFour")?0:types.length-1];
+        byte[] id;
+        InputProfile type;
+        if(publicFields){
+            DirectFlow d=DirectFlow.scan(app.m.adapter.name,adv.data,adv.rsp);
+            check(d!=null,"missing scanner fields");
+            id=d.id;type=d.profile;
+        }else{
+            id=InputProfile.advertised(to,ad.company,ad.payload);
+            check(id!=null,"missing display identifier");
+            InputProfile[] types=InputProfile.profiles(to);
+            type=types[yes("scFour")?0:types.length-1];
+        }
         peripheral=app.m.server;
         seen=peripheral.packets.size();ackAt=-1;
         BluetoothGattService s=peripheral.svc.get(type.service);
@@ -409,7 +418,8 @@ final class RelayFlow {
         boot();
         if(hasSensor)pose(1);
         run(1650);
-        check("ADVERTISING".equals(str("stage"))&&!yes("namedAdv"),"expected name offer");
+        check("NAME".equals(str("stage"))&&!yes("namedAdv")&&!app.m.adapter.radio.active &&
+            app.m.adapter.radio.starts==0,"offer name before first packet, got "+str("stage"));
         check(!yes("ganReuse"),"must not reuse on anonymous advertisement");
     }
     void applyName(){
@@ -508,6 +518,10 @@ final class RelayFlow {
         idle.app.onDestroy();Handler.clear();
     }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("direct")){
+            DirectFlow.verify();
+            if(args.length>0)return;
+        }
         if(args.length==0 || args[0].equals("buddy")){
             BuddyFlow.verify();
             if(args.length>0)return;

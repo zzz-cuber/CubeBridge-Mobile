@@ -45,16 +45,18 @@ final class ThreeSimulation extends GattSimulation {
         drop();
         chk(window!=0 && window!=ticket && radio.active,"new ticket after disconnect");
         byte[] observed=Wire.mac("42:19:7C:32:0F:A1");
-        byte[] virtual=BroadcastMatch.virtualId(name,radio.data.payload);
+        chk(radio.rsp.name && radio.data.svc!=null && radio.rsp.payload!=null &&
+            radio.data.payload==null && num("GAN_NEXT_LAYOUT")==1,"one service-first retry after invalid session");
+        byte[] virtual=BroadcastMatch.virtualId(name,radio.rsp.payload);
         byte[] returned=BroadcastMatch.decode(id,BroadcastMatch.encode(virtual,observed));
         chk(Arrays.equals(observed,returned),"explicit observation");
         v.setBroadcastIdentity(window,returned);run();
         BroadcastReview review=new BroadcastReview(name,observed);
-        chk(!review.observe(name,"old",observed,radio.data.payload,true) && review.result().contains("记住"),
+        chk(!review.observe(name,"old",observed,radio.rsp.payload,true) && review.result().contains("记住"),
             "real Android cached name is a separate constraint");
-        chk(review.observe(name,name,observed,radio.data.payload,review.service.equals(radio.rsp.svc.id)),
+        chk(review.observe(name,name,observed,radio.rsp.payload,review.service.equals(radio.data.svc.id)),
             "fresh device, address, payload and service on the same advertisement");
-        chk(review.service.equals(radio.rsp.svc.id),"actual model matches registered service");
+        chk(review.service.equals(radio.data.svc.id),"actual model matches registered service");
         // Physical cube changes while a helper is open. The first state must
         // include this turn without replaying it to a later subscriber.
         Cube start=new Cube();start.move(3,2);v.move(3,2,0);run();

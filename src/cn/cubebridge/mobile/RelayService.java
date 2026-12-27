@@ -27,6 +27,17 @@ public final class RelayService extends Service {
     private boolean speedChoice,fast,ganBound,ganLastBound;
     private boolean ganReuse,lastReuse,ganVerified,ganRemember,ganStale;
     private String priorMatch="",pendingRename="";
+    private boolean keepName,serviceFirst,directVerified;
+    private int directLayouts,discoveryRevision;
+    private String directReport="",autoBase;
+    private boolean triedOtherService;
+    // Automatic uses one entry per route and original sensor choice, never
+    // a table of physical devices. An approved old record takes priority.
+    private boolean preferFour(String base){
+        String k=BroadcastLease.key(brand,base);
+        return prefs.getBoolean(k+".auto4",false) && savedBroadcast(k)==null &&
+               prefs.contains(BroadcastLease.key(brand,GanBridge.FOUR)+".layout23");
+    }
     private String broadcastKey(){return BroadcastLease.key(brand,outputProfile());}
     // Never write the peer address, physical cube, display name or packets here.
     // This is one approved public manufacturer identifier per route/model.
@@ -40,10 +51,33 @@ public final class RelayService extends Service {
         pendingRename="";
         prefs.edit().remove(key).remove(key+".rename").apply();
     }
+    // Direct discovery stores only the working layout and service preferences.
+    // A query plus two Android callbacks do not establish tablet rendering.
+    private boolean knownDirect(){
+        return scTarget() && prefs.contains(broadcastKey()+".layout23");
+    }
+    private void recordDirect(){
+        if(!scTarget() || directVerified || !namedAdv || ganBound || ganReuse ||
+           !ganStateAsked || !ganStateSent || !linkReport.exchanged || linkReport.errors!=0 ||
+           !"SUBSCRIBED".equals(stage))return;
+        directVerified=true;
+        String k=broadcastKey();
+        SharedPreferences.Editor edit=prefs.edit().putBoolean(k+".layout23",serviceFirst);
+        if(k.equals(pendingRename)) edit.putBoolean(k+".directName",true);
+        if(autoBase!=null && triedOtherService){
+            String preference=BroadcastLease.key(brand,autoBase)+".auto4";
+            if(GanBridge.FOUR.equals(liveModel))edit.putBoolean(preference,true);
+            else edit.remove(preference);
+        }
+        edit.apply();
+        directReport="直连收到图案查询，图案和转动均有系统回执";
+        count("OUT_GAN_DIRECT_OK");trace("OUT_GAN_DIRECT_OK");
+    }
     private boolean hasRouteRecords(){
         if(!scTarget())return false;
         for(String p:new String[]{"B","I3","G4"})
-            if(prefs.contains(BroadcastLease.key(brand,p)))return true;
+            if(prefs.contains(BroadcastLease.key(brand,p)) ||
+                    prefs.contains(BroadcastLease.key(brand,p)+".layout23"))return true;
         return false;
     }
     String forgetTicket(){
@@ -58,7 +92,7 @@ public final class RelayService extends Service {
             SharedPreferences.Editor edit=prefs.edit();
             for(String p:new String[]{"B","I3","G4"}){
                 String k=BroadcastLease.key(brand,p);
-                edit.remove(k).remove(k+".rename");
+                edit.remove(k).remove(k+".rename").remove(k+".layout23").remove(k+".directName").remove(k+".auto4");
             }
             edit.apply();changedNow();return true;
         }
@@ -66,8 +100,10 @@ public final class RelayService extends Service {
         clearSaved();trace("OUT_GAN_FORGOT");ganStale=false;reopen();return true;
     }
     boolean autoAlias(String session,String chosen){
-        return scTarget() && canBorrowName(session,chosen) && hasSaved() &&
-                prefs.getBoolean(broadcastKey()+".rename",false);
+        if(!scTarget() || !canBorrowName(session,chosen))return false;
+        String key=broadcastKey();
+        return hasSaved()?prefs.getBoolean(key+".rename",false):
+                knownDirect() && prefs.getBoolean(key+".directName",false);
     }
     boolean allowSavedAlias(String session,String chosen,boolean value){
         if(!scTarget() || !canBorrowName(session,chosen))return false;
@@ -75,6 +111,7 @@ public final class RelayService extends Service {
         // A first-run opt-in is transient until this exact model is verified.
         pendingRename=value?key:"";
         if(hasSaved())prefs.edit().putBoolean(key+".rename",value).apply();
+        if(knownDirect())prefs.edit().putBoolean(key+".directName",value).apply();
         return true;
     }
     private boolean qyHistoryChoice,qyHistoryUsed;
@@ -316,6 +353,10 @@ public final class RelayService extends Service {
         String label=alternateLabel(ticket);
         if(label.isEmpty() || meter.queued!=0 || SystemClock.elapsedRealtime()-lastTurn<500)return false;
         String target=otherProfile();
+        autoBase=null;
+        return changeProfileTo(target,label);
+    }
+    private boolean changeProfileTo(String target,String label){
         // Discard the previous subscription's identity, permission and queued
         // commands. Keep the physical link and its current cube, clock and steps.
         closeOutput();
@@ -323,8 +364,15 @@ public final class RelayService extends Service {
         ganTicket=0;ganBound=namedAdv=nameOkay=false;alias="";
         motion.unsubscribe();
         liveModel=target;
+        if(scTarget()){
+            directLayouts=0;keepName=false;promptGeneration=-1;pendingRename="";
+        }
         profileOfReport=label;
         poseWanted=MotionRoute.supports(app,target);
+        if(scTarget()){
+            fast=speedChoice && !scFour();
+            if(triedOtherService && autoBase!=null)poseWanted=poseWanted && autoMotion;
+        }
         stage="STARTING";
         outDetail="正在切换到 "+label+"，请稍候…";
         trace(poseWanted?"OUTPUT_SENSOR_SELECTED":"OUTPUT_TURNS_SELECTED");
@@ -402,14 +450,66 @@ public final class RelayService extends Service {
         reopen();
         return true;
     }
+    private boolean nameChoice(String session){
+        return scTarget() && "NAME".equals(stage) && output==null && motionAllowed(session) && !solo;
+    }
+    boolean keepCurrentName(String session,String suggested){
+        if(!nameChoice(session) || !alias.equals(suggested) || (leaseActive&&nameDeadline!=0))return false;
+        keepName=true;trace("NAME_SKIPPED");openOutput();return true;
+    }
     boolean canBorrowName(String session,String suggested){
-        return canConfigure(session) && !namedAdv && !tempName.pending() && alias.equals(suggested);
+        return (nameChoice(session) || canConfigure(session)) && !namedAdv && !tempName.pending()
+                && !suggested.isEmpty() && alias.equals(suggested);
+    }
+    // Never drop an active or merely slow client on a timer. An explicit retry
+    // is available while discoverable or after *only* unrecognised writes.
+    private boolean directChoice(){
+        if(!scTarget() || !namedAdv || ganBound || ganReuse || output==null || solo || detecting ||
+                !motionAllowed(Integer.toString(generation)))return false;
+        return canConfigure(Integer.toString(generation)) || !rescueTicket().isEmpty();
+    }
+    private String otherService(){
+        return GanBridge.FOUR.equals(liveModel)?autoBase:GanBridge.FOUR;
+    }
+    private String directModelTicket(){
+        if(directLayouts!=3 || autoBase==null || triedOtherService || !directChoice())return "";
+        return generation+"-switch-"+revision+"-"+motion.subscription+"-"+discoveryRevision+"-"+stage;
+    }
+    String directModelLabel(String ticket){
+        if(ticket==null || ticket.isEmpty() || !ticket.equals(directModelTicket()))return "";
+        return MotionRoute.label(app,otherService());
+    }
+    boolean retryDirectModel(String ticket){
+        String label=directModelLabel(ticket);
+        if(label.isEmpty() || meter.queued!=0 || SystemClock.elapsedRealtime()-lastTurn<500)return false;
+        saveDirectAttempt();
+        triedOtherService=true;
+        trace("OUT_GAN_TRY_MODEL");count("OUT_GAN_TRY_MODEL");
+        return changeProfileTo(otherService(),label);
+    }
+    private String directTicket(){
+        if(directLayouts==3 || !directChoice())return "";
+        return generation+"-direct-"+revision+"-"+motion.subscription+"-"+discoveryRevision+"-"+stage;
+    }
+    boolean directAllowed(String ticket){
+        return ticket!=null && !ticket.isEmpty() && ticket.equals(directTicket());
+    }
+    private void saveDirectAttempt(){
+        if("SUBSCRIBED".equals(stage)) previousGan="上次直连　"+profileOfReport+"，有效 "+ganCommands+
+                "，未识别 "+ganInvalid+"，长度异常 "+ganBadLength+"，转动回执 "+linkMoves+"，实体累计 "+turns+" 步\n";
+    }
+    boolean retryDirect(String ticket){
+        if(!directAllowed(ticket) || meter.queued!=0 || SystemClock.elapsedRealtime()-lastTurn<500)return false;
+        saveDirectAttempt();
+        serviceFirst=!serviceFirst;
+        trace("OUT_GAN_DIRECT_RETRY");count("OUT_GAN_DIRECT_RETRY");
+        reopen();return true;
     }
     void borrowName(String session,String suggested){
         if(!canBorrowName(session,suggested))return;
         try{
             if(suggested.equals(getSystemService(BluetoothManager.class).getAdapter().getName())){
-                retryOutput();return;
+                if(nameChoice(session))openOutput();else retryOutput();return;
             }
         }catch(RuntimeException unavailable){ /* The lease also checks permission. */ }
         if(!tempName.begin(alias)){
@@ -430,7 +530,7 @@ public final class RelayService extends Service {
         if(tempName.applied()){
             nameDeadline=0;
             nameStatus="已临时使用目标蓝牙名。停止转译时会尝试恢复原名。";
-            if(canConfigure(session))retryOutput();
+            if(nameChoice(session))openOutput();else if(canConfigure(session))retryOutput();
             trace("NAME_CONFIRMED");
             changedNow();
         }else if(SystemClock.elapsedRealtime()<nameDeadline){
@@ -505,6 +605,9 @@ public final class RelayService extends Service {
     private void deviceReset(){
         qyResyncs=qyUncertain=qyTurnAcks=qyRechecks=0;
         linkReport.reset();previousGan=priorMatch=pendingRename="";multiPackets=extraMoves=0;
+        keepName=directVerified=serviceFirst=false;
+        directLayouts=0;directReport="";discoveryRevision++;
+        autoBase=null;triedOtherService=false;
         ganReuse=lastReuse=ganStale=ganVerified=ganRemember=false;
         meter=new TurnMeter();wcu=new WcuLink();myCommands=qyHello=qyQueries=qyAcks=qyOther=currentMtu=0;
         devices.clear();selected="";ready=false;level=-1;cube=null;
@@ -898,12 +1001,30 @@ public final class RelayService extends Service {
         detecting=false;
         if(liveModel==null){
             liveModel=MotionRoute.choose(app,profile,ganMode(),poseWanted && motion.samples>0);
+            if(scTarget() && "auto".equals(ganMode())){
+                autoBase=liveModel;
+                if(preferFour(autoBase)){
+                    liveModel=GanBridge.FOUR;fast=false;
+                    trace("OUT_GAN_AUTO_MODEL");
+                }
+            }
             profileOfReport=MotionRoute.label(app,liveModel);
             trace(MotionRoute.supports(app,liveModel)?"OUTPUT_POSE_CAPABLE":"OUTPUT_TURNS_ONLY");
         }
-        final int token=++revision;
-        namedAdv=ganBound=ganReuse=ganVerified=ganRemember=false;ganTicket=0;
+        namedAdv=ganBound=ganReuse=ganVerified=ganRemember=directVerified=false;ganTicket=0;
         final String key=scTarget()?broadcastKey():null;
+        if(key!=null){
+            // Resolve the actual output profile first. Do not register or emit
+            // an anonymous advertiser while a rename decision is pending.
+            proposeName();
+            if(!nameOkay && !keepName){
+                stage="NAME";outDetail="确认名称后，再在魔方星球里搜索。";
+                trace("NAME_WAIT");
+                notifyState();changedNow();return;
+            }
+            if(directLayouts==0)serviceFirst=prefs.getBoolean(key+".layout23",false);
+        }
+        final int token=++revision;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
             output=livePort(new OutputPort.Listener(){
@@ -929,6 +1050,8 @@ public final class RelayService extends Service {
                     }
                     changed();
                 }
+                @Override public boolean serviceFirst(){return key!=null && RelayService.this.serviceFirst;}
+                @Override public int previousLayouts(){return key==null?0:directLayouts;}
                 @Override public boolean qiyiHistory(){return qyHistoryUsed;}
                 @Override public boolean fastMode(){return fast;}
                 @Override public void onAddressWindow(long ticket){
@@ -948,6 +1071,7 @@ public final class RelayService extends Service {
                     if(!live())return;
                     if(!p.equals(stage))trace("OUT_"+p);
                     stage=p;outDetail=info==null?"":info;
+                    if(!"SUBSCRIBED".equals(p))directVerified=false;
                     if("SUBSCRIBED".equals(p)){
                         seenPhone=true;
                         motion.forwarding=poseWanted && supportsMotion() && !motion.paused &&
@@ -1004,6 +1128,14 @@ public final class RelayService extends Service {
                         namedAdv="ADV_OK".equals(e);
                         trace("OUT_"+e);
                     }
+                    if("GAN_NAME_FIRST".equals(e) || "GAN_SERVICE_FIRST".equals(e)){
+                        serviceFirst="GAN_SERVICE_FIRST".equals(e);
+                        directLayouts|=serviceFirst?2:1;
+                        discoveryRevision++;trace("OUT_"+e);
+                    }else if("GAN_NEXT_LAYOUT".equals(e) || "GAN_DIRECT_RESUME".equals(e) ||
+                            "GAN_SIZE_RETRY".equals(e)){
+                        discoveryRevision++;trace("OUT_"+e);
+                    }
                     if(e.startsWith("MTU_") && e.length()>4 && Character.isDigit(e.charAt(4))){
                         currentMtu=Integer.parseInt(e.substring(4));
                     }
@@ -1023,7 +1155,12 @@ public final class RelayService extends Service {
                         ganStateSent=ganStateAsked=false;
                         ganSyncs=ganControls=0;ganLastBound=ganBound;lastReuse=ganReuse;
                         ganVerified=false;
-                        if(scTarget())priorMatch=ganBound?"本次核对":ganReuse?"自动沿用":"默认";
+                        directVerified=false;
+                        if(scTarget()){
+                            priorMatch=ganBound?"本次核对":ganReuse?"自动沿用":"默认";
+                            directReport=ganBound || ganReuse ? "使用核对记录" :
+                                namedAdv?"直连，待检查查询与回执":"未带建议名";
+                        }
                         if("gan".equals(app))trace("OUT_GAN_SUBSCRIBE");
                     }
                     if("GAN_ADDRESS_SET".equals(e)){
@@ -1045,7 +1182,10 @@ public final class RelayService extends Service {
                     if("GAN_STATE_QUERY".equals(e) && !ganStateAsked){ganStateAsked=true;trace("OUT_GAN_STATE_QUERY");}
                     if("GAN_BAD_LENGTH".equals(e) && ++ganBadLength==1)trace("OUT_GAN_BAD_LENGTH");
                     if("GAN_BASELINE".equals(e))trace("OUT_GAN_BASELINE");
-                    if("MOVE_TX".equals(e) && ++linkMoves==1)trace("OUT_FIRST_MOVE_TX");
+                    if("MOVE_TX".equals(e)){
+                        if(++linkMoves==1)trace("OUT_FIRST_MOVE_TX");
+                        if(key!=null && !directVerified)recordDirect();
+                    }
                     if("GAN_REQUEST".equals(e) && ++ganCommands==1)trace("OUT_FIRST_GAN_REQUEST");
                     if("RX_INVALID".equals(e) && ++ganInvalid==1)trace("OUT_FIRST_RX_INVALID");
                     if("TX_ERROR".equals(e) || "QUEUE_FULL".equals(e) || "PEER_DOWN".equals(e))trace("OUT_"+e);
@@ -1074,6 +1214,10 @@ public final class RelayService extends Service {
         changed();
     }
     void retryOutput(){
+        if("NAME".equals(stage) && scTarget()){
+            if(!leaseActive && !tempName.pending())promptGeneration=-1;
+            openOutput();return;
+        }
         if(order!=3||!running||solo||!ready||recovering||gate.pending||writing||stage.equals("SUBSCRIBED"))return;
         reopen();
     }
@@ -1214,7 +1358,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.22 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.23 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -1270,6 +1414,10 @@ public final class RelayService extends Service {
              .append("  广播标识 ").append(priorMatch.isEmpty()?"默认":priorMatch)
              .append("  初始图案回执 ").append(ganStateSent?"有":"无")
              .append("  手动补发请求 ").append(ganSyncs).append(" 次");
+            s.append("\n魔方星球发现方式　").append(!namedAdv?"未带建议名":serviceFirst?"服务优先":"名称优先")
+                .append("，换方式 ").append(counts.getOrDefault("OUT_GAN_DIRECT_RETRY",0)+counts.getOrDefault("OUT_GAN_NEXT_LAYOUT",0))
+                .append(" 次，直连恢复 ").append(counts.getOrDefault("OUT_GAN_DIRECT_RESUME",0)).append(" 次");
+            if(!directReport.isEmpty())s.append("\n上次订阅　").append(directReport).append("，请在练习页核对是否跟转");
             s.append("\n常用协助　观察一致 ").append(counts.getOrDefault("OUT_GAN_OBSERVED",0))
                 .append(" 次，请求更新 ").append(counts.getOrDefault("OUT_GAN_ASSISTED",0)).append(" 次");
             s.append("\n广播记忆　保存 ").append(counts.getOrDefault("OUT_GAN_SAVED",0))
@@ -1279,7 +1427,7 @@ public final class RelayService extends Service {
                 .append(" 次，失效 ").append(counts.getOrDefault("OUT_GAN_REUSE_STALE",0)).append(" 次");
             if(seenPhone && ganCommands==0 && ganControls==0 && ganInvalid>0)
                 s.append(ganLastBound?"\n本次已核对广播，仍未识别目标端指令。":lastReuse?
-                        "\n沿用后未识别指令，系统可能已换地址。请重新核对。":"\n目标端有写入，但未识别指令。建议先核对本次广播。");
+                        "\n沿用后未识别指令，系统可能已换地址。请重新核对。":"\n目标端有写入，但未识别指令。先按提示换方式直连，仍不跟转再核对广播。");
             if(seenPhone && linkMoves>0)s.append("\n系统回执仅表示手机发送结果，请在魔方星球核对实际跟转。");
             s.append('\n');
         }
@@ -1305,6 +1453,12 @@ public final class RelayService extends Service {
               .put("poseModel",liveModel==null?"":MotionRoute.label(app,liveModel));
             String switchTicket=modelTicket();
             data.put("modelTicket",switchTicket).put("modelNext",alternateLabel(switchTicket));
+            data.put("directTicket",directTicket()).put("serviceFirst",scTarget() && serviceFirst)
+              .put("directKnown",knownDirect()).put("directVerified",scTarget() && directVerified)
+              .put("directBoth",scTarget() && directLayouts==3);
+            String discoveryTicket=directModelTicket();
+            data.put("directModelTicket",discoveryTicket)
+              .put("directModel",discoveryTicket.isEmpty()?"":MotionRoute.label(app,otherService()));
             data.put("ganSaved",hasSaved()).put("ganReuse",scTarget() && running && ganReuse)
               .put("ganVerified",ganVerified).put("ganRemember",ganRemember)
               .put("ganStale",ganStale && scTarget() && running).put("forgetTicket",forgetTicket());

@@ -46,7 +46,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.22/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.23/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -277,9 +277,9 @@ await g2mBlocked();
   await paint({...scOpts,running:false,order:2});assert(!await page.locator('#assistGan').isVisible());
   const checkAd={...carryCheck,stage:'ADVERTISING',ganTicket:'33',namedAdv:true,outDetail:'带名称广播已开启，等待魔方星球连接。'};
   await paint(checkAd);await page.locator('#ganAddress').tap();assert.deepEqual(await lastCommand(),['ganAddress','33']);
-  assert.match(await page.locator('#nameHint').innerText(),/核对本次广播/);
+  assert.match(await page.locator('#nameHint').innerText(),/先直接连接/);
   assert(await page.locator('#ganCheckHelp').isVisible());
-  assert.match(await page.locator('#ganCheckHelp').innerText(),/另一台安卓手机或平板/);
+  assert.match(await page.locator('#ganCheckHelp').innerText(),/另一台安卓设备.*iPad/);
   await snap('gan-match');
   for(const diff of [{ganBound:true},{ganTicket:''},{namedAdv:false},{stage:'CONNECTED'},{order:2},{brand:'gan'},{approval:true}]){
     await paint({...checkAd,...diff});assert(!await page.locator('#ganAddress').isVisible());assert(!await page.locator('#ganCheckHelp').isVisible());

@@ -18,6 +18,12 @@ const broadcast={...scan,ready:true,phase:'RUN',stage:'ADVERTISING',alias:'GAN35
 const live={...broadcast,stage:'SUBSCRIBED',ganTicket:'',ganStateSent:true,exchange:true,ganCommands:2,
   ganStateAsked:true,linkMoves:24,turns:24,submitted:24,moves:['R','U','U′','R′'],ganBound:true};
 const invalid={...live,exchange:false,ganStateAsked:false,ganCommands:0,ganInvalid:3,ganBound:false,rescueTicket:'9-3-1'};
+const pending={...broadcast,stage:'NAME',namedAdv:false,ganTicket:'',match:false};
+const fresh={...broadcast,directTicket:'9-direct-1-0-1-ADVERTISING'};
+const alternate={...broadcast,serviceFirst:true,directBoth:true};
+const other={...alternate,directModelTicket:'9-switch-2-0-2-ADVERTISING',directModel:'GAN Gen4 (i4)'};
+const failed={...invalid,directTicket:'9-direct-1-1-1-SUBSCRIBED'};
+const proof={...live,ganBound:false,directVerified:true,directKnown:true};
 const g2m={order:2,brand:'gan',app:'moyu',g2mGyro:true};
 const g2mlive={...live,...g2m,ganBound:false,session:'10',protocol:'GAN Gen4',alias:'WCU_MY22_A012',faces:solved(2),
   selected:{name:'GAN251Ui_A012',tail:'A012'},g2mLog:'已连接\n已订阅',poseCount:186,poseSent:180};
@@ -69,6 +75,7 @@ async function run(){
   assert.equal(await loc('order3').getAttribute('aria-pressed'),'true');
   for(const id of ['scMode','motionChoice','speedChoice','aliasCard','variant','twoLogs','savedOptions','performancePanel','healthRow'])
    assert(!await shown(id),id);
+  assert.match(await loc('how').innerText(),/只装中转端.*魔方星球/);
   await snap('simple-home');
   assert(await shown('buddySetup')&&!await shown('buddyStatus')&&!await shown('forgetGan'));
   await tap('buddySetup',['buddySetup','']);
@@ -136,6 +143,49 @@ async function run(){
   assert(await row.evaluate(el=>el.isConnected));
   await row.tap();
   assert.deepEqual(await p.evaluate(()=>actions.splice(0)),[['connect','9-1']]);
+  for(const mode of ['simple','full']){
+   if(mode==='full')await change(mode);
+   await paint(pending);
+   assert(await shown('tempName')&&await shown('keepName')&&!await shown('retryDirect')&&!await shown('ganAddress'));
+   await snap(mode+'-name');
+   await tap('tempName',['tempName','9']);await tap('keepName',['keepName','9']);
+   await paint({...pending,naming:true});
+   assert(!await shown('tempName')&&!await shown('keepName')&&!await shown('retry'));
+   await paint(fresh);await snap(mode+'-direct');
+   assert.match(await loc('how').innerText(),/iPad.*GAN356iCarry/);
+   if(mode==='simple'){
+    assert(await shown('directSummary')&&!await shown('retryDirect')&&!await shown('ganAddress'));
+    await loc('directSummary').tap();
+    await paint({...fresh,battery:80});
+    assert(await shown('ganAddress'));await snap('simple-options');
+   }
+   assert(await shown('retryDirect')&&!await shown('rescueGan'));
+   await tap('retryDirect',['retryDirect',fresh.directTicket]);
+   await paint(failed);await snap(mode+'-alternate');
+   assert(await shown('retryDirect')&&await shown('rescueGan'));
+   await tap('retryDirect',['retryDirect',failed.directTicket]);
+   for(const diff of [{ganReuse:true},{ganBound:true},{directBoth:true},{ganCommands:1},{ganControls:1},{directTicket:''},
+     {recovering:true},{writing:true},{approval:true},{stage:'CONNECTED'},{order:2},{app:'qiyi'},{solo:true}]){
+      await paint({...failed,...diff});assert(!await shown('retryDirect'),JSON.stringify(diff));
+   }
+   await paint({...failed,queued:1});assert(await loc('retryDirect').isDisabled());
+   await paint(alternate);assert(!await shown('retryDirect'));assert.match(await loc('stage').innerText(),/服务优先/);
+   await paint(other);assert(await shown('retryDirectModel')&&!await shown('retryDirect'));
+   assert.match(await loc('retryDirectModel').innerText(),/GAN Gen4/);await snap(mode+'-model');
+   await tap('retryDirectModel',['retryDirectModel',other.directModelTicket]);
+   const errorModel={...failed,directTicket:'',directBoth:true,directModelTicket:'9-switch-2-1-2-SUBSCRIBED',directModel:'GAN Gen4 (i4)'};
+   await paint(errorModel);assert(await shown('retryDirectModel')&&await shown('rescueGan'));
+   await tap('retryDirectModel',['retryDirectModel',errorModel.directModelTicket]);
+   for(const diff of [{scAuto:false},{directBoth:false},{ganReuse:true},{ganBound:true},{ganCommands:1},{writing:true},{order:2},{stage:'CONNECTED'}]){
+    await paint({...errorModel,...diff});assert(!await shown('retryDirectModel'),JSON.stringify(diff));
+   }
+   await paint(proof);assert(!await shown('retryDirect')&&!await shown('rescueGan'));
+   assert.match(await loc('how').innerText(),/查询.*回执.*跟转/);
+   await snap(mode+'-confirmed');
+   await paint({...proof,directVerified:false,ganStateAsked:false,ganCommands:0,ganControls:1});
+   assert(await shown('scStatus'));assert.match(await loc('how').innerText(),/等待图案查询/);
+   if(mode==='full')await change('simple');
+  }
   await paint(broadcast);
   assert(await shown('ganAddress')&&await shown('ganCheckHelp'));
   assert(!await shown('assistGan'));await snap('simple-verify');
@@ -210,7 +260,7 @@ async function run(){
    assert.deepEqual(result.actions,Array.from({length:64},(_,i)=>['panel',i%2===0?'full':'simple']));
   }
   const fixtures=cubeApps.flatMap(brand=>cubeApps.map(app=>({brand,app}))).concat([
-   g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,remembered,ready,waiting,help,expired,{...broadcast,ganStale:true},{...invalid,ganReuse:true,buddyRole:1},
+   g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,remembered,ready,waiting,help,expired,pending,fresh,alternate,failed,proof,other,{...broadcast,ganStale:true},{...invalid,ganReuse:true,buddyRole:1},
    {...live,approval:true,ticket:95},{...live,queued:10},{...scan,devices:[{...device,name:'QY-'+('x'.repeat(56))}]},
    {brand:'qiyi',app:'gan',autoMotion:false,scAuto:false,scI3:true,fast:false},{...live,turns:20000,selected:{...device,name:'a'.repeat(44)}}]);
   const measures=[];

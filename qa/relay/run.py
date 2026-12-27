@@ -242,7 +242,7 @@ stubs[settings] = stubs[settings].replace('int mode;', 'int mode,timeout;public 
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
          ('MainActivity','G2mHost','BroadcastDialog','SelfCheck','BuddySetup')]
-files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming','BuddyFlow')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming','BuddyFlow','DirectFlow')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():

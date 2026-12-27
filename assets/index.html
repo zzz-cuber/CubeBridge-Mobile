@@ -122,6 +122,8 @@
   <h3 id="stage"></h3><p id="boundNote" hidden>本次广播已核对，无需重复操作。</p><p id="outInfo"></p>
   <p id="scStatus" hidden></p>
   <p id="queueAlert" hidden></p>
+  <button class="light" id="retryDirect" data-cmd="retryDirect" hidden disabled>换方式直连</button>
+  <button class="light" id="retryDirectModel" data-cmd="retryDirectModel" hidden disabled>换型号直连</button>
   <button class="light" id="rescueGan" data-cmd="rescueGan" aria-describedby="scStatus" hidden disabled>重开并核对广播</button>
   <p id="qyWarning" role="status" hidden></p>
   <button id="syncGan" class="light" data-cmd="syncGan" hidden>补发当前图案</button>
@@ -150,9 +152,13 @@
  <div class="row"><h3 id="alias"></h3><button class="link" data-cmd="copy">复制名称</button></div>
  <p id="nameHint"></p>
  <button class="light" id="tempName" data-cmd="tempName" hidden>临时改名并重新广播</button>
+ <button class="link" id="keepName" data-cmd="keepName" hidden>保持原名</button>
  <button class="link" data-cmd="settings">打开蓝牙设置</button>
+ <details id="directOptions" open hidden>
+ <summary id="directSummary">搜不到或不跟转？</summary>
  <button class="light" id="ganAddress" data-cmd="ganAddress" aria-describedby="ganCheckHelp" hidden>核对本次广播</button>
- <p id="ganCheckHelp" hidden>平时只需中转端安装。需要回传时，另一台安卓手机或平板也装同版 CubeBridge。勾选记住，成功后下次可先直连。</p>
+ <p id="ganCheckHelp" hidden>仅在直连失败时使用。可借另一台安卓设备安装同版 CubeBridge 协助核对，iPad 只开魔方星球。</p>
+ </details>
 </section>
 <section id="nameMessage" class="box compact" hidden>
  <p id="nameStatus" role="status"></p>
@@ -199,7 +205,7 @@
 <section class="box diagnostics">
  <div class="row" id="feedbackRow"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
  <button class="link" id="assistGan" data-cmd="assistGan" aria-describedby="assistHelp" hidden>协助手机核对广播</button>
- <p id="assistHelp" hidden>本机不用搜索魔方。能正常跟转就不用核对。</p>
+ <p id="assistHelp" hidden>协助端不用搜索魔方。能跟转就不用核对。</p>
  <div id="observerBox" hidden>
   <button class="link" id="buddySetup" data-cmd="buddySetup" hidden>设置常用协助设备</button>
   <div id="buddyStatus" hidden>
@@ -221,10 +227,11 @@
  <details id="help"><summary>如何测试和排查连接问题</summary>
  <p class="simpleOnly">点顶部「全面版」可查看详细设置、运行自检和转译数据。切换界面会保留当前连接。</p>
  <div id="helpThree">
-  <p><b>两台设备都要安装吗？</b> 平时只在中转端装 CubeBridge，另一台打开目标 App 即可。若魔方星球能跟转，就不用核对。使用内置回传或常用协助时，才需要另一台安卓手机或平板也装同一版。</p>
-  <p>魔方星球已连接却不跟转，先看实体步数是否增加。初始图案有回执且指令正常时，停手两秒可试「补发当前图案」。若提示「指令未识别」，先保存摘要，在魔方星球里断开并退出设备列表，保持中转端带名称广播，点「核对本次广播」。</p>
+  <p><b>两台设备都要安装吗？</b> 先只在中转手机安装 CubeBridge。奇艺或魔域转魔方星球时，连接实物，按提示允许临时改名。等手机显示广播已开启，再在安卓或 iPad 的魔方星球里选同名设备。练习页慢拧 R、U、U′、R′，四步都跟转就无需核对。</p>
+ <p><b>搜不到或不跟转？</b> 先看手机步数是否增加。在魔方星球刷新列表。已收到图案查询时可停手两秒试「补发当前图案」。若提示「指令未识别」，退出练习，点「换方式直连」，保留实体连接再试。未识别就断开时，手机也会尝试一次备用广播。已识别的连接不会自动切换。</p>
+ <p>简洁版在「搜不到或不跟转？」里可换方式直连。两种方式都试过后，自动模式还可换一个 GAN 型号再试。按提示确认新名称，刷新设备列表。仍不跟转时请保存摘要。部分设备需要另一台安卓设备安装同版 CubeBridge 协助。保持中转端带名称广播，在魔方星球里断开并退出设备列表，点「核对本次广播」。iPad 不用安装。勾选自动临时改名后，下次相同路线和型号会尝试自动改名。</p>
   <p>另一台安卓设备选三阶，不搜索魔方。在首页点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。回传结束后协助端会自动复查。手动填写时，等中转端显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。请在练习页逐步观察是否跟转。</p>
-  <p><b>下次能直接连吗？</b> 中转端勾选「记住成功的广播」，本次订阅收到可识别的查询、初始图案有系统回执后，按路线和模拟型号保存在本机。下次选相同组合并使用建议名，直接连魔方星球。地址可能变化，若提示指令未识别，请点「重开并核对广播」。停止后可在相同路线的三阶首页清除记忆。</p>
+  <p><b>下次能直接连吗？</b> 直连收到图案查询、图案和转动都有系统回执后，手机会记住广播方式。若使用安卓协助，可在中转端勾选「记住成功的广播」，本次订阅收到可识别的查询、初始图案有系统回执后，按路线和模拟型号保存在本机。下次选相同组合并使用建议名，直接连魔方星球。地址可能变化，若提示指令未识别，请点「重开并核对广播」。停止后可在相同路线的三阶首页清除记忆。</p>
   <p><b>经常需要核对？</b> 两台安卓设备都在三阶首页点「设置常用协助设备」，分别选「本机做中转」和「本机协助」，只在自己的两台设备间输入一次配对码。以后等中转端带名称广播，再打开协助端三阶首页，保持亮屏，等复查通过后回到魔方星球。超时可点「再试一次」，不支持时仍可手动核对。配对码请勿分享，停用时请在两端各自解除。</p>
   <p><b>奇艺提示复原步骤不完整</b> 时先停手，保留连接，在上方查看连接摘要。图案一致也可能缺少计时步骤。先在练习页慢拧 R、U、U′、R′ 逐步核对，再试快拧。请勿用复原同步补计时。</p>
   <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。遇到「复原步骤不完整」，请先用默认的「仅当前步」在练习页测试。若仍漏步，停止转译后展开「奇艺计时」，打开「附带历史步骤」对照。转魔方星球时始终逐步发送。仅转三阶 WCU 时，极速模式允许把排队的转动合发，每包最多 3 步。转动优先，姿态只发最新一帧。</p>
@@ -248,7 +255,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.22　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.23　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

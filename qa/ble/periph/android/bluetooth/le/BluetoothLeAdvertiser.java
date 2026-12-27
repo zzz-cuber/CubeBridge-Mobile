@@ -59,6 +59,17 @@ public class BluetoothLeAdvertiser {
  }
  public void stopAdvertising(AdvertiseCallback c){if(c!=null&&cb==c)active=false;}
  public void stopAdvertisingSet(AdvertisingSetCallback c){if(c!=null&&setCallback==c){active=false;setStopped=true;}}
+ void updateResponse(AdvertisingSet set,AdvertiseData next){
+  if(set!=currentSet||!active)throw new AssertionError("inactive advertising set");
+  updates++;
+  AdvertisingSetCallback target=setCallback;
+  Runnable complete=()->{
+   int status=updateFailure;
+   if(status==0&&active&&currentSet==set)rsp=next;
+   target.onScanResponseDataSet(set,status);
+  };
+  if(delayUpdate)pendingUpdates.add(complete);else complete.run();
+ }
  void update(AdvertisingSet set,AdvertiseData next){
   if(set!=currentSet||!active)throw new AssertionError("inactive advertising set");
   updates++;

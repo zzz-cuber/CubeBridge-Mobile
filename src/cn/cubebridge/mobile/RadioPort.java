@@ -19,7 +19,8 @@ final class RadioPort implements OutputPort {
     RadioPort(Consumer<Runnable> radio,Consumer<Runnable> ui,Listener owner,
               Function<Listener,OutputPort> make){
         this.radio=radio;this.ui=ui;this.owner=owner;
-        boolean fast=owner.fastMode(), history=owner.qiyiHistory();
+        boolean fast=owner.fastMode(), history=owner.qiyiHistory(), primaryService=owner.serviceFirst();
+        int advertised=owner.previousLayouts();
         byte[] saved=owner.savedBroadcast();
         final byte[] snapshot=saved==null?null:saved.clone();
         refreshPermission();
@@ -34,6 +35,8 @@ final class RadioPort implements OutputPort {
             }
             public void onQuery(){publish(owner::onQuery);}
             public void onReset(){publish(owner::onReset);}
+            public boolean serviceFirst(){return primaryService;}
+            public int previousLayouts(){return advertised;}
             public boolean fastMode(){return fast;}
             public boolean qiyiHistory(){return history;}
             public boolean allowPocketStatus(){return !closed && allowStatus;}
