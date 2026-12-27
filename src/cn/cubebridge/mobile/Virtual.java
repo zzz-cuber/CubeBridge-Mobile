@@ -153,6 +153,12 @@ final class Virtual implements OutputPort {
             long received=now();
             // Seal the baseline before the first subscribed move changes it.
             if(s.gan && s.warming) s.startGan();
+            // A QiYi turn can beat both the client's hello and our 800 ms
+            // fallback. Queue the PRE-turn position first, then the action.
+            if(s.qiyi && s.subscribed && !s.closing && !s.hold && !s.out.ready()){
+                listener.onEvent("QY_EARLY_TURN");
+                s.emit(s.out.initial(received));
+            }
             List<byte[]> frames=s.out.move(face,turn,timeMs);
             if (s.streaming()) {
                 s.quietAfter=received+350;
@@ -174,6 +180,7 @@ final class Virtual implements OutputPort {
     public void pauseForState() {
         Session s=active;
         if (s==null) return;
+        if(s.qiyi && s.subscribed && !s.hold && !s.closing)listener.onEvent("QY_RESYNC");
         s.hold=true;
         s.poses.clear();
         s.settleAt=0;
@@ -348,8 +355,10 @@ final class Virtual implements OutputPort {
             poses.reset();
             compact=!(gan || qiyi || "A".equals(profile));
             // GAN Gen2 has 7 slots incl. live, MY32 has 5. Keep a spare.
-            // QiYi has 11 older timestamps plus the current move. Limit to 6.
-            batchLimit=fast && !gan4 ? (gan || qiyi ? 6 : 4) : 1;
+            // Timing clients can count only the current QiYi action. Preserve
+            // every quarter turn even when the previous Android callback is late.
+            // Earlier actions remain in the frame solely for loss recovery.
+            batchLimit=fast && !gan4 && !qiyi ? (gan ? 6 : 4) : 1;
             suggested=suggestedName(app,profile);
             id=identity(app,profile);
             out=Frames.output(app,profile,id,initial,battery);
@@ -879,7 +888,7 @@ final class Virtual implements OutputPort {
         // Only redundant snapshots and unsolicited battery changes can wait.
         // Requests from the peer, a changed state, and reset readbacks remain FIFO.
         boolean moving() {
-            return fast && (now()<quietAfter || pendingTurns!=0 || sentTurnAt>=0);
+            return (fast || qiyi) && (now()<quietAfter || pendingTurns!=0 || sentTurnAt>=0);
         }
         void deferExtras() {
             if(extraTimer)return;
@@ -995,7 +1004,7 @@ final class Virtual implements OutputPort {
                 disconnect("平板请求断开");
                 return;
             }
-            if(fast && reply.query){
+            if((fast || qiyi) && reply.query){
                 if(reply.stateQuery || qiyi)deferState=false;
                 if(!reply.stateQuery)deferPower=false;
             }
@@ -1032,7 +1041,11 @@ final class Virtual implements OutputPort {
         void enqueue(byte[] f,long queuedAt) {
             if (!subscribed || closing) return;
             if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
-            if (queue.size()>=(wcu()?128:48)) {
+            // Allow a bounded burst of separate QiYi actions without relaxing
+            // the 48-frame limit for control traffic. A slow link stays visible.
+            if (qiyi && queuedAt>=0 && pendingTurns==3)listener.onEvent("QY_BACKLOG");
+            int limit=wcu()?128:qiyi?256:48;
+            if (queue.size()>=limit || (qiyi && queuedAt<0 && queue.size()-pendingTurns>=48)) {
                 listener.onEvent("QUEUE_FULL");
                 disconnect("平板接收速度不足，重新连接后同步当前状态");
                 return;
@@ -1170,6 +1183,7 @@ final class Virtual implements OutputPort {
                     pump();return;
                 }
                 if (status!=GATT_SUCCESS) {
+                    if(qiyi && turn)listener.onEvent("QY_TURN_UNCERTAIN");
                     listener.onEvent("TX_CALLBACK_"+(status&65535));
                     // Congestion (GATT_CONNECTION_CONGESTED) is transient. A
                     // failed callback does not say which peer consumed the turn.

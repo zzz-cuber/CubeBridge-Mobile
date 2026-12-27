@@ -44,7 +44,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.17/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.18/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -213,7 +213,13 @@ await g2mBlocked();
   assert.match(await page.locator('#scStatus').innerText(),/指令未识别/);
   assert(!await syncSc.isVisible()); assert.match(await page.locator('#how').innerText(),/指令未识别/);
   assert.match(await page.locator('#steps span:last-child').innerText(),/核对指令/);
-  await paint({...scActive,ganCommands:0,ganInvalid:3,ganStateAsked:false});
+  const carryCheck={...scActive,scFour:false,scI3:false,scAuto:true,suggestion:'GAN356iCarry',alias:'GAN356iCarry',
+    ganCommands:0,ganInvalid:3,ganStateAsked:false,linkMoves:8,submitted:8,turns:8,tx:18,waitMean:2,waitPeak:5,ackMean:5,ackPeak:10,
+    moves:['U','U′','F','F′','R','R′','D','D′'],peakTps:3};
+  await paint(carryCheck);
+  assert.match(await page.locator('#scStatus').innerText(),/GAN356iCarry.*另一台安卓设备/);
+  assert.match(await page.locator('#outInfo').innerText(),/8 条转动通知.*0 条有效指令.*3 条/);
+  assert(!await syncSc.isVisible());
   await snap('sc-check');
   await paint(scActive);await snap('sc-live');
   assert(!await mode4.isVisible());assert(await syncSc.isEnabled());
@@ -226,14 +232,18 @@ await g2mBlocked();
   await paint({...scActive,ganCommands:0,ganInvalid:3,ganStateAsked:false});
   assert.match(await page.locator('#scStatus').innerText(),/核对本次广播/);
   await paint({...scOpts,running:false,order:3});
+  assert(await page.locator('#assistHelp').isVisible());
+  assert.match(await page.locator('#assistHelp').innerText(),/不用搜索/);
   await page.locator('#assistGan').tap();assert.deepEqual(await lastCommand(),['assistGan','']);
   await paint({...scOpts,running:false,order:2});assert(!await page.locator('#assistGan').isVisible());
-  const checkAd={...scActive,stage:'ADVERTISING',ganTicket:'33',namedAdv:true,outDetail:'带名称广播已开启，等待魔方星球连接。'};
+  const checkAd={...carryCheck,stage:'ADVERTISING',ganTicket:'33',namedAdv:true,outDetail:'带名称广播已开启，等待魔方星球连接。'};
   await paint(checkAd);await page.locator('#ganAddress').tap();assert.deepEqual(await lastCommand(),['ganAddress','33']);
   assert.match(await page.locator('#nameHint').innerText(),/核对本次广播/);
+  assert(await page.locator('#ganCheckHelp').isVisible());
+  assert.match(await page.locator('#ganCheckHelp').innerText(),/另一台安卓手机或平板/);
   await snap('gan-match');
   for(const diff of [{ganBound:true},{ganTicket:''},{namedAdv:false},{stage:'CONNECTED'},{order:2},{brand:'gan'},{approval:true}]){
-    await paint({...checkAd,...diff});assert(!await page.locator('#ganAddress').isVisible());
+    await paint({...checkAd,...diff});assert(!await page.locator('#ganAddress').isVisible());assert(!await page.locator('#ganCheckHelp').isVisible());
   }
   for(const diff of [{approval:true},{writing:true},{recovering:true},{solo:true},{order:2,brand:'moyu'},{brand:'gan'}]){
     await paint({...scActive,...diff});assert(!await syncSc.isVisible());
@@ -421,6 +431,28 @@ assert.equal(await page.locator('#steps span:last-child').innerText(),'平板订
 assert(await page.locator('#poseOff').isVisible());assert(!await page.locator('#qiNotice').isVisible());
 assert.match(await page.locator('#poseInfo').innerText(),/已发 21/);
 await snap('xmd-live');
+for(const fast of [false,true]){
+  const qi={...ganMotion,running:true,stage:'SUBSCRIBED',fast,outputMtu:185,qyHello:1,qyEnqueued:24,submitted:24,linkMoves:24,turns:24,tx:26,peakTps:15,peakQueue:3};
+  await paint({...qi,running:false});
+  assert.match(await page.locator('#speedHint').innerText(),/两种模式都逐步发送/);
+  await paint(qi);
+  assert.match(await page.locator('#packetTotals').innerText(),/24 步.*单独发送/);
+  assert.doesNotMatch(await page.locator('#packetTotals').innerText(),/合并/);
+  assert.match(await page.locator('#outInfo').innerText(),/入队 24 步，手机回调成功 24 步/);
+  assert(!await page.locator('#qyWarning').isVisible());
+  await paint({...qi,queued:5,tps:15,peakQueue:5,submitted:19,linkMoves:18,tx:20,waitMean:32,waitPeak:175,ackMean:33,ackPeak:260});
+  assert.match(await page.locator('#how').innerText(),/停手/);
+  assert.match(await page.locator('#stage').innerText(),/5 步待发/);
+  if(fast)await snap('qiyi-slow');
+  await paint({...qi,qyResyncs:1,qyCleared:2,qyUncertain:1,submitted:22,linkMoves:21,tx:24,waitMean:7,waitPeak:53,ackPeak:74});
+  assert.match(await page.locator('#how').innerText(),/保存摘要/);
+  assert.match(await page.locator('#qyWarning').innerText(),/取消发送 2 步，回调报错 1 次/);
+  assert.equal(await page.locator('#steps span:last-child').innerText(),'平板订阅');
+  if(fast)await snap('qiyi-warning');
+  await paint(qi);
+  assert(!await page.locator('#qyWarning').isVisible());
+}
+
 await paint({...burst,targetPoseOff:true,forwardPose:false});
 assert(!await page.locator('#poseOn').isVisible());assert.match(await page.locator('#poseHint').innerText(),/目标 App 已关闭/);
 await paint({...burst,posePaused:true,forwardPose:false});

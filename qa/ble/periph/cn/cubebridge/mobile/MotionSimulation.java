@@ -83,8 +83,13 @@ final class MotionSimulation extends GattSimulation {
         }
         int length=due[steps-1]+1;
         int quiet=1000;
+        // If more actions arrive than callbacks can complete, a client
+        // requiring individual notifications cannot keep real time. Check
+        // the exact predicted drain time instead of pretending otherwise.
+        boolean serialPressure=dest.equals("qiyi") && latency>1000/tps;
+        long deadline=serialPressure?(long)steps*latency+quiet:length+10000;
         for(int t=0;t<length+quiet || waiting>0 || s.pending;t++){
-            chk(!s.cancel && time()-origin<length+10000,"no disconnect or stall "+note);
+            chk(!s.cancel && time()-origin<deadline,"no disconnect or stall "+note);
             int lag=jitter?ackDelay(s.times.size()):latency;
             if(s.pending && time()-s.times.get(s.times.size()-1)>=lag)ack();
             // Simulate repeated direct queries from an app in a practice room.
@@ -145,6 +150,7 @@ final class MotionSimulation extends GattSimulation {
         }
         chk(read==steps && shown.facelets().equals(oracle.facelets()),"all 54 stickers "+note);
         chk(forwarded==num("POSE_TX"),"orientation callback count "+note);
+        if(dest.equals("qiyi"))chk(sizes.size()==steps && maxBatch==1,"one QiYi action per packet "+note);
         if(!sensor){chk(forwarded==0,"no synthetic gyro");++empty;}
         else if(jitter){
             chk(whileTurning>length/160 && peak<=8 && maxDelay<=350 && num("RX_INVALID")==0 &&
@@ -154,6 +160,15 @@ final class MotionSimulation extends GattSimulation {
             chk(whileTurning>=length/125,"live update rate "+whileTurning+" "+note);
             chk(maxDelay<=latency+22,"turn priority "+maxDelay+" "+note);
             normalWorst=Math.max(normalWorst,maxDelay);
+        }else if(serialPressure){
+            chk(maxDelay==(steps-1)*latency-due[steps-1] && peak<=256 && num("QY_BACKLOG")>0,
+                    "explicit overload without losing or delaying extra turns "+note);
+            chk(forwarded==0,"do not put stale poses behind buffered moves");
+            int start=s.packets.size();
+            v.pose(orientation(offered));elapse(200);
+            chk(s.packets.size()==start+1 && display.feed(s.packets.get(start)).pose!=null,
+                    "fresh pose immediately after pressure");
+            if(Build.VERSION.SDK_INT==35)System.out.println(note+" sustained overload, drain wait "+maxDelay+"ms");
         }else{
             chk(maxDelay<=latency*2 && peak<=6,"bounded under pressure "+maxDelay+" "+note);
             stressWorst=Math.max(stressWorst,maxDelay);
@@ -278,6 +293,6 @@ final class MotionSimulation extends GattSimulation {
              percentile(50)+"/"+percentile(95)+"/"+percentile(99)+"/"+jitterWorst);
         System.out.println("6 routes | API 26/33/35 | "+runs+" runs, "+stressed+" congested, "+empty+
             " no-sensor | "+total+" turns, "+poses+" verified orientations | peak queue "+high+
-            ", max wait normal "+normalWorst+"ms, congested "+stressWorst+"ms");
+            ", max wait normal "+normalWorst+"ms, history batching under pressure "+stressWorst+"ms");
     }
 }

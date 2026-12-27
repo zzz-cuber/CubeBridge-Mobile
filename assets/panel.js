@@ -256,13 +256,14 @@ $('speedFast').disabled=$('speedNormal').disabled=!selectable;
 $('speedNormal').setAttribute('aria-pressed',String(!fast));
 $('speedFast').setAttribute('aria-pressed',String(fast));
 const advice='若目标 App 漏步，请停止转译并切回标准。';
-txt('speedHint',fast?
+const qi=!two&&v.app==='qiyi'&&v.brand!==v.app;
+txt('speedHint',qi?'转到奇艺时，两种模式都逐步发送。极速会降低中转端的画面刷新频率，减轻手机负担。':fast?
 '排队时合发连续步。转动优先，姿态只发最新一帧。'+advice:
 '标准逐步发送。快速连拧或对战可试极速。手机会记住选择。');
 txt('speedStatus',fast?'极速':'标准');
 $('speedStatus').classList.toggle('fast',fast);
-show('speedAdvice',fast);
-txt('speedAdvice',advice);
+show('speedAdvice',qi||fast);
+txt('speedAdvice',qi?'手机回调只表示蓝牙发送结果。请在奇艺核对每一步和计时记录。':advice);
 }
 function meter(v,active,subscribed){
 if(v.ready){
@@ -277,6 +278,7 @@ txt('queued',(v.queued||0)+' 步');txt('peakQueue',(v.peakQueue||0)+' 步');
 for(const key of ['waitMean','waitPeak','ackMean','ackPeak']){
 txt(key,Number.isFinite(v[key])&&v[key]>=0?v[key]+' ms':'—');
 }
+show('packedNote',v.app!=='qiyi');show('qyNote',v.app==='qiyi');
 txt('submitted',v.submitted||0);txt('packed',v.packed||0);
 }
 function twoPanel(v,first,third,alone){
@@ -322,9 +324,10 @@ meter(v,!two&&r&&first&&!alone&&!direct,third);
 // Keep route controls and the hero unchanged while only counters or the net change.
 const scInvalid=!two&&third&&a==='gan'&&!v.ganCommands&&!v.ganControls&&!!(v.ganInvalid||v.ganBadLength);
 const qiSmall=!two&&third&&a==='qiyi'&&v.outputMtu>0&&v.outputMtu<99;
+const qiBusy=!two&&third&&a==='qiyi'&&(v.queued||0)>=4;
 const invalid=scInvalid||(!two&&third&&!!v.ganInvalid&&
   ((a==='qiyi'&&!v.qyHello&&!v.qyQueries&&!v.qyAcks&&!v.qyOther)||(a==='moyu'&&!v.myCommands)));
-const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,fast,!!v.scFour,!!v.scI3].join('|');
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,qiBusy,fast,!!v.scFour,!!v.scI3].join('|');
 if(route!==lastRoute){
 lastRoute=route;
 speedControls(v,fast,two);
@@ -357,9 +360,9 @@ speedControls(v,fast,two);
  txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':two?'连接时会询问是否临时改名，停止后尝试恢复。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
  txt('rateNote',!two?'按手机收步统计，含补步，不作为官方 TPS。':alone?'步速按手机收到的转动统计。':'已转发按手机蓝牙回执统计，请在目标 App 核对跟转。');
  const lastStep=document.querySelector('#steps span:last-child');
- lastStep.textContent=two?'目标 App':invalid?'核对指令':qiSmall?'协商中':'平板订阅';
- if(invalid||qiSmall)lastStep.className='busy';
- $('stage').classList.toggle('pending',invalid||!!qiSmall);
+ lastStep.textContent=two?'目标 App':invalid?'核对指令':qiSmall?'协商中':qiBusy?'有积压':'平板订阅';
+ if(invalid||qiSmall||qiBusy)lastStep.className='busy';
+ $('stage').classList.toggle('pending',invalid||!!qiSmall||qiBusy);
  for(let id of Object.keys(defs))for(let k of ['brands','apps']){
     let b=$(k+id);b.hidden=two&&(id==='qiyi'||k==='apps');b.disabled=r||b.hidden;
     if(k==='brands'){
@@ -417,6 +420,10 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
    txt('outInfo',v.outDetail||'');
  }
  const sc=!two&&['qiyi','moyu'].includes(c)&&a==='gan'&&r&&first&&!alone;
+ const qiLoss=(v.qyUncertain||v.qyResyncs||v.qyCleared);
+ const warnQi=!two&&third&&a==='qiyi'&&!alone&&!direct&&!!qiLoss;
+ show('qyWarning',warnQi);
+ if(warnQi)txt('qyWarning','本次订阅重新同步 '+(v.qyResyncs||0)+' 次，取消发送 '+(v.qyCleared||0)+' 步，回调报错 '+(v.qyUncertain||0)+' 次。计时步骤可能不完整，请保存摘要，核对图案后另开一局。');
  const scCanSend=sc&&third&&!scInvalid&&v.ganStateSent&&!v.recovering&&!v.approval&&!v.writing;
  show('scStatus',sc&&['CONNECTED','SUBSCRIBED'].includes(v.stage));
  show('syncGan',!!scCanSend);
@@ -428,7 +435,7 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
       !v.ganStateSent?'正在发送初始图案，请稍候。':
       !v.ganCommands&&!v.ganControls&&(v.ganInvalid||v.ganBadLength)?(v.ganBound?
         '已核对广播，指令未识别。请保存摘要和魔方星球版本，暂时无需再次核对。':
-        '指令未识别。请保存摘要，在魔方星球断开，保持手机广播，点「核对本次广播」。'):
+        '指令未识别。保存摘要后，在魔方星球里断开，保持中转端广播，点「核对本次广播」。用内置回传时，另一台安卓设备也要装同版 CubeBridge。'):
       v.ganStateAsked&&v.linkMoves>0?'已收到魔方星球的图案查询。请核对练习页是否跟转，必要时停手两秒补发图案。':
       !(v.linkMoves>0)?'初始图案已有系统回执。请进入练习页慢拧 R、U、U′、R′。':
       '若画面不动，停手两秒后补发当前图案。仍无反应请保存摘要，停止后试'+sw+'方案。';
@@ -455,10 +462,12 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  }else if(third&&a==='qiyi'&&!alone&&!direct){
     const qiTip=qiSmall?'正在等待较大的蓝牙数据包。若重复断开，请保存摘要。':
       invalid?'请在奇艺 App 断开后按名称重连。仍不跟转请保存摘要。':
+      qiBusy?'蓝牙发送落后，请停手，等「待提交」归零，再核对两端图案。':
+      warnQi?'本次订阅有同步异常，请核对图案并保存摘要。':
       v.qyHello||v.qyQueries||v.qyAcks?'已收到奇艺指令，请转动实物核对画面。':'已订阅，请到奇艺练习页核对跟转。';
-    txt('stage',qiSmall?'奇艺 · 等待协商':invalid?'奇艺已订阅 · 指令未识别':'奇艺已订阅');
+    txt('stage',qiSmall?'奇艺 · 等待协商':invalid?'奇艺已订阅 · 指令未识别':qiBusy?'奇艺 · 还有 '+v.queued+' 步待发':'奇艺已订阅');
     txt('how',qiTip);
-    txt('outInfo','本次订阅已发 '+(v.linkMoves||0)+' 条转动通知，收到 '+(v.qyHello||0)+' 次初始化、'+(v.qyQueries||0)+' 次图案查询、'+(v.qyAcks||0)+' 次确认。'+
+    txt('outInfo','本次订阅入队 '+(v.qyEnqueued||0)+' 步，手机回调成功 '+(v.linkMoves||0)+' 步。收到 '+(v.qyHello||0)+' 次初始化、'+(v.qyQueries||0)+' 次图案查询、'+(v.qyAcks||0)+' 次确认。'+
       (v.ganInvalid?'未识别指令 '+v.ganInvalid+' 条。':'')+(v.outputMtu?'蓝牙 MTU '+v.outputMtu+'。':''));
  }else if(third&&a==='gan'&&!alone&&!direct){
     const commands=v.ganCommands||0;
@@ -478,15 +487,16 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  const supplied=two?v.alias:v.alias||v.suggestion;
  const showName=!direct&&!alone&&!v.detecting&&!!supplied&&(two?r&&first:(!r||first)&&!third);
  show('aliasCard',showName);
- show('assistGan',!two&&!r);
- show('ganAddress',!!(sc&&showName&&mayChange&&v.namedAdv&&v.ganTicket&&!v.ganBound));
+ show('assistGan',!two&&!r);show('assistHelp',!two&&!r);
+ const canCheck=!!(sc&&showName&&mayChange&&v.namedAdv&&v.ganTicket&&!v.ganBound);
+ show('ganAddress',canCheck);show('ganCheckHelp',canCheck);
  txt('alias',supplied||'');
  document.querySelector('[data-cmd=copy]').hidden=!showName;
  $('aliasCard').querySelector('[data-cmd=settings]').hidden=two;
  const named=r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  const embeddedName=two&&showName&&!v.restorable;
  txt('nameHint',!two&&!r&&v.autoMotion!==false&&(v.scAuto||a==='qiyi')?'建议名可能随姿态检测结果变化，请在连接实物后核对。':two?(v.nameStatus||'本次连接的广播名称。'):
-  sc&&v.ganBound&&mayChange?'手机已更新广播。可在安卓平板复查，再打开魔方星球。':
+  sc&&v.ganBound&&mayChange?'广播已更新。请在协助设备上复查，再回魔方星球刷新列表。':
   sc&&mayChange&&v.namedAdv&&v.ganTicket?'请在魔方星球选择上方名称。之前能连接却不跟转？先在下方核对本次广播。':
   sc&&mayChange&&v.namedAdv&&!v.ganTicket?'当前广播未提供核对入口。请先直接连接，若不跟转再保存摘要。':
   named?'广播名称已匹配。请在另一台设备中搜索上方名称。':

@@ -211,7 +211,7 @@ add("com.example.cubebridge.G2mSession","""public class G2mSession {
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
          ('MainActivity','G2mHost','BroadcastDialog','SelfCheck')]
-files += [Path(__file__).with_name('RelayFlow.java')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():
@@ -222,4 +222,4 @@ with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     # Keep command lines short on Windows.
     (stage/'inputs.txt').write_text('\n'.join('"'+p.as_posix()+'"' for p in files), encoding='utf8')
     subprocess.run([jdk/'javac','-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-d','.', '@inputs.txt'],cwd=td,check=True)
-    subprocess.run([jdk/'java','-ea','-cp','.', 'cn.cubebridge.mobile.RelayFlow'],cwd=td,check=True)
+    subprocess.run([jdk/'java','-ea','-cp','.', 'cn.cubebridge.mobile.RelayFlow', *sys.argv[2:]],cwd=td,check=True)

@@ -54,8 +54,8 @@ final class BroadcastDialog {
         ScrollView scroll=new ScrollView(host);scroll.addView(body);
         instruction=line(body);
         instruction.setText(tablet?
-            "先断开魔方星球。中转手机保持广播，点「核对本次广播」。请只选与手机名称和核对码一致的一项。":
-            relay.previewName()+"   核对码  "+BroadcastMatch.tag(expected)+"\n\n在安卓平板上打开同版 CubeBridge，点「测试与反馈 → 协助手机核对广播」。选对名称和核对码后，点回传。");
+            "这台设备只做核对，无需连接实体魔方。先在魔方星球断开连接。\n\n中转端保持广播，点「核对本次广播」。在下方选择名称和六位核对码都相同的一项。":
+            relay.previewName()+"   核对码  "+BroadcastMatch.tag(expected)+"\n\n平时只需中转端安装 CubeBridge。用内置回传核对时，另一台安卓手机或平板也要装同一版本。\n\n另一台选「三阶」，不要搜索魔方。在「测试与反馈」点「协助手机核对广播」，选对名称和六位核对码，再点「回传给中转手机」。");
         status=line(body);
         rows=new LinearLayout(host);rows.setOrientation(LinearLayout.VERTICAL);body.addView(rows);
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(tablet?"协助手机核对广播":"核对本次广播")
@@ -67,7 +67,7 @@ final class BroadcastDialog {
             adapter=host.getSystemService(BluetoothManager.class).getAdapter();
             scanner=adapter.getBluetoothLeScanner();
             if(scanner==null)throw new IllegalStateException();
-            status.setText(tablet?"正在搜索附近的中转手机…":"等待平板回传。两台设备请保持亮屏，暂不连接魔方星球。");
+            status.setText(tablet?"正在搜索附近的中转手机…":"等待另一台设备回传（45 秒）。请保持两端亮屏，暂不连接魔方星球。");
             start=SystemClock.elapsedRealtimeNanos();
             scanning=true;
             // Filter 128-bit service data in software. Older BLE offload
@@ -77,7 +77,7 @@ final class BroadcastDialog {
             scanner.startScan(filters,new ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
             ui.postDelayed(()->{if(scanning){stopScan();rows.removeAllViews();
-                status.setText("本次搜索已结束。请确认中转手机正在带名称广播，关闭后重新核对。");}},45000);
+                status.setText("本次等待已结束。请先准备好两台设备，保持中转端广播，再关闭此页重新核对。");}},45000);
         }catch(RuntimeException ex){scanFailure();}
     }
     private boolean active(){return !closed && !host.isFinishing() && !host.isDestroyed() &&
@@ -127,7 +127,7 @@ final class BroadcastDialog {
         b.setText(tablet?r.getDeviceName()+"  ·  "+BroadcastMatch.tag(id)+"\n地址尾号 "+observed.substring(12):
             "确认尾号 "+observed.substring(12)+" 并使用");
         status.setText(tablet?"点选后可查看完整地址。请确认是自己的中转手机。":
-            "请与平板核对地址尾号。只更新本次广播，断开后失效。尾号不一致请关闭。");
+            "请与协助设备核对地址尾号。只更新本次广播，断开后失效。尾号不一致请关闭。");
         rows.addView(b);
         b.setOnClickListener(v->{
             if(!scanning || !active()){close();return;}
@@ -137,7 +137,7 @@ final class BroadcastDialog {
             else{
                 stopScan();
                 boolean ok=relay.setAddress(ticket,address);
-                Toast.makeText(host,ok?"请等手机显示已更新，在平板复查后再连接。":"广播已变化，未更新。",Toast.LENGTH_SHORT).show();
+                Toast.makeText(host,ok?"等中转端显示已更新，再用另一台复查广播。":"广播已变化，未更新。",Toast.LENGTH_SHORT).show();
                 close();
             }
         });
@@ -146,7 +146,7 @@ final class BroadcastDialog {
             if(!scanning || selectedKey!=null)return;
             if(recent(key)){ui.postDelayed(this,1000);return;}
             rows.removeView(b);displayed.remove(key);lastSeen.remove(key);
-            if(displayed.isEmpty())status.setText(tablet?"等待附近手机重新广播…":"等待平板回传，若回传已结束请重新扫描。");
+            if(displayed.isEmpty())status.setText(tablet?"等待附近手机重新广播…":"回传已过期。请在协助设备上重新扫描并回传。");
         }},3000);
     }
     private boolean recent(String key){
@@ -156,7 +156,7 @@ final class BroadcastDialog {
     private void confirm(byte[] id,byte[] address,String observed,boolean mismatch,String name){
         instruction.setText("核对码  "+BroadcastMatch.tag(id)+"\n本次广播地址  "+observed+
             "\n\n回传会让附近设备在 8 秒内看到此广播地址和部分核对标识。可改为在手机上手动填写。");
-        status.setText(mismatch?"平板系统记住的名称和当前广播名称不同。核对后请在魔方星球刷新设备列表，按当前名称连接。":"只在两边核对码相同时回传。");
+        status.setText(mismatch?"这台设备记住的名称和当前广播名称不同。核对后请在魔方星球刷新设备列表，按当前名称连接。":"只在两边核对码相同时回传。");
         Button send=new Button(host);send.setText("回传给中转手机");rows.addView(send);
         Button verify=new Button(host);verify.setText("手机已更新，复查广播");rows.addView(verify);
         verify.setOnClickListener(v->{
@@ -234,7 +234,7 @@ final class BroadcastDialog {
         }
         @Override public void onStartFailure(int error){ui.post(()->{if(sending)sendFailure();});}
     };
-    private void sendFailure(){stopSend();status.setText("平板无法回传。请点中转手机的「手动填写」，输入上方地址。");}
+    private void sendFailure(){stopSend();status.setText("这台设备无法回传。请点中转手机的「手动填写」，输入上方地址。");}
     private void stopSend(){sending=false;if(sender!=null)try{sender.stopAdvertising(advert);}catch(RuntimeException ignored){}}
     private void stopScan(){if(!scanning)return;scanning=false;try{scanner.stopScan(scan);}catch(RuntimeException ignored){}}
     void close(){

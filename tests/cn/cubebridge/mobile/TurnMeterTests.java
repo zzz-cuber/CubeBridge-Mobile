@@ -24,7 +24,13 @@ public final class TurnMeterTests {
         check(m.waitMean()==53 && m.waitPeak==95 && m.ackMean()==87 && m.ackPeak==123);
         check(m.report(true,false,131000).contains("5 步 / 2 包"));
         check(!m.report(true,true,131000).contains("订阅"));
+        check(m.enqueued==5 && m.cleared==0);
+        m.output(1,0,-1,-1);
+        m.output(2,0,-1,-1);
+        m.output(0,0,-1,-1);
+        check(m.enqueued==7 && m.cleared==2 && m.submitted==5);
         m.subscribe();
+        check(m.enqueued==0 && m.cleared==0);
         check(m.peakTps==23 && m.peakQueue==0 && m.submitted==0 && m.packed()==0);
         check(m.waitMean()==-1 && m.waitPeak==-1 && m.ackMean()==-1 && m.ackPeak==-1);
         System.out.println("TurnMeterTests PASS: 2600 steps, moving second, queue and callback statistics");

@@ -98,6 +98,7 @@
  <section class="box" id="out" hidden>
   <h3 id="stage"></h3><p id="outInfo"></p>
   <p id="scStatus" hidden></p>
+  <p id="qyWarning" role="status" hidden></p>
   <button id="syncGan" class="light" data-cmd="syncGan" hidden>补发当前图案</button>
   <button id="retry" class="link" data-cmd="retry">重新开启广播</button>
   <button id="restartWcu" class="link" data-cmd="restartWcu" hidden>只重开 WCU 广播</button>
@@ -110,7 +111,7 @@
 <div>平均排队<b id="waitMean">—</b>峰值 <span id="waitPeak">—</span></div>
 <div>平均回调<b id="ackMean">—</b>峰值 <span id="ackPeak">—</span></div>
 </div>
-<div id="packetTotals">本次订阅已提交 <b id="submitted">0</b> 步，合并节省 <b id="packed">0</b> 条通知</div>
+<div id="packetTotals">本次订阅已提交 <b id="submitted">0</b> 步<span id="packedNote">，合并节省 <b id="packed">0</b> 条通知</span><span id="qyNote" hidden>，每 90° 单独发送</span></div>
 </div>
 <p id="waitSubscription">等待目标 App 订阅。</p>
 <p id="speedAdvice" hidden></p>
@@ -125,7 +126,8 @@
  <p id="nameHint"></p>
  <button class="light" id="tempName" data-cmd="tempName" hidden>临时改名并重新广播</button>
  <button class="link" data-cmd="settings">打开蓝牙设置</button>
- <button class="link" id="ganAddress" data-cmd="ganAddress" hidden>核对本次广播</button>
+ <button class="link" id="ganAddress" data-cmd="ganAddress" aria-describedby="ganCheckHelp" hidden>核对本次广播</button>
+ <p id="ganCheckHelp" hidden>平时只需中转端安装。用内置回传核对时，另一台安卓手机或平板也要安装同版 CubeBridge。</p>
 </section>
 <section id="nameMessage" class="box compact" hidden>
  <p id="nameStatus" role="status"></p>
@@ -171,7 +173,8 @@
 </details>
 <section class="box diagnostics">
  <div class="row"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
- <button class="link" id="assistGan" data-cmd="assistGan" hidden>协助手机核对广播</button>
+ <button class="link" id="assistGan" data-cmd="assistGan" aria-describedby="assistHelp" hidden>协助手机核对广播</button>
+ <p id="assistHelp" hidden>仅在另一台设备正等待回传时使用。这台设备不用搜索或连接实体魔方。</p>
  <div class="row"><span id="health">离线检查转动和姿态，无需魔方</span><button data-cmd="self" class="link">运行自检</button></div>
  <div id="savedDrop" role="group" aria-labelledby="dropTitle" hidden>
   <h3 id="dropTitle">上次二阶断开摘要</h3>
@@ -184,8 +187,11 @@
  </div>
  <details><summary>如何测试和排查连接问题</summary>
  <div id="helpThree">
-  <p>奇艺 SC 或魔域三阶转魔方星球若能连接却不跟转，先看实体步数是否增加。已订阅且收到初始图案回执后，可停手两秒点「补发当前图案」，只向目标 App 发送当前图案，不改动实体。若提示指令未识别，先保存摘要。在魔方星球断开，保持手机带名称广播，点「核对本次广播」。安卓平板也打开本版，选三阶，在「测试与反馈」点「协助手机核对广播」。按两边的提示核对，手机显示已更新后，在平板点「手机已更新，复查广播」，复查一致再连接。回传会短时公开本次广播地址，也可以手填。</p>
-  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。标准逐步发送。极速适合快速连拧，遇到排队时利用转动历史合发连续步。两种模式都优先发转动，姿态只发最新一帧。若目标 App 漏步，请停止转译并切回标准。</p>
+  <p><b>两台设备都要安装吗？</b> 平时只在中转端装 CubeBridge，另一台打开目标 App 即可。只有用内置回传核对魔方星球的广播时，才需要另一台安卓手机或平板也装同一版。</p>
+  <p>魔方星球已连接却不跟转，先看实体步数是否增加。初始图案有回执且指令正常时，停手两秒可试「补发当前图案」。若提示「指令未识别」，先保存摘要，在魔方星球里断开并退出设备列表，保持中转端带名称广播，点「核对本次广播」。</p>
+  <p>另一台安卓设备选三阶，不搜索魔方。在「测试与反馈」点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。等显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。核对只对本次广播有效，是否跟转请逐步观察。</p>
+  <p><b>奇艺提示复原步骤不完整</b> 时先停手，保留连接，在上方查看连接摘要。图案一致也可能缺少计时步骤。先在练习页慢拧 R、U、U′、R′ 逐步核对，再试快拧。请勿用复原同步补计时。</p>
+  <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。其他支持合并的方向在极速模式下可能使用历史记录合发连续步，若漏步可停下转译切回标准。转动优先，姿态只发最新一帧。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
   <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
   <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶自动姿态默认开启。连接时请整体转动魔方，若稍后才收到姿态，可在「空间姿态」切换广播型号，再用目标 App 重连。手动指定 GAN 型号时请先改选自动。请在目标 App 中核对实际方向。</p>
@@ -206,7 +212,7 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.17　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.18　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <script>/*SCRIPT*/</script>
 </body></html>

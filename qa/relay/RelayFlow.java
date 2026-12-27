@@ -21,6 +21,7 @@ final class RelayFlow {
     BluetoothGattCharacteristic writeToApp;
     LiveFrames source;
     InputCodec display;
+    QiyiTiming timer;
     int seen,orientations,replies,submitted,completed;
     String override="auto";
     boolean forceOff;
@@ -47,6 +48,7 @@ final class RelayFlow {
         check(peripheral.response==0,"write failed");
     }
     void read(byte[] bytes){
+        if(timer!=null)timer.accept(bytes);
         InputCodec.Batch b=display.feed(bytes);
         if(b.state!=null)target=b.state.copy();
         if(b.pose!=null){orientations++;poses++;}
@@ -75,7 +77,7 @@ final class RelayFlow {
             Handler.run(0);serveInput();
             BluetoothGattServer s=peripheral;
             if(s!=null&&!s.closed&&s.pending){
-                if(ackAt<0)ackAt=now()+(seen%31==4?82:6+seen%7);
+                if(ackAt<0)ackAt=now()+(timer==null?(seen%31==4?82:6+seen%7):timer.delay(s.packets.get(seen)));
                 if(now()>=ackAt) {
                     check(s.packets.size()==seen+1,"overlap");
                     byte[] frame=s.packets.get(seen++);
@@ -335,6 +337,8 @@ final class RelayFlow {
         finish();
     }
     public static void main(String[] args){
+        QiyiTiming.verify();
+        if(args.length>0 && args[0].equals("timing"))return;
         String[] types={"gan","qiyi","moyu"};
         for(int api:new int[]{26,33,35})for(String from:types)for(String to:types)if(!to.equals(from))
             for(boolean gyro:new boolean[]{false,true})for(boolean fast:new boolean[]{true,false})

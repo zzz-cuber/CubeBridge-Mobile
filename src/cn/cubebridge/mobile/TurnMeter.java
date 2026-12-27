@@ -7,11 +7,11 @@ final class TurnMeter {
     private final long[] recent=new long[256];
     private int begin,count;
     int peakTps,queued,peakQueue;
-    long submitted,packets,waitPeak=-1,ackPeak=-1;
+    long enqueued,cleared,submitted,packets,waitPeak=-1,ackPeak=-1;
     private long waiting,acks,ackSum;
     void subscribe(){
         queued=peakQueue=0;
-        submitted=packets=waiting=acks=ackSum=0;
+        enqueued=cleared=submitted=packets=waiting=acks=ackSum=0;
         waitPeak=ackPeak=-1;
     }
     int tps(long now){
@@ -29,6 +29,12 @@ final class TurnMeter {
         peakTps=Math.max(peakTps,count);
     }
     void output(int pending,int batch,long waitMs,long callbackMs){
+        // The radio reports a queue insertion, removal on submission, or
+        // an explicit clear. A callback alone never advances the queue.
+        if(batch==0 && callbackMs<0){
+            if(pending>queued)enqueued+=pending-queued;
+            else cleared+=queued-pending;
+        }
         queued=pending;
         peakQueue=Math.max(peakQueue,pending);
         if(batch>0){

@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.17 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.18 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 26 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.17)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.18)核对版本和附件。
+
+## beta.18 · 三阶奇艺计时与广播核对提示
+
+本次由 z的三次方调整奇艺逐步通知、订阅初始图案、蓝牙诊断和核对提示。沿用下列模块与许可。新增模拟接收端仅用于测试。未加入厂商 App 或额外运行依赖。
 
 ## beta.17 · 三阶跟转和空间姿态
 

@@ -128,3 +128,5 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #scMode .row h3{flex:1 0 100%}
 @media(max-width:340px){#scMode .toggle button{padding:6px 5px}}
 #stage.pending{color:#95520d}
+#qyWarning{background:#fff4df;color:#804609;border-radius:9px;padding:9px 11px;margin:8px 0 0}
+#assistHelp,#ganCheckHelp{font-size:13px;line-height:1.6;margin:0 0 8px}
