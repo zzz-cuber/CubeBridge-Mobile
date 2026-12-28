@@ -297,6 +297,16 @@ final class Physical {
         }
     }
 
+    // The target already got the cached level. Coalesce a separate, optional
+    // read on the scheduled idle tick, outside the turn and reset paths.
+    boolean requestPower() {
+        Session s=current;
+        if(s==null || !s.running() || s.recovering || s.codec.verifying() ||
+                s.resetPacket!=null || s.nextPower<=now() || now()<s.powerCoolDown)return false;
+        s.nextPower=now();
+        return true;
+    }
+
     // Optional MY3 stream, never a reset. Auto only before the first turn.
     boolean gyro(boolean enable) {return gyro(enable,false);}
     boolean gyro(boolean enable,boolean startup) {
@@ -345,7 +355,7 @@ final class Physical {
         private long deadline = now()+14000;
         private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
         private byte[] active, resetPacket, optional;
-        private long writeDeadline, lastMove, lastQuery, nextPower, verifyDeadline, nextRead;
+        private long writeDeadline, lastMove, lastQuery, nextPower, powerCoolDown, verifyDeadline, nextRead;
         private long nextHistory;
         private int historyAnchor=-1, attempts;
         private boolean verifying;
@@ -786,6 +796,8 @@ final class Physical {
                     } else if (time>=nextPower && !codec.waitingForTurn() &&
                             time-lastMove>=1500 && queue.isEmpty()) {
                         nextPower = time+120000;
+                        powerCoolDown=time+15000;
+                        listener.onEvent("POWER_READ");
                         poll(false);
                     } else if(endCheck && !codec.waitingForTurn() && time-lastMove>=1600 &&
                             time-lastQuery>=1600 && queue.isEmpty()){

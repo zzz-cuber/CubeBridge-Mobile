@@ -309,24 +309,12 @@ public final class MainActivity extends Activity {
     private void compatibility(JSONObject v) {
         final RelayService owner=service;
         final String session=v.optString("session"),chosen=suggestion;
-        JSONObject device=v.optJSONObject("selected");
-        String model=device==null?"":device.optString("name");
-        // The identification affects only wording. Capability comes from live packets.
-        boolean i4=model.matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$") ||
-                v.optString("hardware").matches("(?i)^GAN[ _-]?i4(?:[_ -].*)?$");
-        String title=(i4?"GAN i4":"GAN 三阶")+" → 奇艺 Smart Player Pro";
-        String message=v.optBoolean("motionSupported") ?
-            "检测到实体姿态，已选择 XMD 姿态广播。请先试面转动，再整体转动魔方核对朝向。Smart Player Pro 能否显示和方向是否正确仍需实测。":
-            "本次使用奇艺 SC 广播，Smart Player Pro 无法显示魔方的陀螺仪状态。面转动仍可同步。若稍后才收到姿态，可在「空间姿态」切换到 XMD 后重连目标 App。";
-        boolean offer=owner.canBorrowName(session,chosen) && !v.optBoolean("match");
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title);
-        if(offer) {
-            message+="\n\n搜不到设备时，可在此临时将手机蓝牙名改为 "+chosen+" 并重新广播。附近设备可见，部分系统也会更改手机设备名。原名仅保存在本机，停止转译时尝试恢复。";
-            dialog.setNegativeButton("保持原名",null).setPositiveButton("临时改名并广播",(d,w)->{
-                if(here && service==owner) {nextCheck=0;owner.borrowName(session,chosen);}
-            });
-        } else dialog.setPositiveButton("知道了",null);
-        dialog.setMessage(message).show();
+        if(v.optBoolean("match") || !owner.canBorrowName(session,chosen))return;
+        new AlertDialog.Builder(this).setTitle("在奇艺中查找魔方")
+                .setMessage("如搜不到 "+chosen+"，可临时用它作为手机蓝牙名并重新广播。附近设备可见，部分系统也会更改设备名。原名仅保存在本机，停止转译时尝试恢复。")
+                .setNegativeButton("保持原名",null).setPositiveButton("临时改名并广播",(d,w)->{
+                    if(here && service==owner) {nextCheck=0;owner.borrowName(session,chosen);}
+                }).show();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private boolean permitted(String p){return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED;}

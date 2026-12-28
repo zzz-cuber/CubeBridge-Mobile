@@ -10,6 +10,7 @@ final class OutputCodec {
     static final String GAN_NAME="GAN356iCarry";
     static final class Reply {
         final List<byte[]> data = new ArrayList<>(3);
+        String localOnly;
         int sensor=-1; // unchanged, off, on
         boolean info, history, reset, query, stateQuery, close, ignored, passive, hello, turnAck;
     }

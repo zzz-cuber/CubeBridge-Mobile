@@ -20,6 +20,7 @@ internal class G2mForward(
     private val wcuMac: ByteArray,
     private val wcuDeviceName: String,
     private val solo: Boolean,
+    private val sync: PocketSync,
     private val event: (String,String) -> Unit
 ) {
     private enum class GanProto { V1,V2,V3 }
@@ -61,6 +62,10 @@ internal class G2mForward(
     private var ganReconnectTask: Runnable? = null
     @Volatile private var ganHistoryRequestInFlight = false
     private var livePower = -1
+    private var ganWriteOp = -1
+    private var ganWriteToken = 0L
+    private var powerAt = -60_000L
+    private val powerWaiters = linkedSetOf<BluetoothDevice>()
     private var historyEnd = -1
     private var ganHistoryRequestToken = 0
     private var forwardedMoveCount = 0
@@ -134,17 +139,20 @@ internal class G2mForward(
     fun setGyro(enabled: Boolean) {
         gyroForwardingEnabled = enabled
         if (!enabled) synchronized(wcuNotificationLock) {
-            // Only the Android-owned in-flight packet is immutable. Drop queued
-            // orientations immediately without disturbing a single face turn.
-            for ((device,queue) in wcuNotificationQueues) {
-                val held = if(device in wcuNotificationsInFlight) queue.peekFirst() else null
-                val iter = queue.iterator()
-                while(iter.hasNext()){
-                    val item=iter.next()
-                    if(item !== held && BridgeProtocol.moyuDecrypt(item,wcuMac).firstOrNull()==0xab.toByte())
-                        iter.remove()
-                }
-            }
+            for (device in wcuNotificationQueues.keys) dropGyro(device)
+        }
+    }
+
+    // Called under wcuNotificationLock. Preserve the packet already accepted
+    // by Android and every face turn, including any held for A3 settlement.
+    private fun dropGyro(device: BluetoothDevice) {
+        val queue = wcuNotificationQueues[device] ?: return
+        val held = if (device in wcuNotificationsInFlight) queue.peekFirst() else null
+        val items = queue.iterator()
+        while (items.hasNext()) {
+            val item = items.next()
+            if (item !== held && BridgeProtocol.moyuDecrypt(item,wcuMac).firstOrNull()==0xab.toByte())
+                items.remove()
         }
     }
 
@@ -280,7 +288,9 @@ internal class G2mForward(
                     }
                     val reason = if (statusCode == BluetoothGatt.GATT_SUCCESS) "正常断开回调（Android 未提供发起方，无法判断是否手动）" else "GATT/链路错误"
                     addLog("WCU 客户端已断开：${device.address}，状态码 $statusCode（$reason；MTU=${disconnectedMtu ?: "未知"}；此前已订阅=$wasSubscribed；空闲 AB 成功=$idleGyroCount；剩余订阅数 ${wcuClients.size}）。")
+                    powerWaiters.remove(device)
                     if (!hasWcuGattClients()) { event("DOWN",statusCode.toString()); scheduleWcuAdvertisingRecovery() }
+                    else if (wasSubscribed && wcuClients.isEmpty()) event("UNSUB","")
                 }
                 else -> addLog("WCU 连接状态更新：${device.address}，state=$newState，status=$statusCode。")
             }
@@ -349,6 +359,7 @@ internal class G2mForward(
                 !supported -> BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
                 preparedWrite -> BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
                 offset != 0 -> BluetoothGatt.GATT_INVALID_OFFSET
+                value.size != 20 -> BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH
                 else -> BluetoothGatt.GATT_SUCCESS
             }
             // ATT Write Response has no value. Returning the request bytes here is
@@ -383,6 +394,7 @@ internal class G2mForward(
                 addLog("WCU 描述符写请求拒绝：UUID=${descriptor.uuid} offset=$offset status=$status")
                 return@dispatch
             }
+            powerWaiters.remove(device)
             descriptor.value = value.copyOf()
             if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
                 synchronized(wcuNotificationLock) {
@@ -436,6 +448,11 @@ internal class G2mForward(
     }
 
     private fun resetGanTrackingForConnection() {
+        ganWriteOp = -1
+        powerAt = -60_000L
+        powerWaiters.clear()
+        livePower = -1
+        wcuMoveHistory.clear()
         ganInitialized = false
         lastGanMoveSerial = null
         lastGanMoveAt = 0L
@@ -548,6 +565,14 @@ internal class G2mForward(
         }
         @Deprecated("Android 13 callback") override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) { if (ganGatt === gatt && characteristic === ganNotifyChar) handleGanData(characteristic.value ?: byteArrayOf()) }
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) { if (ganGatt === gatt && characteristic === ganNotifyChar) handleGanData(value) }
+        override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+            if (!bridgeActive || ganGatt !== gatt || ch.uuid != ganWrite) return
+            val op = ganWriteOp
+            ganWriteOp = -1
+            if (op == 0xd2) sync.written(status == BluetoothGatt.GATT_SUCCESS) { sendGanStateRequest(gatt) }
+            else if (op == 0xdd && status != 0 && sync.reading) sync.finish(false)
+            if (ganWriteOp == -1 && pendingGanMoves.isNotEmpty()) requestPendingGanGap()
+        }
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, statusCode: Int) {
             if (ganGatt !== gatt) return
             addLog("GAN 通知订阅结果：status=$statusCode")
@@ -556,26 +581,55 @@ internal class G2mForward(
         }
     }
 
-    private fun sendGanStateRequest(gatt: BluetoothGatt) {
-        if (ganProto != GanProto.V3) { addLog("旧协议 GAN 无需状态请求；等待设备主动推送动作。"); return }
-        val ch = gatt.getService(ganService)?.getCharacteristic(ganWrite) ?: return
-        val plain = ByteArray(20).also { it[0]=0xDD.toByte(); it[1]=0x04; it[3]=0xED.toByte() }
-        val encrypted = if (ganIs251) BridgeProtocol.gan251Encrypt(plain, ganMac) else BridgeProtocol.ganEncrypt(plain, ganMac)
-        try {
-            if (Build.VERSION.SDK_INT >= 33) gatt.writeCharacteristic(ch, encrypted, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-            else { @Suppress("DEPRECATION") ch.value=encrypted; @Suppress("DEPRECATION") ch.writeType=BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; @Suppress("DEPRECATION") gatt.writeCharacteristic(ch) }
-            addLog("已请求 GAN 发送当前状态。")
-        } catch (e: Exception) { addLog("GAN 状态请求失败：${e.message}") }
+    private fun writeGan(gatt: BluetoothGatt, plain: ByteArray): Boolean {
+        if (!bridgeActive || ganGatt !== gatt || ganProto != GanProto.V3 || ganWriteOp != -1) return false
+        val ch = gatt.getService(ganService)?.getCharacteristic(ganWrite) ?: return false
+        val data = if (ganIs251) BridgeProtocol.gan251Encrypt(plain, ganMac) else BridgeProtocol.ganEncrypt(plain, ganMac)
+        val ok = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION") ch.value = data
+                @Suppress("DEPRECATION") ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                @Suppress("DEPRECATION") gatt.writeCharacteristic(ch)
+            }
+        } catch (_: Exception) { false }
+        if (ok) {
+            ganWriteOp = plain[0].toInt() and 255
+            val write = ++ganWriteToken
+            uiHandler.postDelayed({
+                if (bridgeActive && ganGatt === gatt && ganWriteOp != -1 && ganWriteToken == write) {
+                    // Fence late callbacks on the old link. Do not retry a reset.
+                    ganGatt = null
+                    runCatching { gatt.disconnect() }
+                    runCatching { gatt.close() }
+                    selectedGanDevice?.let { scheduleGanReconnect(it, selectedGanName) }
+                }
+            }, 8000)
+        }
+        return ok
+    }
+
+    private fun query(op: Int) = ByteArray(20).also {
+        it[0] = 0xdd.toByte(); it[1] = 4; it[3] = op.toByte()
+    }
+    private fun sendGanStateRequest(gatt: BluetoothGatt) = writeGan(gatt, query(0xed))
+
+    fun writeSolved(): Boolean {
+        val gatt = ganGatt ?: return false
+        if (!ganInitialized || ganHistoryRequestInFlight || pendingGanMoves.isNotEmpty()) return false
+        return writeGan(gatt, G2mReverse.ganSolved())
+    }
+
+    fun publishState() {
+        if (!ganInitialized || ganGatt == null) return
+        val state = BridgeProtocol.makeWcuFaceletStatePocket(cubeFacelets, moveSerial)
+        val encoded = BridgeProtocol.moyuEncrypt(state, wcuMac)
+        for (client in wcuClients.toList()) sendWcuNotification(client, encoded)
     }
 
     private fun requestGanMoveHistory(serial: Int, gap: Int) {
-        if (ganProto != GanProto.V3) return // V1/V2 cubes push history on their own.
-        val gatt = ganGatt ?: return
-        val ch = gatt.getService(ganService)?.getCharacteristic(ganWrite) ?: run {
-            ganHistoryRequestInFlight = false
-            addLog("发现 GAN 动作序号缺口，但找不到 fff5 写入特征，无法请求动作历史。")
-            return
-        }
+        val gatt = ganGatt ?: run { ganHistoryRequestInFlight = false; return }
         var requestSerial = serial and 0xFF
         var count = gap.coerceIn(1, 32)
         if (requestSerial % 2 == 0) requestSerial = (requestSerial - 1) and 0xFF
@@ -585,15 +639,8 @@ internal class G2mForward(
         val plain = ByteArray(20).also {
             it[0] = 0xD1.toByte(); it[1] = 0x04; it[2] = requestSerial.toByte(); it[4] = count.toByte()
         }
-        val encrypted = if (ganIs251) BridgeProtocol.gan251Encrypt(plain, ganMac) else BridgeProtocol.ganEncrypt(plain, ganMac)
         try {
-            val accepted = if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeCharacteristic(ch, encrypted, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION") ch.value = encrypted
-                @Suppress("DEPRECATION") ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                @Suppress("DEPRECATION") gatt.writeCharacteristic(ch)
-            }
+            val accepted = writeGan(gatt, plain)
             if (!accepted) {
                 ganHistoryRequestInFlight = false
                 addLog("GAN 漏步历史请求未能提交到 Android 蓝牙队列。")
@@ -621,6 +668,7 @@ internal class G2mForward(
         val candidate = pendingGanMoves.values.minByOrNull { (it.serial - last) and 0xFF } ?: return
         val gap = (candidate.serial - last) and 0xFF
         if (gap <= 1) return
+        event("GAP", "")
         val requestedGap = minOf(gap, 32)
         ganHistoryRequestInFlight = true
         requestGanMoveHistory((last + requestedGap) and 0xFF, requestedGap)
@@ -695,9 +743,9 @@ internal class G2mForward(
         }
     }
 
-    private fun diagram() = buildString {
+    private fun diagram(picture: CharArray = cubeFacelets) = buildString {
         for (side in 0 until 6) for (corner in intArrayOf(0,2,6,8))
-            append(cubeFacelets[9*side + corner])
+            append(picture[9*side + corner])
     }
 
     private fun handleGanData(raw: ByteArray) {
@@ -712,7 +760,11 @@ internal class G2mForward(
         if (clear.size<16) return
         if (clear[0]==0xef.toByte() && clear[1]>=2 && clear[2].toInt()==0 && clear[3].toInt() in 0..100) {
             livePower=clear[3].toInt()
+            powerAt = SystemClock.elapsedRealtime()
             event("BATTERY",livePower.toString())
+            val battery = BridgeProtocol.moyuEncrypt(BridgeProtocol.makeWcuBattery(livePower), wcuMac)
+            for (peer in powerWaiters.toList()) if (peer in wcuClients) sendWcuNotification(peer, battery)
+            powerWaiters.clear()
             return
         }
         if ((clear[0].toInt() and 255)==0xd1 && ganHistoryRequestInFlight) {
@@ -763,6 +815,33 @@ internal class G2mForward(
                     addLog("GAN 陀螺仪姿态已解析并转发：${lastGanGyroCount} 帧；WCU 客户端 ${clients.size} 个。")
                 }
             }
+        }
+        if (sync.reading && packet.initialized && ganInitialized) {
+            val picture = G2mReverse.decodeGanState(clear)
+            if (picture == null || clear.size != 20 || packet.stateSerial == null) {
+                sync.finish(false)
+                return
+            }
+            cubeFacelets = picture
+            lastGanMoveSerial = packet.stateSerial and 255
+            lastGanMoveAt = SystemClock.elapsedRealtime()
+            // The virtual counter is continuous. Never replay pre-reset turns.
+            wcuMoveHistory.clear()
+            event("SNAPSHOT", diagram())
+            sync.finish(picture.contentEquals(BridgeProtocol.solvedFacelets()))
+            return
+        }
+        if (packet.initialized && ganInitialized && sync.takeRefresh()) {
+            if (clear.size != 20 || packet.stateSerial?.and(255) != lastGanMoveSerial ||
+                pendingGanMoves.isNotEmpty() || ganHistoryRequestInFlight) return
+            val picture = G2mReverse.decodeGanState(clear) ?: return
+            if (diagram(picture) != diagram()) {
+                cubeFacelets = picture
+                wcuMoveHistory.clear()
+                event("REFRESH_CHANGED",diagram())
+                publishState()
+            } else event("STATE_MATCH","")
+            return
         }
         if (packet.initialized && !ganInitialized) {
             val stateSerial = packet.stateSerial?.and(0xFF) ?: 0
@@ -830,6 +909,48 @@ internal class G2mForward(
         val clear=BridgeProtocol.moyuDecrypt(encrypted,wcuMac)
         if(clear.isEmpty()) { addLog("收到无法解密的 WCU 请求；请核对虚拟 MAC 盐和协议包。"); return }
         val opcode = clear[0].toInt() and 0xFF
+        when (opcode) {
+            0xa1 -> event("INFO_QUERY","")
+            0xa3 -> {
+                event("STATE_QUERY","")
+                if (device in wcuClients && ganInitialized && !ganHistoryRequestInFlight &&
+                    pendingGanMoves.isEmpty()) sync.refresh { ganGatt?.let { sendGanStateRequest(it) } == true }
+            }
+            0xa4 -> event("POWER_QUERY","")
+            0xac -> {
+                if (device !in wcuClients || clear[1].toInt() !in 0..1 || clear[2].toInt() !in 0..1) return
+                val enabled = clear[2].toInt() == 1
+                synchronized(wcuNotificationLock) {
+                    if (enabled) wcuGyroDisabledClients.remove(device)
+                    else {
+                        wcuGyroDisabledClients.add(device)
+                        dropGyro(device)
+                    }
+                }
+                event(if (enabled) "TARGET_POSE_ON" else "TARGET_POSE_OFF","")
+                // The ATT write was acknowledged. WCU 2.0.15 has no working
+                // AC response handler. The next real AB reflects the switch.
+                return
+            }
+            0xa2 -> {
+                if (device in wcuClients && wcuClients.size == 1 && ganInitialized &&
+                    clear.contentEquals(G2mReverse.wcuSolved())) {
+                    if (!sync.active) event("SYNC_REQUEST",sync.epoch.toString())
+                } else event("SYNC_REJECTED","")
+                return
+            }
+            0xa8 -> {
+                // An incomplete history cannot be reconstructed safely.
+                event("HISTORY_QUERY","")
+                if (device in wcuClients) publishState()
+                return
+            }
+            0xad, 0xae -> {
+                event(if (opcode == 0xad) "RENAME_IGNORED" else "SOLVING_IGNORED","")
+                return
+            }
+            else -> { event("UNKNOWN",""); return }
+        }
         val response=when(opcode) {
             0xA1 -> BridgeProtocol.makeWcuInfo(if (ganIs251) "WCU_MY22" else "WCU_MY32").also { addLog("已回复 WCU 设备信息请求（型号 ${if (ganIs251) "WCU_MY22" else "WCU_MY32"}）。") }
             0xA3 -> synchronized(wcuNotificationLock) {
@@ -849,18 +970,18 @@ internal class G2mForward(
                 if (ganIs251) BridgeProtocol.makeWcuFaceletStatePocket(cubeFacelets, moveSerial).also { addLog(if (firstSync) "首次 WCU 状态同步（2x2）：以当前真实状态为基线（序号=$moveSerial）；A3 确认后按序放行动作。" else "已回复 WCU 当前状态（2x2，动作基线=$moveSerial）；等待 Android 发送确认后再放行动作。") }
                 else BridgeProtocol.makeWcuFaceletState(cubeFacelets, moveSerial).also { addLog(if (firstSync) "首次 WCU 状态同步：以当前真实状态为基线（序号=$moveSerial）；A3 确认后按序放行动作。" else "已回复 WCU 当前状态（动作基线=$moveSerial）；等待 Android 发送确认后再放行动作。") }
             }
-            0xA4 -> BridgeProtocol.makeWcuBattery(if(livePower<0) 100 else livePower).also { addLog("已回复电量请求。") }
-            0xAC -> {
-                val enabled = (clear.getOrNull(2)?.toInt()?.and(0xFF) ?: 0) != 0
-                synchronized(wcuNotificationLock) {
-                    if (enabled) wcuGyroDisabledClients.remove(device) else wcuGyroDisabledClients.add(device)
+            0xA4 -> {
+                val gatt = ganGatt
+                val now = SystemClock.elapsedRealtime()
+                if (gatt != null && ganInitialized && !sync.busy && !ganHistoryRequestInFlight &&
+                    now - powerAt >= 30_000 && writeGan(gatt, query(0xef))) powerAt = now
+                if (livePower < 0) {
+                    if (device in wcuClients) powerWaiters.add(device)
+                    return
                 }
-                BridgeProtocol.makeWcuGyroscopeStatus(enabled).also {
-                    addLog("WCU 陀螺仪设置请求 AC：${if (enabled) "启用" else "停用"}；已回复陀螺仪状态。")
-                }
+                BridgeProtocol.makeWcuBattery(livePower)
             }
-            0xA2 -> { addLog("WCU APP 写入 A2 状态同步数据（公开 MY32 资料未定义此写入的应答）；原始=${encrypted.toHex()}；解密=${clear.toHex()}"); return }
-            else -> { addLog("未识别 WCU 请求：解密 opcode=0x%02X；原始=${encrypted.toHex()}；解密=${clear.toHex()}".format(clear[0].toInt() and 0xFF)); return }
+            else -> return
         }
         sendWcuNotification(device,BridgeProtocol.moyuEncrypt(response,wcuMac))
         if (opcode == 0xA4) addLog("电量请求已按需回复；空闲时不主动发送未请求的状态通知（兼容 iPad WCU）。")

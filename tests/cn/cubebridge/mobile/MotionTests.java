@@ -55,6 +55,11 @@ public class MotionTests {
             int before=reader.anchor();
             for(int i=0;i<250;i++) {
                 byte[] data=output.pose(i%2==0?origin:flip,900*i);
+                if ("qiyi".equals(a)) {
+                    verify(data==null && !MotionRoute.supports(a,"XMD"));
+                    // A physical XMD is still an allowed source.
+                    data=Wire.qySensor((i%2==0?origin:flip).qiyiFrame(i%100,i*1440L,83));
+                }
                 InputCodec.Batch b=reader.feed(data);
                 verify(b.pose!=null && b.state==null && b.moves.isEmpty() && b.writes.isEmpty());
                 verify(reader.anchor()==before && !reader.verifying());
@@ -70,6 +75,6 @@ public class MotionTests {
             if(!"qiyi".equals(a))verify(reader.anchor()!=before);
             verify(reader.feed(turn).moves.isEmpty());
         }
-        System.out.println("MotionTests PASS: model, flags, freshness, 750 poses, independent move serials");
+        System.out.println("MotionTests PASS: model, flags, freshness, 750 input poses, 250 blocked for SC, independent move serials");
     }
 }

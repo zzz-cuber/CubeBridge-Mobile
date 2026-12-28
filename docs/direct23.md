@@ -1,8 +1,8 @@
 # 三阶奇艺、魔域转魔方星球 · 第一次先直连
 
-**CubeBridge Mobile 0.2.0-beta.23 · 构建 26 · 制作者 z的三次方**
+**CubeBridge Mobile 0.2.0-beta.24 · 构建 27 · 制作者 z的三次方**
 
-[下载安卓 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.23/CubeBridge-Mobile-0.2.0-beta.23.apk)　·　[安装教程与常见问题](install.md)　·　[复测与核对](sc-gan.txt)　·　[验证记录](../验证记录.md)
+[下载安卓 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.24/CubeBridge-Mobile-0.2.0-beta.24.apk)　·　[安装教程与常见问题](install.md)　·　[复测与核对](sc-gan.txt)　·　[验证记录](../验证记录.md)
 
 **先只在安卓中转手机安装 CubeBridge。** 另一台安卓手机、安卓平板或 iPad 直接打开魔方星球。两台设备不用在系统设置中互相配对。iPad 无需安装 APK。
 
@@ -56,4 +56,4 @@
 
 [Android 的广播接口](https://developer.android.com/reference/android/bluetooth/le/AdvertisingSet)支持更新主广播和扫描响应。[读取本机广播地址的系统接口](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/main/framework/java/android/bluetooth/le/AdvertisingSet.java#222)需要特权，普通应用无法保证知道另一台设备此刻看到的地址。[Apple 公布的扫描字段](https://developer.apple.com/documentation/corebluetooth/advertising-data)包括本地名、厂商数据和服务标识，[设备标识](https://developer.apple.com/documentation/corebluetooth/cbpeer/identifier)为 UUID。系统提供的字段不能证明某一版魔方星球会用哪个字段。
 
-第 23 版没有改动魔方星球。若目标端依赖系统看到的实际地址，或者型号与协议选择有差异，仍可能要核对或无法跟转。该版本的模拟测试不等同于两种系统上的实机验证。请先在练习页测试。
+CubeBridge 没有改动魔方星球。若目标端依赖系统看到的实际地址，或者型号与协议选择有差异，仍可能要核对或无法跟转。直连模拟未覆盖两种系统的实机环境。请先在练习页测试。

@@ -79,14 +79,33 @@ function hero(c,a,solo,order){
  $('drawing').innerHTML='<svg viewBox="0 0 119 70" aria-hidden="true"><g style="color:#173760" transform="translate('+(solo?40:2)+' 5)">'+tile(c,order)+'</g>'+
  (solo?'':'<path d="M66 35h13" stroke="#b2d0ff" stroke-width="3" stroke-dasharray="2,3"/><g style="color:#d5e9ff" transform="translate(83 9)">'+phone(a,order)+'</g>')+'</svg>';
 }
-function pick(c,a,p,order=current.order){
+let qiSeen=false,qiStart=false;
+function qiWarning(start){
+ const dialog=$('qiPolicy');
+ if(dialog.open)return;
+ qiStart=start;
+ txt('qiAccept',start?'知道了，继续搜索':'知道了');
+ dialog.showModal();
+}
+$('qiPolicy').oncancel=()=>{qiStart=false;};
+$('qiAccept').onclick=()=>{
+ const start=qiStart;
+ qiSeen=true;qiStart=false;
+ $('qiPolicy').close();
+ if(start&&current&&!current.running&&current.order===3&&current.app==='qiyi'&&
+    current.brand!=='qiyi'&&!$('start').disabled)send('start');
+};
+function pick(c,a,p,order=current.order,explicit=false){
  if(!current||current.running)return;
  if(order===2){
    if(c==='qiyi')c=a==='moyu'?'gan':'moyu';
    a=c==='moyu'?'gan':'moyu';
  }
+ const notice=order===3&&a==='qiyi'&&c!=='qiyi'&&
+   (explicit||current.app!==a||current.brand!==c||current.order!==3);
  current.brand=c;current.app=a;current.profile=p;current.order=order;
  send('select',[c,a,p,order].join('|'));
+ if(notice)qiWarning(false);
 }
 for(let id of Object.keys(defs)){
  const d=defs[id];
@@ -97,7 +116,7 @@ for(let id of Object.keys(defs)){
      '<svg viewBox="-1 -1 34 54" style="color:'+d[2]+'" aria-hidden="true"></svg>'+d[1]+'<span class="by">'+d[0]+'</span>';
   b.onclick=()=>{
     if(!current||b.disabled||b.hidden||(current.order===2&&kind==='apps'))return;
-    pick(kind==='brands'?id:current.brand,kind==='apps'?id:current.app,current.profile);
+    pick(kind==='brands'?id:current.brand,kind==='apps'?id:current.app,current.profile,current.order,kind==='apps');
   };
   $(kind).appendChild(b);
  }
@@ -137,8 +156,14 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
  if(cmd==='clearG2m'){
    if(current&&current.order===2&&current.g2mLog&&!b.disabled)send(cmd,String(current.session||''));
  }else if(cmd==='solo'||cmd==='start'){
-   if(current&&!current.running&&!b.disabled&&!b.hidden)send(cmd);
- }else if(current&&current.order===2&&['approve','reject','reset','refresh','sensor','poseOn','poseOff','center','restartWcu','retry','tempName'].includes(cmd)){
+   if(current&&!current.running&&!b.disabled&&!b.hidden){
+     if(cmd==='start'&&!qiSeen&&current.order===3&&current.app==='qiyi'&&current.brand!=='qiyi')qiWarning(true);
+     else send(cmd);
+   }
+ }else if(cmd==='reset'){
+   if(current&&current.running&&current.ready&&!current.approval&&!current.writing&&
+      !current.recovering&&!b.disabled&&!$('syncRow').hidden)send(cmd);
+ }else if(current&&current.order===2&&['refresh','sensor','poseOn','poseOff','center','restartWcu','retry','tempName'].includes(cmd)){
    return;
  }else if(cmd==='approve'||cmd==='reject'){
    if(!current||!current.approval||b.disabled)return;
@@ -244,6 +269,8 @@ function choices(list,v){
      if(performance.now()<connectAfter)return;
      if(!compatible)connectAfter=performance.now()+450;
      b.disabled=true;send(compatible?'connect':'nearby',d.id);
+     if(!compatible&&!v.solo&&d.order===3&&target==='qiyi'&&d.brand!=='qiyi'&&current.app!==target)
+       qiWarning(false);
      // Cancelling the native temporary-name prompt leaves the same scan active.
      // Allow a new tap on the same physical cube without restarting the scan.
      if(compatible&&d.order===2)setTimeout(()=>{
@@ -261,7 +288,7 @@ function choices(list,v){
  });
 }
 function syncPanel(v){
- const available=v.order===3&&v.running&&v.ready&&!v.recovering;
+ const available=v.running&&v.ready&&!v.recovering;
  const prompt=available&&v.approval;
  const fresh=prompt&&($('approve').hidden||promptTicket!==v.ticket);
  if(!prompt||fresh){
@@ -276,7 +303,7 @@ function syncPanel(v){
  txt('syncHint','先把实物六面复原，停手两秒。');
  show('approve',prompt);
  if(prompt){
-   txt('syncTitle',v.fromPhone?'确认复原同步？':'目标 App 请求复原同步');
+   txt('syncTitle',v.fromPhone?'确认复原同步？':defs[v.app][1]+' 请求复原同步');
    txt('prompt','请核对实物六面均已复原。确认后会写回魔方芯片并回读状态。请保持魔方静止。15 秒内未确认将取消。');
    approveButton.textContent='已复原，写回实物';
    // A second tap on the original button must not count as consent after a layout shift.
@@ -293,7 +320,8 @@ function syncPanel(v){
  const refresh=document.querySelector('[data-cmd=refresh]');
  refresh.hidden=v.order===2;
  refresh.disabled=v.order===2||prompt||v.writing||!!v.recovering;
- show('reset',v.order===3&&!prompt&&!!v.reset);txt('reset',v.reset||'');
+ show('reset',v.running&&!prompt&&!!v.reset);txt('reset',v.reset||'');
+ $('reset').classList.toggle('verified',v.reset==='实体回读已确认复原。');
 }
 $('ble').onclick=()=>send(!current||current.cap==='PERMISSION'||current.permissionHint?'permissions':'settings');
 function speedControls(v,fast,two){
@@ -301,7 +329,8 @@ const sc=!two&&['qiyi','moyu'].includes(v.brand)&&v.app==='gan';
 const selectable=!two&&!v.running&&v.brand!==v.app&&!(sc&&v.scFour);
 const scOpen=sc&&!v.running;
 show('scMode',scOpen);
-const chooseMotion=!two&&!v.running&&v.brand!==v.app;
+const chooseMotion=!two&&!v.running&&v.brand!==v.app&&v.app!=='qiyi';
+show('qiChoice',!two&&!v.running&&v.app==='qiyi'&&v.brand!=='qiyi');
 const auto=v.autoMotion!==false,carry=sc&&!v.scAuto&&!v.scI3&&!v.scFour;
 show('motionChoice',chooseMotion);
 $('motionSwitch').disabled=!chooseMotion||carry;
@@ -310,7 +339,7 @@ txt('motionState',auto&&!carry?'开启':'关闭');
 txt('motionHint',carry?'iCarry 只发面转动。要同步朝向，请选自动、i3 或 i4。':
  !auto?'仅转译面转动。不会自动请求或转发姿态。':
  (v.brand==='moyu'?'连接时会请求魔域上报姿态。':'')+
- (v.app==='qiyi'?'连接时整体转动魔方。检测到姿态采用 XMD，未检测到用奇艺 SC。':'连接时整体转动魔方。只转发实物上报的姿态。'));
+ '连接时整体转动魔方。只转发实物上报的姿态。');
 $('scAuto').disabled=$('scDefault').disabled=$('scI3').disabled=$('scCompat').disabled=!scOpen;
 $('scAuto').setAttribute('aria-pressed',String(!!v.scAuto));
 $('scDefault').setAttribute('aria-pressed',String(carry));
@@ -381,7 +410,7 @@ function twoPanel(v,first,third,alone){
  if($('gyroSwitch').getAttribute('aria-checked')!==String(on))$('gyroSwitch').setAttribute('aria-checked',String(on));
  txt('gyroState',on?'开启':'关闭');
  txt('gyroTitle',alone?'陀螺仪数据':'陀螺仪转体转发');
- txt('gyroHint',alone?'单机验转只在本机显示。':!on?'只同步面转动。':active&&third?'整体转动魔方，核对两端朝向。':'同步魔方朝向，不计入步数。');
+ txt('gyroHint',alone?'单机验转只在本机显示。':!on?'只同步面转动。':active&&third&&v.targetPoseOff?'目标 App 暂停了转体显示。':active&&third?'整体转动魔方，核对两端朝向。':'同步魔方朝向，不计入步数。');
  if(active)txt('gyroStats','已接收 '+(v.poseCount||0)+' 帧'+(alone?'':' · 已发送 '+(v.poseSent||0)+' 帧'));
 }
 $('twoLogs').addEventListener('toggle',()=>{
@@ -429,7 +458,7 @@ savedOptions(v);
  show('idle',!r);show('running',r);show('launch',!r);show('stop',r);show('variant',!two&&a==='moyu'&&!direct);
  txt('back',two?'返回选择魔方':'返回选择品牌和 App');
  txt('hint',r?'换魔方会结束当前连接，开始搜索前请先保存摘要。':two?'连接时会询问是否临时改名，停止后尝试恢复。':direct?'手机无需参与同品牌直连。':'单机验转会在本机核对目标协议，不对外广播。');
- txt('rateNote',!two?'按手机收步统计，含补步，不作为官方 TPS。':alone?'步速按手机收到的转动统计。':'已转发按手机蓝牙回执统计，请在目标 App 核对跟转。');
+ txt('rateNote',!two?'按手机收步统计，含补步，不作为官方 TPS。':alone?'步速按手机收到的转动统计。':'收步从连接实物起算，转发按蓝牙回执统计。订阅前的转动已包含在起始图案中，请在目标 App 核对。');
  const lastStep=document.querySelector('#steps span:last-child');
  lastStep.textContent=two?'目标 App':invalid?'核对指令':qiSmall?'协商中':busy?'有积压':'App 订阅';
  if(invalid||qiSmall||busy)lastStep.className='busy';
@@ -453,7 +482,7 @@ savedOptions(v);
 txt('bt',caps[v.cap]||'检测中');if($('ble').dataset.on!==v.cap)$('ble').dataset.on=v.cap;
  txt('how',two?(r&&v.phase==='RECONNECT'?'正在重连魔方，请短暂停手。':alone?'只在本机查看，不向其他设备广播。':!r?(c==='gan'?'请先将 GAN 251 UI 六面复原。':'选择魔方后自动匹配目标 App。'):
   third?'已连接，转动实物检查是否同步。':second?'在另一台设备的 App 里选择下方广播名称。':first?'实体已连接，请查看下方广播状态。':'请唤醒魔方，按名称和尾号选择。'):
-  alone?'本机核对转动，不向其他设备广播。':direct?'同品牌可直接在官方 App 连接实物。':!r?'本机连魔方，另一台打开目标 App。':
+  alone?'本机核对转动，不向其他设备广播。':direct?'同品牌可直接在官方 App 连接实物。':!r?(a==='qiyi'?'只同步面转动，不转发陀螺仪。':'本机连魔方，另一台打开目标 App。'):
   third?'目标 App 已订阅，转动实物检查是否同步。':second?'在另一台设备的 App 里选择下方名称。':first?'实体已同步，请查看下方广播状态。':'请唤醒实体魔方，并断开其他连接。');
  const phases={SCAN:'选择附近的魔方',READY:'二阶跟转已就绪',ERROR:'连接未完成',CONNECT:'正在连接实体',SYNC:'读取实体状态',RUN:two?'二阶跟转已就绪':'已同步实体魔方',RECONNECT:'等待实体重连'};
  const stages={OFF:'等待实体同步',NAME:v.naming?'正在确认蓝牙名':'选择广播名称',STARTING:'正在开启广播',ADV:'广播已开启',ADVERTISING:'广播已开启',CONNECTED:'目标 App 正在连接',SUBSCRIBED:'目标 App 已订阅',ERROR:'广播未就绪'};
@@ -628,7 +657,7 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  $('aliasCard').querySelector('[data-cmd=settings]').hidden=two;
  const named=awaiting?false:r&&v.stage==='ADVERTISING'?v.namedAdv:v.namedAdv||v.match;
  const embeddedName=two&&showName&&!v.restorable;
- txt('nameHint',!two&&!r&&v.autoMotion!==false&&(v.scAuto||a==='qiyi')?'建议名可能随姿态检测结果变化，请在连接实物后核对。':two?(v.nameStatus||'本次连接的广播名称。'):
+ txt('nameHint',!two&&!r&&v.autoMotion!==false&&v.scAuto?'建议名可能随姿态检测结果变化，请在连接实物后核对。':two?(v.nameStatus||'本次连接的广播名称。'):
   awaiting?(v.naming?'正在等待系统确认…':'建议临时改名。保持原名可能搜不到，停止转译时会尝试恢复原名。'):
   sc&&v.ganReuse&&mayChange?'已载入上次核对。可直接连接魔方星球，在练习页确认跟转。':
   sc&&v.ganBound&&mayChange?'广播已更新。请在协助设备上复查，再回魔方星球刷新列表。'+(v.ganRemember?'成功后会记住。':'仅本次使用。'):
@@ -660,11 +689,12 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
     show('retry',false);
     $('aliasCard').querySelector('[data-cmd=settings]').hidden=true;
  }
- const liveMotion=!two&&r&&first&&!!v.protocol, activeMotion=liveMotion&&v.poseOnline;
+ const withInfo=!two&&r&&first&&!!v.protocol;
+const liveMotion=withInfo&&(a!=='qiyi'||alone), activeMotion=liveMotion&&v.poseOnline;
  const availableMotion=liveMotion&&!v.recovering&&!v.writing&&!v.approval;
- show('identity',liveMotion);
- txt('identity',liveMotion?'实测协议 · '+v.protocol+(v.hardware?'　设备报告 · '+v.hardware:''):'');
- show('qiNotice',liveMotion&&!alone&&a==='qiyi'&&!v.detecting&&!v.motionSupported);
+ show('identity',withInfo);
+ txt('identity',withInfo?'实测协议 · '+v.protocol+(v.hardware?'　设备报告 · '+v.hardware:''):'');
+ show('qiNotice',withInfo&&!alone&&a==='qiyi');
  show('motion',liveMotion);
  txt('poseLabel',activeMotion?'正在接收':v.poseCount?'最近未更新':v.poseDescription||'尚未检测到姿态');
  $('poseLabel').classList.toggle('detected',!!activeMotion);
@@ -679,7 +709,7 @@ show('scanBar',scanning);show('back',scanning);show('state',r&&first);
  show('poseOn',activeMotion&&third&&!alone&&!two&&!v.forwardPose&&!v.posePaused&&v.motionSupported&&!v.targetPoseOff);
  show('poseOff',liveMotion&&third&&v.forwardPose);
  $('poseOn').disabled=$('poseOff').disabled=!availableMotion;
- const canSwitch=availableMotion&&!alone&&!v.naming&&!v.detecting&&!!v.poseCount&&
+ const canSwitch=availableMotion&&!alone&&a!=='qiyi'&&!v.naming&&!v.detecting&&!!v.poseCount&&
    !!v.modelTicket&&!!v.modelNext&&['ADVERTISING','SUBSCRIBED'].includes(v.stage);
  show('changeProfile',canSwitch);
  txt('changeProfile',canSwitch?(v.motionSupported?'仅发面转动，切换到 ':'转发姿态，切换到 ')+v.modelNext:'');

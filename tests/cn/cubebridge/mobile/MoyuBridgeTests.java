@@ -149,6 +149,10 @@ public final class MoyuBridgeTests {
         check((CLIENT.decrypt(out.refreshed(9, false))[0]&255) == 0xa3 &&
                 Arrays.equals(CLIENT.decrypt(out.refreshed(9, true)), solved), "user consent and readback");
         check(out.command(request(0xa0), 10).close, "peer close");
+        solved[19]=1;
+        check(out.command(CLIENT.encrypt(solved),10).ignored, "malformed reset");
+        check(out.command(request(0xac,2,1),10).ignored &&
+              out.command(request(0xac,0,2),10).ignored,"reject unknown AC flags");
     }
 
     private static void relay(String brand) {

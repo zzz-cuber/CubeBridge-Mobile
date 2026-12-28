@@ -69,14 +69,14 @@ final class QiyiTiming {
         }
         f.run(1500);
         f.check(f.completed==count && f.fifo.isEmpty() && f.cube.solved() && f.target.solved(),"history receiver");
-        f.check(!f.hasSensor || f.orientations>0,"pose channel starved");
+        f.check(f.orientations==0 && !f.yes("motionSupported") && !f.yes("poseWanted"),"QiYi orientation leaked");
         f.check(f.num("turns")==count && f.num("qyEnqueued")==count && f.num("submitted")==count &&
                 f.num("qyCleared")==0 && f.num("queued")==0 && f.num("qyUncertain")==0 &&
                 f.num("qyResyncs")==0 && f.num("packed")==0 && f.num("linkMoves")==events,"diagnostic accounting");
         f.check(f.num("qyTurnAcks")==solves,"action ACKs exclude hello");
         f.check(f.app.report().contains(history?"附带历史":"仅当前步"),"timing choice in report");
         System.out.printf(Locale.ROOT,"Timing %s -> %s mode=%s frames=%s %dTPS delay=%dms sent=%d history=%d live=%d solves=%d/%d%n",
-                f.from,f.hasSensor?"XMD":"SC",f.fast?"fast":"standard",history?"history":"single",tps,pause,count,f.completed,events,solves,count/24);
+                f.from,f.hasSensor?"SC (sensor input)":"SC",f.fast?"fast":"standard",history?"history":"single",tps,pause,count,f.completed,events,solves,count/24);
         f.finish();
         return events==count && wrong==0 && patternErrors==0 && solves==count/24;
     }

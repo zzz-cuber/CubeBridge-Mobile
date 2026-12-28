@@ -293,3 +293,14 @@ header>svg{flex:none}
 #directOptions summary:focus-visible{outline:2px solid currentColor}
 .simple #out.directFirst #outInfo{display:none}
 .simple #out.directFirst #aliasCard{margin-top:4px}
+
+#qiChoice{font-size:13px;line-height:1.5;margin:8px 2px 0;color:#435b78}
+#qiPolicy{border:0;border-radius:20px;padding:21px;color:var(--ink,#142136);width:calc(100% - 40px);max-width:350px;max-height:90vh;overflow:auto;background:white;box-shadow:0 12px 38px #0c213733;text-align:left;margin:auto}
+#qiPolicy:not([open]){display:none}
+#qiPolicy::backdrop{background:rgba(12,31,58,.55)}
+#qiPolicy .qiTag{font-size:13px;font-weight:650;color:#11755d}
+#qiPolicy h3{font-size:21px;line-height:1.38;margin:5px 0 8px}
+#qiPolicy p{font-size:15px;color:#455870;line-height:1.65;margin:0 0 18px}
+#qiAccept{min-height:46px;width:100%;border-radius:13px;font-size:15px;font-weight:650;padding:10px 12px}
+#reset.verified{color:#09634d;background:#ecfaf5;border-color:#bfebdf}
+.simple #qiChoice{display:none}

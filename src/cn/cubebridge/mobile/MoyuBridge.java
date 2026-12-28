@@ -203,6 +203,10 @@ final class MoyuBridge extends LiveFrames {
                 result.data.add(power());
                 break;
             case SENSOR:
+                if((request[1]!=0 && request[1]!=1) || (request[2]!=0 && request[2]!=1)){
+                    result.ignored=true;
+                    break;
+                }
                 sensorEnabled = request[2] != 0;
                 result.sensor = sensorEnabled ? 1 : 0;
                 byte[] ack = new byte[20];
@@ -210,6 +214,11 @@ final class MoyuBridge extends LiveFrames {
                 ack[1] = 1;
                 ack[2] = (byte)(sensorEnabled ? 1 : 0);
                 result.data.add(wire.encrypt(ack));
+                break;
+            case 0xad:
+            case 0xae:
+                result.localOnly=(request[0]&255)==0xad?"RENAME_IGNORED":"SOLVING_IGNORED";
+                result.ignored=true;
                 break;
             case HISTORY:
                 result.history=true;
@@ -220,7 +229,10 @@ final class MoyuBridge extends LiveFrames {
             case SYNC:
                 Cube requested = Wire.moyuUnpack(request);
                 if (!streaming || requested == null) result.ignored = true;
-                else if (requested.solved()) result.reset = true;
+                else if (requested.solved()) {
+                    if(request[19]==0)result.reset=true;
+                    else result.ignored=true;
+                }
                 else if (requested.facelets().equals(cube.facelets())) result.data.add(syncAck());
                 else result.ignored = true;
                 break;

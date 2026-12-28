@@ -19,13 +19,14 @@ import java.util.UUID
 
 /** MY22 peripheral -> bridge -> GAN 251 client, confined to the host's BLE handler. */
 @SuppressLint("MissingPermission")
-class G2mRadio(
+internal class G2mRadio(
     private val context: Context,
     private val adapter: BluetoothAdapter,
     private val handler: Handler,
     private val virtualMac: ByteArray,
     private val alias: String,
     private val solo: Boolean,
+    private val sync: PocketSync,
     private val event: (String, String) -> Unit
 ) {
     private val wcuService = UUID.fromString("0783b03e-7735-b5a0-1760-a305d2795cb0")
@@ -96,6 +97,15 @@ class G2mRadio(
         if (!enabled) output?.pose = null
         safely { input?.takeIf { it.listening }?.send(bridge.setGyro(enabled)) }
     }
+    fun writeSolved() = input?.writeSolved() == true
+
+    fun publishState(ack: Boolean) {
+        val host = output ?: return
+        if (input?.synced != true || !bridge.ready) return
+        if (ack) host.enqueue(bridge.resetAck())
+        host.enqueue(bridge.snapshot())
+    }
+
     fun refresh() = safely { input?.takeIf { it.listening }?.askState() }
     fun stop() {
         active = false
@@ -115,6 +125,7 @@ class G2mRadio(
         private var cccd: BluetoothGattDescriptor? = null
         private val commands = ArrayDeque<ByteArray>()
         private var writing = false
+        private var opInFlight = -1
         private var writeAt = 0L
         private var deadline = now() + 15_000
         private var lastRead = 0L
@@ -149,7 +160,7 @@ class G2mRadio(
                 (!synced || recovering) && t >= deadline -> return lost(if (listening) "未读到二阶图案" else "连接超时")
                 writing && t - writeAt >= 8000 -> return lost("魔方指令无回调")
                 listening && !writing && !bridge.ready && t - lastRead >= 1500 -> askState()
-                synced && !writing && t >= nextPower && t - lastMoveAt > 1500 -> {
+                synced && !writing && !sync.busy && t >= nextPower && t - lastMoveAt > 1500 -> {
                     nextPower = t + 120_000
                     send(bridge.powerRequest())
                 }
@@ -194,6 +205,25 @@ class G2mRadio(
                 bridge.start(gyro).forEach { send(it) }
             }
         }
+        fun refreshPicture() {
+            if (!synced || recovering || writing || waiting || !listening || commands.isNotEmpty()) return
+            sync.refresh {
+                send(ByteArray(20).also { it[0] = 0xa3.toByte() })
+                writing && opInFlight == 0xa3
+            }
+        }
+        fun requestPower() {
+            if (!sync.busy && !recovering && !writing && now() + 90_000 >= nextPower) {
+                nextPower = now() + 120_000
+                send(bridge.powerRequest())
+            }
+        }
+        fun writeSolved(): Boolean {
+            if (!synced || !bridge.ready || recovering || !listening || writing ||
+                waiting || commands.isNotEmpty() || tx == null || gatt == null) return false
+            send(G2mReverse.wcuSolved())
+            return writing && opInFlight == 0xa2
+        }
         fun askState() {
             lastRead = now()
             send(bridge.requestState())
@@ -215,12 +245,16 @@ class G2mRadio(
             val ok = if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(ch, packet, type) == 0
                 else { ch.writeType = type; ch.setValue(packet) && g.writeCharacteristic(ch) }
             if (!ok) {
+                if (commands.first.op() == 0xa2) {
+                    commands.removeFirst()
+                    return // A confirmed physical write must never be retried later.
+                }
                 if (++retries > 3) return lost("系统暂未受理魔方指令")
                 waiting = true
                 later(150L * retries) { waiting = false; drain() }
                 return
             }
-            commands.removeFirst()
+            opInFlight = commands.removeFirst().op()
             retries = 0
             writing = true
             writeAt = now()
@@ -229,6 +263,17 @@ class G2mRadio(
             if (!live(g) || ch !== tx || !writing) return
             safely {
                 writing = false
+                val op = opInFlight
+                opInFlight = -1
+                if (op == 0xa2) sync.written(status == 0) {
+                    lastRead = now()
+                    // Keep reset readback separate from normal recovery. It must
+                    // be submitted now, ahead of a newly queued gyro preference.
+                    commands.addFirst(ByteArray(20).also { it[0] = 0xa3.toByte() })
+                    drain()
+                    writing && opInFlight == 0xa3
+                }
+                else if (op == 0xa3 && status != 0 && sync.reading) sync.finish(false)
                 if (status != 0) log("魔方指令未确认（$status）")
                 drain()
             }
@@ -244,10 +289,25 @@ class G2mRadio(
                 val poses = bridge.poses
                 val battery = bridge.battery
                 val raw = BridgeProtocol.moyuDecrypt(bytes, cubeMac)
+                if (sync.reading && raw.op() == 0xa3) {
+                    val solved = bridge.readBack(raw)
+                    if (solved != null) event("SNAPSHOT",bridge.facelets)
+                    sync.finish(solved == true)
+                    return@safely
+                }
+                if (raw.op() == 0xa3 && sync.takeRefresh()) {
+                    when (bridge.refreshPicture(raw)) {
+                        true -> { event("REFRESH_CHANGED",bridge.facelets); publishState(false) }
+                        false -> event("STATE_MATCH","")
+                        null -> Unit
+                    }
+                    return@safely
+                }
                 val frames = bridge.fromWcu(raw)
                 if (bridge.battery != battery && bridge.battery >= 0) event("BATTERY", bridge.battery.toString())
                 if (bridge.poses != poses) event("POSE", "")
                 if ((bridge.needsState || (synced && !bridge.ready)) && !recovering) {
+                    event("GAP","")
                     recovering = true
                     deadline = now() + 12_000
                     askState()
@@ -480,16 +540,34 @@ class G2mRadio(
                 }
                 if (response) reply(d, req, status)
                 if (status != 0 || output !== this) return@post
-                if (subscribed) respond(bytes) else if (early.size < 12) early.addLast(bytes)
+                if (subscribed) respond(bytes) else if (early.size < 12 &&
+                    !bridge.isReset(BridgeProtocol.gan251Decrypt(bytes, virtualMac))) early.addLast(bytes)
             }
         }
         private fun respond(bytes: ByteArray) {
             val raw = BridgeProtocol.gan251Decrypt(bytes, virtualMac)
             if (bridge.isReset(raw)) {
-                log("复原操作请先将实物复原，停止转译后再重新连接。")
+                if (input?.synced == true && bridge.ready && subscribed && !sync.active)
+                    event("SYNC_REQUEST", sync.epoch.toString())
                 return
             }
-            if (input?.synced == true) bridge.fromGan(raw).forEach { enqueue(it) }
+            val kind = when {
+                raw.op() == 0xd2 -> "SYNC_REJECTED"
+                raw.op() == 0xdd && raw[1].toInt() == 4 && raw[2].toInt() == 0 -> when (raw[3].toInt() and 255) {
+                    0xed -> "STATE_QUERY"
+                    0xef -> "POWER_QUERY"
+                    else -> "UNKNOWN"
+                }
+                raw.op() == 0xdf && raw[1].toInt() == 3 -> "INFO_QUERY"
+                raw.op() == 0xd1 && raw[1].toInt() == 4 -> "HISTORY_QUERY"
+                else -> "UNKNOWN"
+            }
+            event(kind, "")
+            if (input?.synced == true) {
+                bridge.fromGan(raw).forEach { enqueue(it) }
+                if (kind == "POWER_QUERY") input?.requestPower()
+                if (kind == "STATE_QUERY") input?.refreshPicture()
+            }
         }
 
         // G2M FIFO. Deliver all ordered actions and responses; the newest EC

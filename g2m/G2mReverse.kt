@@ -85,6 +85,32 @@ class G2mReverse {
         }
     }
 
+    internal fun refreshPicture(raw: ByteArray): Boolean? {
+        if (raw.size != 20 || raw.octet(10) != physical || waiting || deferred != null ||
+            calibration != null || !ready) return null
+        val check = G2mReverse()
+        if (check.fromWcu(raw).isEmpty() || !check.ready) return null
+        if (check.facelets == facelets) return false
+        stickers = check.stickers
+        historySize = 0
+        return true
+    }
+
+    // A physical reset may restart the MY22 serial. Admit that discontinuity
+    // only inside a confirmed readback, never for unsolicited A3 packets.
+    internal fun readBack(raw: ByteArray): Boolean? {
+        if (raw.size != 20 || raw.octet(0) != 0xa3 || !ready || deferred != null) return null
+        val check = G2mReverse()
+        if (check.fromWcu(raw).isEmpty() || !check.ready) return null
+        calibration = null
+        historySize = 0
+        stickers = check.stickers
+        physical = check.physical
+        waiting = false
+        needsState = false
+        return stickers.contentEquals(BridgeProtocol.solvedFacelets())
+    }
+
     private fun state(raw: ByteArray): List<ByteArray> {
         val serial = raw.octet(10)
         if (ready && (!waiting || ((serial - physical) and 255) >= 128)) return emptyList()
@@ -232,7 +258,7 @@ class G2mReverse {
     fun snapshot(): ByteArray = encodeState(checkNotNull(decodeCorners(stickers)))
 
     /** Only after user confirmation. Relabel the current corners for the session.
-     * Never write a reset to an MY22 or reinterpret an unrecognized command. */
+     * This local helper is separate from a verified physical readback. */
     fun reset(): ByteArray {
         check(ready)
         val current = checkNotNull(decodeCorners(stickers))
@@ -341,6 +367,12 @@ class G2mReverse {
             BridgeProtocol.applyGanMoveToFacelets(layout, CODES[code], code and 1)
             IntArray(layout.size) { layout[it].code }
         }
+        // The two solved requests have different wire layouts. Keep the GAN
+        // request private and return copies so no mutation changes recognition.
+        internal fun ganSolved() = RESET.copyOf()
+        internal fun wcuSolved() = BridgeProtocol.makeWcuFaceletStatePocket(
+            BridgeProtocol.solvedFacelets(), 0).also { it[0] = 0xa2.toByte() }
+
         private val RESET = command(0xd2, 13, 5, 0x39, 0x77, 0, 0, 1, 0x23, 0x45, 0x67, 0x89, 0xab)
 
         private fun command(vararg bytes: Int) = ByteArray(20) { if (it < bytes.size) bytes[it].toByte() else 0 }

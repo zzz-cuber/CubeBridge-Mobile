@@ -21,8 +21,15 @@ final class SelfCheck {
             for(int axis=0;axis<4;axis++)frame[4+axis*4]=(byte)(axis==i?-32:32);
             Attitude ref=Attitude.moyu(frame);
             long ms=50L*i;
-            InputCodec.Batch a=receive.feed(real.pose(ref,ms));
-            InputCodec.Batch b=display.feed(sim.pose(a.pose,ms));
+            byte[] sample="qiyi".equals(source)?Wire.qySensor(ref.qiyiFrame(i,ms,80)):real.pose(ref,ms);
+            InputCodec.Batch a=receive.feed(sample);
+            if(a.pose==null || !a.moves.isEmpty() || a.state!=null)throw new IllegalStateException("source");
+            byte[] translated=sim.pose(a.pose,ms);
+            if("qiyi".equals(target)){
+                if(translated!=null)throw new IllegalStateException("turns only");
+                continue;
+            }
+            InputCodec.Batch b=display.feed(translated);
             Attitude q=b.pose;
             if(!a.moves.isEmpty() || !b.moves.isEmpty() || a.state!=null || b.state!=null || q==null ||
                     Math.abs(q.x*ref.x+q.y*ref.y+q.z*ref.z+q.w*ref.w)<0.99999)
@@ -80,6 +87,6 @@ final class SelfCheck {
             com.example.cubebridge.G2mPocket.INSTANCE.verify();
             pairs+=2;
         }catch(RuntimeException invalid){return "未通过  二阶 G2M 双向转译";}
-        return pairs+" 条路径离线通过。三阶 72 步、模拟姿态 24 帧，二阶 12 步。另验 GAN 方案 48 步。实机跟转请看目标 App。";
+        return pairs+" 条路径离线通过。三阶 72 步、模拟姿态转发 16 帧、奇艺拦截 8 帧，二阶 12 步。另验 GAN 方案 48 步。实机跟转请看目标 App。";
     }
 }

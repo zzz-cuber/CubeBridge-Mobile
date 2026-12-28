@@ -399,8 +399,10 @@ public class GattSimulation implements OutputPort.Listener {
  v.state(new Cube(),79);flush();chk(num("RESET_OK")==0&&(wire.decrypt(s.packets.get(4))[0]&255)==0xa3,"unrelated state not ack");
  v.cancelReset();flush();v.confirmReset();v.state(new Cube(),79);flush();chk(num("RESET_OK")==0&&num("RESET_CANCEL")==1,"cancelled");
  write(wire.encrypt(reset));v.confirmReset();v.state(new Cube(),79);flush();chk(num("RESET_OK")==1&&(wire.decrypt(s.packets.get(7))[0]&255)==0xa2,"consent + readback");
+ byte[] live=wire.decrypt(s.packets.get(8));
+ chk(live[0]==(byte)0xa3 && live[19]==1 && Wire.moyuUnpack(live).solved(),"post-reset A3 keeps the live serial");
  write(op(wire,0xa0));chk(s.cancel,"MY idle close");drop();link();subscribe();Handler.run(751);flush();
- chk(s.packets.size()==11,"MY default timeout initial");
+ chk(s.packets.size()==12,"MY default timeout initial");
  stop();
  }
  boolean qyLegacy;
@@ -467,15 +469,31 @@ public class GattSimulation implements OutputPort.Listener {
    }
    stop();
  }
+ void qiyiCorrection(){
+   InputCodec app=trafficStart("qiyi",true);elapse(900);
+   int start=s.packets.size();
+   v.move(2,0,1);
+   for(int i=0;i<80;i++)write(app.stateRequest());
+   v.move(2,2,40);elapse(1800);
+   chk(!s.cancel && num("QUEUE_FULL")==0 && num("QY_QUERY_COALESCED")==79,"repeated current queries coalesced");
+   chk(s.packets.size()==start+4,"first query, two turns and one fresh correction");
+   int[] ops={3,5,3,5};
+   for(int i=0;i<4;i++){
+       byte[] raw=Wire.qyOpen(s.packets.get(start+i));
+       chk(raw[2]==ops[i] && Wire.qyUnpack(raw,7).solved()==(i>=2),"state ordering during correction "+i);
+   }
+   stop();
+ }
  void qiyiPressure(boolean control){
-   InputCodec app=trafficStart("qiyi",true);
+   trafficStart("qiyi",true);
+   byte[] hello=Wire.qySeal(new byte[17]); // handshake responses cannot be coalesced
    v.move(2,0,1);
    int limit=control?48:256;
    for(int i=0;i<limit;i++){
-      if(control)write(app.stateRequest());else v.move(i%6,0,i+2);
+      if(control)write(hello);else v.move(i%6,0,i+2);
    }
    chk(!s.cancel && s.pending,"bounded queue accessible");
-   if(control)write(app.stateRequest());else v.move(0,0,500);
+   if(control)write(hello);else v.move(0,0,500);
    chk(s.cancel && num("QUEUE_FULL")==1,"overflow is explicit");
    drop();stop();
  }
@@ -715,6 +733,16 @@ public class GattSimulation implements OutputPort.Listener {
    Attitude pose=Attitude.moyu(d);
    chk(pose!=null && !s.pending,"ready");
    int initial=s.packets.size();
+   if(dest.equals("qiyi")){
+      if(busy)s.throwOnNotify=true;
+      for(int i=0;i<50;i++)v.pose(pose);
+      elapse(200);
+      chk(!s.pending && !s.closed && num("POSE_TX")==0 && num("POSE_BACKOFF")==0,"no QiYi orientation");
+      s.throwOnNotify=false;
+      v.move(1,0,40);v.move(1,2,90);elapse(800);
+      chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")==0,"QiYi turns unaffected");
+      stop();return;
+   }
    if(busy)s.retries=1;
    v.pose(pose);run();
    if(busy)chk(!s.pending && num("POSE_BACKOFF")==1 && !s.cancel,"refused pose dropped");
@@ -964,7 +992,7 @@ public class GattSimulation implements OutputPort.Listener {
           "wrong initial cube rejected before BLE setup");
  for(String dest:new String[]{"qiyi","gan","moyu"})for(boolean busy:new boolean[]{true,false}){
     new GattSimulation().poseTransfer(dest,busy);
-    new GattSimulation().poseFault(dest,busy);
+    if(!"qiyi".equals(dest))new GattSimulation().poseFault(dest,busy);
  }
  throughput();
  my32();
@@ -989,6 +1017,7 @@ public class GattSimulation implements OutputPort.Listener {
   new GattSimulation().qiyi(false);new GattSimulation().qiyi(true);
  for(boolean mtu:new boolean[]{true,false})for(boolean hello:new boolean[]{true,false})
     for(boolean fast:new boolean[]{true,false})new GattSimulation().qiyiFirst(mtu,hello,fast);
+ new GattSimulation().qiyiCorrection();
  for(boolean control:new boolean[]{true,false})new GattSimulation().qiyiPressure(control);
  for(int i=0;i<3;i++)new GattSimulation().timeout(i);
  new GattSimulation().race();new GattSimulation().fallback();

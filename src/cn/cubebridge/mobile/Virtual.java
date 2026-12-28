@@ -90,7 +90,7 @@ final class Virtual implements OutputPort {
             return bytes;
         }
         byte hi=(byte)(seed>>>56), lo=(byte)(seed>>>48);
-        if ("qiyi".equals(app)) return new byte[]{(byte)0xcc,(byte)(MotionRoute.XMD.equals(profile)?0xa6:0xa3),0,0,hi,lo};
+        if ("qiyi".equals(app)) return new byte[]{(byte)0xcc,(byte)0xa3,0,0,hi,lo};
         if ("moyu".equals(app)) {
             return new byte[]{(byte)0xcf,0x30,0x16,1,hi,
                     (byte)(lo ^ ("A".equals(profile) ? 3 : 11))};
@@ -106,7 +106,7 @@ final class Virtual implements OutputPort {
             return String.format(Locale.US,"GANi4_%02X%02X",id[4]&255,id[5]&255);
         }
         byte[] id = identity(app,profile);
-        return ("qiyi".equals(app) ? (MotionRoute.XMD.equals(profile)?"XMD-TornadoV4-i-":"QY-QYSC-S-") : "WCU_MY32_") +
+        return ("qiyi".equals(app) ? "QY-QYSC-S-" : "WCU_MY32_") +
                 String.format(Locale.US,"%02X%02X",id[4]&255,id[5]&255);
     }
 
@@ -221,13 +221,15 @@ final class Virtual implements OutputPort {
                 return;
             }
             if (!s.streaming()) return;
-            boolean confirmed=s.waitReset && s.resetReadback && value.solved();
+            boolean verified=s.resetReadback && value.solved();
+            boolean confirmed=s.waitReset && verified;
+            if(verified)s.out.forgetHistory();
             s.resetReadback=false;
             if (confirmed) {
                 s.waitReset=false;
                 listener.onEvent("RESET_OK");
             }
-            if (!changed && !confirmed && !s.waitReset && s.moving()) {
+            if (!changed && !verified && !s.waitReset && s.moving()) {
                 s.deferState=true;
                 s.deferExtras();
                 return;
@@ -236,6 +238,9 @@ final class Virtual implements OutputPort {
             if (s.qiyi) s.deferPower=false;
             if(confirmed && s.gan4) s.emit(((GanFour)s.out).resetAck());
             s.emit(s.out.refreshed(now(),confirmed));
+            // MY32 updates the display from A3 (including the live serial).
+            // A2 alone is insufficient after a reset initiated on the tablet.
+            if(confirmed && (s.wcu() || s.qiyi))s.emit(s.out.snapshot());
         });
     }
 
@@ -243,7 +248,7 @@ final class Virtual implements OutputPort {
     // before its confirmed state. An unrelated solved snapshot is not an ACK.
     public void confirmReset() {
         Session s=active;
-        if (s!=null && s.waitReset) s.resetReadback=true;
+        if (s!=null && s.streaming()) s.resetReadback=true;
     }
 
     public void cancelReset() {
@@ -359,7 +364,7 @@ final class Virtual implements OutputPort {
             return gan && namedBroadcast && (lease.reusable() || !bound);
         }
         int epoch, mtu=23;
-        long lastQuery=-1000;
+        long lastQuery=-1000, lastPower=-1000, lastCurrent=-1000;
         byte[] staged, inFlight, mtuBlocked, retrying;
         int retries, callbackErrors, flightEpoch;
         boolean advStarted;
@@ -506,7 +511,7 @@ final class Virtual implements OutputPort {
             } else if (qiyi) {
                 if(named && split) response.setIncludeDeviceName(true);
                 data.addServiceUuid(new ParcelUuid(layout.service));
-                // A 20-byte XMD name plus this AD element needs 32 bytes.
+                // Keep the name and service data inside the advertising limit.
                 // Keep either half of a legacy scan response within 31 bytes.
                 if(split && named && suggested.length()>19)data.addManufacturerData(company,payload);
                 else response.addManufacturerData(company,payload);
@@ -778,7 +783,7 @@ final class Virtual implements OutputPort {
             sentTurnAt=-1;
             quietAfter=0;
             deferState=deferPower=extraTimer=settled=false;
-            lastQuery=-1000;
+            lastQuery=lastPower=lastCurrent=-1000;
             staged=retrying=mtuBlocked=null;
             discardQueue();
             beforeSubscribe.clear();
@@ -1130,6 +1135,7 @@ final class Virtual implements OutputPort {
         void process(byte[] frame,boolean early) {
             queue.barrier(); // A command can also be ACK-only, with no reply in the FIFO.
             OutputCodec.Reply reply=out.command(frame,now());
+            if (reply.localOnly!=null) { listener.onEvent(reply.localOnly);return; }
             if (reply.ignored) { listener.onEvent("RX_INVALID");handshake.unknown();lease.unknown();return; }
             if (reply.passive) {
                 if(gan)lease.heard(false);
@@ -1140,6 +1146,10 @@ final class Virtual implements OutputPort {
             if (qiyi)listener.onEvent(reply.hello?"QY_HELLO":reply.query?"QY_STATE_QUERY":reply.reset?"QY_SYNC_REQUEST":"QY_REQUEST");
             if (reply.sensor>=0) {
                 poses.enable(reply.sensor!=0);
+                // Keep the model response for independent protocol tests.
+                // WCU Android 2.0.15 dispatches AC notifications to an
+                // unimplemented handler. ATT write confirmation is enough.
+                if(wcu())reply.data.clear();
                 listener.onEvent(reply.sensor==0?"TARGET_POSE_OFF":"TARGET_POSE_ON");
             }
             handshake.reply(reply);
@@ -1151,6 +1161,17 @@ final class Virtual implements OutputPort {
                 listener.onEvent("PEER_REQUEST_CLOSE");
                 disconnect("平板请求断开");
                 return;
+            }
+            if(qiyi && reply.query){
+                // A correction screen can repeat CURRENT while turns are in flight.
+                // Keep the first response, then refresh once from the latest state.
+                if(!early && !waitReset && streaming() && moving() && now()-lastCurrent<150){
+                    deferState=true;
+                    deferExtras();
+                    listener.onEvent("QY_QUERY_COALESCED");
+                    return;
+                }
+                lastCurrent=now();
             }
             if((fast || qiyi) && reply.query){
                 if(reply.stateQuery || qiyi)deferState=false;
@@ -1166,10 +1187,18 @@ final class Virtual implements OutputPort {
                     listener.onEvent("RESET_REQUEST");
                     listener.onReset();
                 }
-            } else if (reply.query && (!wcu() || reply.stateQuery) && now()-lastQuery>=750) {
-                lastQuery=now();
-                listener.onEvent("QUERY");
-                listener.onQuery();
+            } else if (reply.query && !waitReset) {
+                if(reply.stateQuery || qiyi){
+                    if(now()-lastQuery>=750){
+                        lastQuery=now();
+                        listener.onEvent("QUERY");
+                        listener.onQuery();
+                    }
+                }else if(now()-lastPower>=750){
+                    lastPower=now();
+                    listener.onEvent("POWER_QUERY");
+                    listener.onPower();
+                }
             }
         }
 

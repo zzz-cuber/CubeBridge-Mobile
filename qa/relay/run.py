@@ -195,17 +195,41 @@ add("org.json.JSONArray","""public class JSONArray extends java.util.ArrayList<O
 }""")
 add("org.json.JSONException","public class JSONException extends RuntimeException {}")
 add("cn.cubebridge.mobile.R","final class R {static class drawable {static int status=1;}} class MainActivity {}")
-# This is strictly a 3x3 test. Fail if any 2x2 operation is triggered.
+# Only the pocket controller tests may open this event double. qa/g2m/ble
+# independently exercises the actual Kotlin radios with fake physical devices.
 add("cn.cubebridge.mobile.G2mHost","""class G2mHost {
-    static String alias(byte[] a,boolean b){throw new AssertionError();}
-    static byte[] identity(Object app, boolean b){throw new AssertionError();}
+    static String alias(byte[] a,boolean b){return (b?"WCU_MY22_":"GAN251Ui_")+"2727";}
+    static byte[] identity(Object app, boolean b){
+        if(!com.example.cubebridge.G2mSession.allowed)throw new AssertionError();
+        return new byte[6];
+    }
 }""")
 add("com.example.cubebridge.G2mSession","""public class G2mSession {
+    public static boolean allowed;
+    public static G2mSession instance;
+    public long epoch,id,delay;
+    public int writes,dismissals;
+    public boolean external,stopped;
+    private java.util.function.BiConsumer<String,String> callback;
     public G2mSession(Object a,Object b,Object c,byte[] id,String n,boolean local,boolean gan,
-            java.util.function.BiConsumer<String,String> listener){throw new AssertionError();}
+            java.util.function.BiConsumer<String,String> listener){
+        if(!allowed)throw new AssertionError();
+        callback=listener;instance=this;
+    }
     public void gyro(boolean v){throw new AssertionError();}
-    public void stop(){throw new AssertionError();}
-    public void start(Object... args){throw new AssertionError();}
+    public long stamp(){return epoch;}
+    public long quietDelay(){return delay;}
+    public void writeReset(long id,long stamp,boolean fromApp){
+        if(stamp!=epoch || stopped)throw new AssertionError();
+        this.id=id;writes++;external=fromApp;epoch++;
+    }
+    public void dismissReset(long stamp){dismissals++;}
+    public void emit(String kind,String value){
+        if(!kind.startsWith("SYNC_") && !"SNAPSHOT".equals(kind))epoch++;
+        callback.accept(kind,value);
+    }
+    public void stop(){stopped=true;}
+    public void start(Object... args){}
 }""")
 
 # Exercise the production foreground companion, including the independent
@@ -242,7 +266,7 @@ stubs[settings] = stubs[settings].replace('int mode;', 'int mode,timeout;public 
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
          ('MainActivity','G2mHost','BroadcastDialog','SelfCheck','BuddySetup')]
-files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','QiyiTiming','BuddyFlow','DirectFlow')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','ControlFlow','QiyiTiming','BuddyFlow','DirectFlow')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():

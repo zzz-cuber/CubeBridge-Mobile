@@ -21,7 +21,7 @@ async function run(){
     if(!capture)return;
     await page.evaluate(()=>window.scrollTo(0,0));
     if(name==='confirm')await page.waitForSelector('[data-cmd=approve]:enabled');
-    await page.screenshot({path:path.join(capture,name+'.png'),fullPage:true,timeout:50000});
+    await page.screenshot({path:path.join(capture,name+'.png'),fullPage:name!=='qiyi-policy',timeout:50000});
   };
   const lastCommand=()=>page.evaluate(()=>commands.pop());
   const approval=page.locator('[data-cmd=approve]'), cancel=page.locator('[data-cmd=reject]');
@@ -46,7 +46,7 @@ async function run(){
   await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.23/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.24/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
     assert(!await gyro.isVisible());assert(await gyro.isDisabled());
@@ -326,7 +326,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   assert(!(await page.locator('#out').isVisible()));assert(!(await page.locator('#aliasCard').isVisible()));
   await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
   await paint({...live,approval:true,ticket:34});
-  assert.match(await page.locator('#syncTitle').innerText(),/目标 App 请求/);
+  assert.match(await page.locator('#syncTitle').innerText(),/魔方星球 请求复原同步/);
   await cancel.tap();assert.deepEqual(await lastCommand(),['reject','34']);
   const twoLive={...live,...two,phase:'RUN',selected:{name:'WCU_MY22_1234',tail:'1234'},solo:true,stage:'OFF',turns:6,checked:-1,moves:[],faces:'UUUURRRRFFFFDDDDLLLLBBBB',outDetail:'',poseCount:48,poseSent:0};
   const reverseLive={...twoLive,solo:false,stage:'SUBSCRIBED',alias:'GAN251Ui_0123',linkMoves:6,tx:10,poseSent:37,nameStatus:'正在临时使用魔方名称，停止时会尝试恢复手机原名。',g2mLog:'已连接\n目标 App 已订阅'};
@@ -351,10 +351,25 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   await paint({...ganMotion,motionSupported:false,poseModel:'奇艺 SC'});
   assert(await page.locator('#qiNotice').isVisible());
   assert(!await page.locator('#poseOn').isVisible());
-  await paint({...ganMotion,stage:'STARTING',detecting:true,alias:''});
-  assert(!await page.locator('#aliasCard').isVisible());assert(!await page.locator('#qiNotice').isVisible());
-  assert.match(await page.locator('#poseHint').innerText(),/检测姿态/);
-    const late={...ganMotion,motionSupported:false,poseModel:'奇艺 SC',modelTicket:'29-9-1-ADVERTISING',modelNext:'XMD Tornado V4 i'};
+  for(const brand of ['moyu','gan']){
+    await paint({brand,app:brand==='gan'?'moyu':'gan',order:3,running:false});
+    await page.locator('#appsqiyi').tap();
+    assert.match((await lastCommand())[1],new RegExp('^'+brand+'[|]qiyi[|]'));
+    await paint({brand,app:'qiyi',order:3,running:false,suggestion:'QY-QYSC-S-5108'});
+    assert(await page.locator('#qiPolicy').isVisible());
+    assert.match(await page.locator('#qiExplain').innerText(),/不转发陀螺仪/);
+    assert(!await page.locator('#motionChoice').isVisible());
+    if(brand==='gan')await snap('qiyi-policy');
+    await page.locator('#qiAccept').tap();
+    assert(!(await page.locator('#qiPolicy').isVisible()));
+    await page.locator('#start').tap();assert.deepEqual(await lastCommand(),['start','']);
+    await paint({...ganMotion,brand,stage:'SUBSCRIBED',motionSupported:true,poseSent:22,forwardPose:true});
+    for(const id of ['motion','poseOn','poseOff','sensor','changeProfile'])assert(!await page.locator('#'+id).isVisible());
+    assert(await page.locator('#qiNotice').isVisible());
+  }
+  // Keep the profile-change checks on GAN output, which still supports both modes.
+  const late={...ganMotion,app:'gan',brand:'moyu',scAuto:true,motionSupported:false,poseModel:'GAN Gen2 (iCarry)',
+    alias:'GAN356iCarry',modelTicket:'29-9-1-ADVERTISING',modelNext:'GAN Gen2 (i3)'};
   const switchModel=page.locator('#changeProfile');
   await paint(late);assert.match(await switchModel.innerText(),/转发姿态/);
   await snap('late-sensor');
@@ -362,26 +377,26 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   for(const diff of [{recovering:true},{detecting:true},{naming:true},{poseCount:0},{approval:true},{stage:'CONNECTED'},{modelTicket:''},{order:2}]){
     await paint({...late,...diff});assert(!await switchModel.isVisible());
   }
-  await paint({...late,motionSupported:true,stage:'SUBSCRIBED',modelNext:'奇艺 SC'});
+  await paint({...late,motionSupported:true,stage:'SUBSCRIBED',modelNext:'GAN Gen2 (iCarry)'});
   assert.match(await switchModel.innerText(),/仅发面转动/);
-ganMotion.motionSupported=true;ganMotion.poseModel='XMD Tornado V4 i';ganMotion.alias='XMD-TornadoV4-i-5108';
-  await paint(ganMotion);
+  const gyroOut={...ganMotion,app:'moyu',alias:'WCU_MY32_5108',motionSupported:true,poseModel:'WCU MY32 B'};
+  await paint(gyroOut);
   assert(!await page.locator('#qiNotice').isVisible());assert(await autogyro.isDisabled());
   assert(await page.locator('#tempName').isVisible());await page.locator('#tempName').tap();
   assert.deepEqual(await lastCommand(),['tempName','29']);
   await snap('gyro-gan');
-  await paint({...ganMotion,stage:'SUBSCRIBED',tx:9,namedAdv:true,match:true});
+  await paint({...gyroOut,stage:'SUBSCRIBED',tx:9,namedAdv:true,match:true});
   assert(!await page.locator('#tempName').isVisible());assert(await page.locator('#poseOn').isVisible());
   await page.locator('#poseOn').tap();assert.deepEqual(await lastCommand(),['poseOn','29']);
-  await paint({...ganMotion,stage:'SUBSCRIBED',forwardPose:true,poseSent:22,tx:9});
+  await paint({...gyroOut,stage:'SUBSCRIBED',forwardPose:true,poseSent:22,tx:9});
   assert(!await page.locator('#qiNotice').isVisible());await page.locator('#poseOff').tap();
   assert.deepEqual(await lastCommand(),['poseOff','29']);
-  await paint({...ganMotion,poseOnline:false,poseCount:0,poseDescription:'尚未检测到姿态',stage:'SUBSCRIBED'});
+  await paint({...gyroOut,poseOnline:false,poseCount:0,poseDescription:'尚未检测到姿态',stage:'SUBSCRIBED'});
   assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#angleMeter').isVisible());
-  await paint({...ganMotion,brand:'moyu',app:'gan',solo:true,stage:'OFF',poseOnline:false,poseCount:0,hardware:'WCU_MY32',protocol:'魔域 MY3'});
+  await paint({...gyroOut,brand:'moyu',app:'gan',solo:true,stage:'OFF',poseOnline:false,poseCount:0,hardware:'WCU_MY32',protocol:'魔域 MY3'});
   assert(!await page.locator('#tempName').isVisible());await page.locator('#sensor').tap();
   assert.deepEqual(await lastCommand(),['sensor','29']);
-  await paint(ganMotion);
+  await paint(gyroOut);
   await page.locator('#center').tap();assert.deepEqual(await lastCommand(),['center','29']);
   const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
      turns:365,tx:379,linkMoves:361,submitted:361,tps:5,peakTps:8,peakQueue:2,waitMean:5,waitPeak:41,ackMean:31,ackPeak:60,myCommands:8,wcuTicket:'9-3-1'};
@@ -408,7 +423,21 @@ ganMotion.motionSupported=true;ganMotion.poseModel='XMD Tornado V4 i';ganMotion.
   await paint(watch);
   assert.match(await page.locator('#stage').innerText(),/WCU CUBE 已订阅/);
   assert.match(await page.locator('#gyroStats').innerText(),/716 帧.*684 帧/);
-  for(const id of ['sync','retry','restartWcu','motion','performancePanel','speedChoice'])assert(!await page.locator('#'+id).isVisible());
+  for (const state of [watch,reverseLive,twoLive]){
+    await paint(state);assert(await page.locator('#sync').isEnabled());
+    await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
+    await paint({...state,approval:true,ticket:386,fromPhone:state.solo});
+    assert(await approval.isDisabled());
+    await page.waitForSelector('[data-cmd=approve]:enabled');
+    if(state===watch)await snap('pocket-confirm');
+    await approval.tap();assert.deepEqual(await lastCommand(),['approve','386']);
+    await paint({...state,writing:true,reset:'已请求写回，等待实体读回确认…'});
+    assert(!await page.locator('#sync').isVisible());assert(await page.locator('#reset').isVisible());
+    await paint({...state,reset:'实体回读已确认复原。'});
+    assert.match(await page.locator('#reset').innerText(),/回读已确认/);
+  }
+  await paint(watch);
+  for(const id of ['retry','restartWcu','motion','performancePanel','speedChoice'])assert(!await page.locator('#'+id).isVisible());
   assert(!await page.locator('[data-cmd=refresh]').isVisible());
   await gyro.tap();assert.deepEqual(await lastCommand(),['g2mOff','31']);
   await paint({...watch,g2mGyro:false,turns:29,linkMoves:29});
@@ -467,9 +496,9 @@ assert.match(await page.locator('#stage').innerText(),/指令未识别/);
 await paint({...ganMotion,stage:'SUBSCRIBED',outputMtu:247,qyHello:1,qyQueries:1,qyAcks:4,linkMoves:4,tx:7,modelTicket:'29-9-3-SUBSCRIBED',modelNext:'奇艺 SC',fast:true,forwardPose:true,poseSent:21});
 assert.match(await page.locator('#outInfo').innerText(),/1 次初始化、1 次图案查询、4 次确认/);
 assert.equal(await page.locator('#steps span:last-child').innerText(),'App 订阅');
-assert(await page.locator('#poseOff').isVisible());assert(!await page.locator('#qiNotice').isVisible());
-assert.match(await page.locator('#poseInfo').innerText(),/已发 21/);
-await snap('xmd-live');
+assert(!await page.locator('#poseOff').isVisible());assert(await page.locator('#qiNotice').isVisible());
+assert(!await page.locator('#motion').isVisible());
+await snap('qiyi-live');
 for(const fast of [false,true]){
   const qi={...ganMotion,running:true,stage:'SUBSCRIBED',fast,outputMtu:185,qyHello:1,qyEnqueued:24,submitted:24,linkMoves:24,turns:24,tx:26,peakTps:15,peakQueue:3};
   await paint({...qi,running:false});
@@ -611,7 +640,7 @@ assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'per
    for(const state of [live,twoLive]){
      await paint({...state,approval:true,fromPhone:true,ticket:52});
      assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'confirmation overflow '+width);
-     assert.equal(await approval.isVisible(),state.order!==2);
+     assert.equal(await approval.isVisible(),true);
      const cols=await page.locator('.face').first().evaluate(f=>getComputedStyle(f).gridTemplateColumns.split(' ').length);
      assert.equal(cols,state.order||3);
    }

@@ -233,6 +233,13 @@ async function run(){
   assert(await shown('gyroSwitch')&&await shown('twoCredits')&&!await shown('assistGan'));
   await tap('start',['start','']);
   await paint(g2mlive);
+  assert(await shown('sync'));
+  await paint({...g2mlive,approval:true,ticket:387,fromPhone:false});
+  assert(await shown('approve') && !await shown('sync'));
+  assert.match(await loc('syncTitle').innerText(),/WCU CUBE.*复原/);
+  await paint({...g2mlive,reset:'实体回读已确认复原。'});
+  assert(await shown('reset') && await shown('sync'));
+  await paint(g2mlive);
   await change('full');assert(await shown('twoLogs'));
   await change('simple');assert(!await shown('twoLogs'));
   assert.match(await loc('twoCredits').innerText(),/hjleva/);

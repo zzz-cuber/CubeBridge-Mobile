@@ -109,15 +109,14 @@ public final class QiyiBridgeTests {
         for (int i = 1; i <= 100; i++) {
             int before = stamp(bridge.snapshot());
             byte[] sample = bridge.pose(identity, i * 10);
-            byte[] decoded = Wire.qyInput(sample);
-            check(Attitude.qiyi(decoded).w == 1 && decoded[2] == i - 1 && decoded[5] == 52, "pose");
+            check(sample == null, "SC must never emit a pose");
             check(stamp(bridge.snapshot()) == before, "pose skipped a move");
             List<byte[]> half = bridge.move(1, 1, i * 50);
             int left = stamp(half.get(0)), right = stamp(half.get(1));
             check(right - left == (history ? 1 : 2), "same-time ordering");
             if (!history) check(right*5/8 > left*5/8, "collision after rounding to ms");
         }
-        check(Wire.qyInput(bridge.pose(identity, 1020))[2] == 0, "sensor sequence");
+        check(bridge.pose(identity, 1020) == null, "no sensor sequence");
         check(stamp(one(bridge.move(0, 2, 5050))) - anchor == 8080, "half turns must not drift");
         int last = stamp(bridge.snapshot());
         for (long i = 1; i <= 3; i++) {

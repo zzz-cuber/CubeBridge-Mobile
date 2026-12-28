@@ -16,7 +16,8 @@ const cases=[
  ['moyu','B','WCU_MY32_27D0','CF:30:16:01:27:D0','yes'],
  ['moyu','A','WCU_MY32_27D0','CF:30:16:01:27:D0','no'],
  ['qiyi','B','QY-QYSC-S-27D0','CC:A3:00:00:27:D0','no'],
- ['qiyi','XMD','XMD-TornadoV4-i-27D0','CC:A6:00:00:27:D0','yes']
+ // Legacy preferences must also advertise SC and must never output poses.
+ ['qiyi','XMD','QY-QYSC-S-27D0','CC:A3:00:00:27:D0','yes']
 ];
 async function run([brand,model,name,mac,sensor]:string[],stride:number,history:boolean){
   const proc=spawn(process.argv[2],['-ea','-cp',process.argv[3],
@@ -114,7 +115,8 @@ async function run([brand,model,name,mac,sensor]:string[],stride:number,history:
        return a && Math.abs(Math.abs(a.x*x+a.y*y+a.z*z+a.w*w)-1)<0.002;
     });
     const pass=!invalid && moves.length===expected.length && wrong===-1 &&
-        axes && gyro.length===poses.length && endOK;
+        axes && gyro.length===poses.length && endOK &&
+        (brand==='qiyi' || sensor==='no' ? poses.length===0 : poses.length===90);
     console.log((pass?'PASS':'CHECK')+' '+brand+'/'+model+' stride='+stride+(brand==='qiyi'?' history='+history:'')+' identity='+(mf?'broadcast':'fixture')+' start-query='+ready+
         ' commands='+commands+' unmatched='+invalid+' packets='+sent+' moves='+moves.length+
         ' firstError='+wrong+' gyro='+gyro.length+'/'+poses.length+' axes='+axes+' final='+endOK);

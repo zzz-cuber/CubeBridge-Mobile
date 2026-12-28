@@ -137,7 +137,9 @@ public final class RelayService extends Service {
         if(order!=3 || brand.equals(app))return profile;
         return liveModel!=null ? liveModel : MotionRoute.choose(app,profile,ganMode(),false);
     }
+    private boolean turnsOnly(){return order==3 && "qiyi".equals(app) && !brand.equals(app);}
     void automaticMotion(boolean enable){
+        if(turnsOnly())return;
         if(running || order!=3 || brand.equals(app))return;
         autoMotion=enable;
         prefs.edit().putBoolean("automaticMotion",enable).apply();
@@ -199,8 +201,10 @@ public final class RelayService extends Service {
     }
     private String brand="moyu",app="gan",profile="B",phase="IDLE",stage="OFF",detail="",outDetail="",alias="";
     private String selected="",resetMessage="",notice="";
-    private long started,lastTurn,lastQuery;
+    private long started,lastTurn,lastQuery,quietSince;
     private int order=3,reportOrder;
+    private long pocketStamp, quietTicket;
+    private boolean waitingForQuiet;
     private final ResetGate gate=new ResetGate(SystemClock.elapsedRealtime());
     private boolean running,solo,ready,seenPhone,writing,nameOkay;
     private int level=-1,turns,tx;
@@ -215,7 +219,7 @@ public final class RelayService extends Service {
     private int promptGeneration=-1;
     private final Runnable stalePose=()->{if(ready)changed();};
     boolean claimPrompt(String session){
-        if(!running || solo || !ready || order!=3 || !"gan".equals(brand) || !"qiyi".equals(app)
+        if(!running || solo || !ready || order!=3 || !turnsOnly()
                 || promptGeneration==generation || !session.equals(Integer.toString(generation))
                 || gate.pending || writing || recovering || "STARTING".equals(stage) || "OFF".equals(stage))
             return false;
@@ -230,7 +234,7 @@ public final class RelayService extends Service {
         if(motionAllowed(session)&&motion.fresh(SystemClock.elapsedRealtime())){motion.center();changed();}
     }
     void sensor(String session) {
-        if(!motionAllowed(session)||!"moyu".equals(brand)||order!=3)return;
+        if((!solo && turnsOnly())||!motionAllowed(session)||!"moyu".equals(brand)||order!=3)return;
         if(input.gyro(!motion.requested))motion.status="正在发送姿态请求…";
         else motion.status="暂时无法发送请求，请停手两秒再试。";
         changed();
@@ -613,10 +617,10 @@ public final class RelayService extends Service {
         devices.clear();selected="";ready=false;level=-1;cube=null;
         ganStateAsked=ganStateSent=false;
         ganBadLength=ganSyncs=ganControls=0;lastGanSync=ganTicket=0;ganBound=ganLastBound=false;
-        turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();writing=recovering=false;rawCube=baseline=null;
+        turns=tx=linkMoves=ganCommands=ganInvalid=0; history.clear();gate.invalidate();waitingForQuiet=false;quietTicket++;writing=recovering=false;rawCube=baseline=null;
     }
     private void prepareMode(boolean local) {
-        liveModel=null;detecting=targetPoseOff=false;poseWanted=autoMotion;
+        liveModel=null;detecting=targetPoseOff=false;poseWanted=autoMotion && (local || !turnsOnly());
         qyHistoryUsed=qyHistoryChoice;
         solo=local;fast=order==3 && !local && speedChoice && !scFour();
         verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,outputProfile()):null;
@@ -706,8 +710,38 @@ public final class RelayService extends Service {
     }
     private void eventTwo(String type,String text){
         count("G2M_"+type);
+        if((gate.pending || waitingForQuiet) && ("MOVE".equals(type) || "GAP".equals(type) || "REFRESH_CHANGED".equals(type) ||
+                "READY".equals(type) || "RECONNECT".equals(type) || "DOWN".equals(type) ||
+                "UNSUB".equals(type) || "SUB".equals(type)))
+            cancelReset("魔方已转动或连接有变化，请重新发起同步。");
         switch(type){
+            case "SYNC_REQUEST":
+                if(g2m!=null && Long.toString(g2m.stamp()).equals(text))requestReset(false);
+                return;
+            case "TARGET_POSE_OFF":case "TARGET_POSE_ON":
+                targetPoseOff=type.endsWith("OFF");
+                logTwo(targetPoseOff?"目标 App 暂停了转体显示。":"目标 App 允许转体显示。");changed();return;
+            case "SYNC_REJECTED":
+                logTwo("未识别为完整的复原请求，未写回实体。");changed();return;
+            case "REFRESH_CHANGED":
+                cube=Cube.fromPocket(text);history.clear();
+                notice="已根据实体回读更新图案，请核对两端。";changedNow();return;
+            case "SNAPSHOT":
+                cube=Cube.fromPocket(text);history.clear();changed();return;
+            case "SYNC_OK":case "SYNC_FAILED":
+                if(!writing || !Long.toString(gate.id).equals(text))return;
+                writing=false;
+                boolean verified="SYNC_OK".equals(type) && cube!=null && cube.solved();
+                resetMessage=verified?"实体回读已确认复原。":"未确认复原。请检查实体与两端图案，停手两秒后再试。";
+                logTwo(resetMessage);
+                count(verified?"RESET_CONFIRMED":"RESET_UNVERIFIED");
+                trace(verified?"RESET_CONFIRMED":"RESET_UNVERIFIED");
+                changedNow();return;
+            case "GAP":
+                if(!"gan".equals(brand)){recovering=true;detail="正在重读二阶图案。";}
+                changed();return;
             case "MOVE":
+                if(!writing && "实体回读已确认复原。".equals(resetMessage))resetMessage="";
                 turns++;lastTurn=SystemClock.elapsedRealtime();meter.received(lastTurn,1);
                 cube=Cube.fromPocket(text);changed();return;
             case "TX":linkMoves++;tx++;changed();return;
@@ -718,6 +752,7 @@ public final class RelayService extends Service {
                 changed();return;
             case "LOG":logTwo(text);changed();return;
             case "READY":
+                quietSince=SystemClock.elapsedRealtime();
                 ready=true;recovering=false;phase="RUN";detail="二阶跟转已就绪";
                 if(!solo && stage.equals("OFF"))stage="STARTING";
                 cube=Cube.fromPocket(text);
@@ -728,15 +763,18 @@ public final class RelayService extends Service {
                 namedAdv=true;outDetail="";logTwo("已开启二阶广播。");break;
             case "PEER":stage="CONNECTED";logTwo("另一台设备已连接，等待订阅。");break;
             case "SUB":
+                targetPoseOff=false;
                 stage="SUBSCRIBED";seenPhone=true;notice="";outDetail="";
                 logTwo("目标 App 已订阅。");break;
             case "UNSUB":
                 stage="CONNECTED";logTwo("目标 App 已取消订阅。");break;
             case "DOWN":
+                targetPoseOff=false;
                 stage="STARTING";notice="实体仍连接时，可在目标 App 刷新列表后重连。";
                 logTwo("另一台设备已断开，等待重新连接。");
                 if(seenPhone)saveDrop("目标 App 连接已断开");break;
             case "RECONNECT":
+                if(writing)cancelReset("实体连接变化，写回结果未知，请核对实物。");
                 ready=false;recovering=true;phase="RECONNECT";detail="正在重连所选魔方…";
                 logTwo(detail);break;
             case "ERROR":
@@ -753,7 +791,7 @@ public final class RelayService extends Service {
         deviceReset();motion.entered("",false);counts.clear();phases.clear();seenPhone=namedAdv=false;
         if(!tempName.pending())nameStatus="";
         prepareMode(local);
-        started=SystemClock.elapsedRealtime();lastTurn=lastQuery=0;
+        started=SystemClock.elapsedRealtime();lastTurn=lastQuery=quietSince=0;
         running=true;stage="OFF";phase="SCAN";outDetail=detail=alias=notice=resetMessage="";
         final int session=++generation;
         try{
@@ -773,7 +811,7 @@ public final class RelayService extends Service {
                     motion.hardware(text,flag);changed();
                 }
                 @Override public void onPose(Attitude a){
-                    if(!live() || a==null)return;
+                    if(!live() || a==null || (!solo && turnsOnly()))return;
                     long clock=SystemClock.elapsedRealtime();
                     if(motion.observe(a,clock)){
                         if(motion.samples==1){
@@ -811,7 +849,7 @@ public final class RelayService extends Service {
                             baseline=null;
                         }
                         if(writing)cancelReset("实体连接变化，写回结果未知，请核对实物。");
-                        else if(gate.pending)cancelReset("实体连接已变化，已取消同步。");
+                        else if(gate.pending || waitingForQuiet)cancelReset("实体连接已变化，已取消同步。");
                     }
                     if(p.equals("ERROR")){fail(detail);return;}
                     notifyState();changed();
@@ -821,6 +859,7 @@ public final class RelayService extends Service {
                     if(battery>=0 && battery<=100)level=battery;
                     boolean first=!ready;
                     if(s.order!=order){fail("魔方阶数与当前模式不符。");return;}
+                    if(first)quietSince=SystemClock.elapsedRealtime();
                     if(first){prefs.edit().putString(Nearby.pairKey(brand,order),selected).apply();trace("STATE_READY");notice="";}
                     ready=true;phase="RUN";rawCube=s.copy();cube=s.relativeTo(baseline);count("SNAPSHOT");
                     boolean resumed=recovering;
@@ -844,7 +883,7 @@ public final class RelayService extends Service {
                 }
                 @Override public void onMove(int face,int turn,long ms){
                     if(!live()||!ready||cube==null||face<0||face>5||turn<0||turn>2)return;
-                    if(gate.pending)cancelReset("魔方已转动，请重新发起同步。");
+                    if(gate.pending || waitingForQuiet)cancelReset("魔方已转动，请重新发起同步。");
                     else if(!writing)resetMessage="";
                     lastTurn=SystemClock.elapsedRealtime();turns+=turn==1?2:1;
                     meter.received(lastTurn,turn==1?2:1);
@@ -872,7 +911,7 @@ public final class RelayService extends Service {
                     }
                     if("RESYNC_START".equals(code)){
                         recovering=true;
-                        if(gate.pending)cancelReset("实体状态正在核对，已取消复原请求。");
+                        if(gate.pending || waitingForQuiet)cancelReset("实体状态正在核对，已取消复原请求。");
                         if(output!=null)output.pauseForState();
                         notice="正在原连接上重新读取三阶图案，请短暂停手。";
                         notifyState();
@@ -892,7 +931,7 @@ public final class RelayService extends Service {
                     if("STATE_MISMATCH".equals(code))notice="状态有差异，已暂停并尝试重新读取实体。";
                     if("RESET_OK".equals(code)&&writing){
                         if(output!=null)output.confirmReset();
-                        writing=false;resetMessage="实体回读已确认复原。";trace("RESET_CONFIRMED");
+                        writing=false;resetMessage="实体回读已确认复原。";count("RESET_CONFIRMED");trace("RESET_CONFIRMED");
                     }else if("RESET_FAILED".equals(code)&&writing)cancelReset("回读未确认，请先核对实物。");
                     changed();
                 }
@@ -1078,7 +1117,7 @@ public final class RelayService extends Service {
                                 !targetPoseOff && motion.samples>0;
                         sendRecentPose();
                     }else motion.forwarding=false;
-                    if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&gate.pending&&!gate.phone)
+                    if(("ADVERTISING".equals(p)||"ERROR".equals(p))&&(waitingForQuiet || (gate.pending&&!gate.phone)))
                         cancelReset("平板已断开，未发送同步。");
                     if(closeStuck && "ERROR".equals(p)) {
                         closeStuck=false;
@@ -1189,7 +1228,7 @@ public final class RelayService extends Service {
                     if("GAN_REQUEST".equals(e) && ++ganCommands==1)trace("OUT_FIRST_GAN_REQUEST");
                     if("RX_INVALID".equals(e) && ++ganInvalid==1)trace("OUT_FIRST_RX_INVALID");
                     if("TX_ERROR".equals(e) || "QUEUE_FULL".equals(e) || "PEER_DOWN".equals(e))trace("OUT_"+e);
-                    if(("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))&&gate.pending&&!gate.phone)
+                    if(("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))&&(waitingForQuiet || (gate.pending&&!gate.phone)))
                         cancelReset("平板已断开，未发送同步。");
                     changed();
                 }
@@ -1202,8 +1241,12 @@ public final class RelayService extends Service {
                     requestReset(false);
                 }
                 @Override public void onQuery(){
-                    if(!live()||writing||gate.pending)return;
+                    if(!live()||writing||gate.pending||waitingForQuiet)return;
                     requestState(false);
+                }
+                @Override public void onPower(){
+                    if(live() && ready && !recovering && input!=null && !writing && !gate.pending &&
+                       !waitingForQuiet && input.requestPower())count("POWER_REQUEST");
                 }
             });
             alias=output.suggestedName(app,outputProfile());
@@ -1237,15 +1280,42 @@ public final class RelayService extends Service {
     }
     private void requestState(boolean manual){
         long n=SystemClock.elapsedRealtime();
-        if(!ready||recovering||input==null||writing||gate.pending||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
+        if(!ready||recovering||input==null||writing||gate.pending||waitingForQuiet||n-lastQuery<(manual?1500:4500)||n-lastTurn<(manual?200:850))return;
         lastQuery=n;input.query(!manual);count("STATE_REQUEST");changed();
     }
-    private boolean canConfirm(){return running && ready && cube!=null && rawCube!=null && input!=null && input.stable();}
+    private boolean canConfirm(){
+        if(!running || !ready || recovering || cube==null)return false;
+        return order==2 ? g2m!=null && g2m.stamp()==pocketStamp :
+                rawCube!=null && input!=null && input.stable();
+    }
 
     void requestReset(boolean manual){
-        if(order!=3||gate.pending||writing)return;
+        if(gate.pending || waitingForQuiet || writing)return;
+        if(order==2 && g2m!=null)pocketStamp=g2m.stamp();
         long clock=SystemClock.elapsedRealtime();
-        if(!gate.open(manual,clock,lastTurn,canConfirm(),"SUBSCRIBED".equals(stage))){
+        long last=Math.max(lastTurn,quietSince);
+        long remaining=ResetGate.QUIET-(clock-last);
+        long reading=order==2 && g2m!=null ? g2m.quietDelay():0;
+        remaining=Math.max(remaining,reading);
+        // A restore tap often immediately follows the last turn. Defer the
+        // confirmation, never the write. Further motion cancels this request.
+        if((!manual || reading>0) && remaining>0 && ready && !recovering &&
+                (manual || "SUBSCRIBED".equals(stage))){
+            final long expected=++quietTicket;
+            waitingForQuiet=true;
+            resetMessage=reading>0?"正在核对上一次图案查询，请停手等待确认。":"目标 App 请求复原同步。请停手两秒，等待确认。";
+            count("RESET_WAIT_QUIET");
+            ui.postDelayed(()->{
+                if(!waitingForQuiet || quietTicket!=expected)return;
+                waitingForQuiet=false;
+                if((!manual && !"SUBSCRIBED".equals(stage)) || !canConfirm()){
+                    cancelReset("连接或图案已变化，请重新发起同步。");return;
+                }
+                requestReset(manual);
+            },remaining+50);
+            changedNow();return;
+        }
+        if(!gate.open(manual,clock,last,canConfirm(),"SUBSCRIBED".equals(stage))){
             cancelReset("请等待实体同步，停手两秒后再点复原同步。");return;
         }
         final long req=gate.id;
@@ -1272,13 +1342,18 @@ public final class RelayService extends Service {
         }
         writing=true;long req=gate.id;
         resetMessage="已请求写回，等待实体读回确认…";
-        if(!input.reset()){cancelReset("实体暂时不能同步，未确认写入。");return;}
+        if(order==2)g2m.writeReset(req,pocketStamp,!gate.phone);
+        else if(!input.reset()){cancelReset("实体暂时不能同步，未确认写入。");return;}
         ui.postDelayed(()->{
             if(req==gate.id&&writing)cancelReset("实体回读超时，请检查实际状态。");
         },7000);
         changedNow();
     }
     private void cancelReset(String message){
+        if(order==2 && g2m!=null && !writing && (waitingForQuiet || !gate.phone) &&
+           "SUBSCRIBED".equals(stage))g2m.dismissReset(pocketStamp);
+        quietTicket++;waitingForQuiet=false;
+        count(writing?"RESET_UNVERIFIED":"RESET_CANCELLED");
         gate.invalidate();writing=false;resetMessage=message;
         if(output!=null)output.cancelReset();changedNow();
     }
@@ -1302,7 +1377,7 @@ public final class RelayService extends Service {
     }
     private void end(){
         ui.removeCallbacks(stalePose);
-        generation++;pendingRename="";gate.invalidate();rawCube=baseline=null;
+        generation++;pendingRename="";gate.invalidate();waitingForQuiet=false;quietTicket++;rawCube=baseline=null;
         running=ready=writing=recovering=false;
         if(g2m!=null){
             G2mSession old=g2m;g2m=null;
@@ -1358,11 +1433,16 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.23 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.24 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
         s.append("收取步数 ").append(turns).append("  通知次数 ").append(tx).append("  曾订阅 ").append(seenPhone?"是":"否").append('\n');
+        s.append("复原同步　目标 App 请求 ").append(counts.getOrDefault("APP_RESET",0))
+         .append(" 次，手机发起 ").append(counts.getOrDefault("PHONE_RESET",0))
+         .append(" 次，实体回读确认 ").append(counts.getOrDefault("RESET_CONFIRMED",0))
+         .append(" 次，取消 ").append(counts.getOrDefault("RESET_CANCELLED",0))
+         .append(" 次，未确认 ").append(counts.getOrDefault("RESET_UNVERIFIED",0)).append(" 次\n");
         if(reportOrder==2){
             s.append("G2M Bridge V1.1 · 原作者 hjleva · 集成和反向适配 z的三次方\n")
              .append("转动回执 ").append(linkMoves).append("  姿态接收 ").append(poses)
@@ -1373,7 +1453,7 @@ public final class RelayService extends Service {
         }
         s.append(meter.report(fast,targetOfReport.startsWith("local"),SystemClock.elapsedRealtime()));
         if(!targetOfReport.startsWith("local")){
-            s.append("姿态模式 ").append(autoMotion?"自动":"面转动优先，自动姿态关")
+            s.append("姿态模式 ").append("qiyi".equals(targetOfReport)?"奇艺仅面转动":autoMotion?"自动":"面转动优先，自动姿态关")
              .append("，本次选择 ").append(poseWanted?"转发":"仅面转动")
              .append("，目标端关闭 ").append(targetPoseOff?"是":"否")
              .append("，姿态退避 ").append(counts.getOrDefault("OUT_POSE_BACKOFF",0)).append(" 次\n");

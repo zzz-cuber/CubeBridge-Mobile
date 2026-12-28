@@ -1,5 +1,7 @@
 # 三阶 GAN、魔域转奇艺 Smart Player Pro
 
+> 此页保留早期版本的实现记录。第 24 版转到奇艺仅使用 SC，不再转发陀螺仪。二阶、三阶复原与目标按钮以[当前指南](controls24.md)为准。
+
 CubeBridge Mobile beta.16 起移植，beta.19 更新 · 2026-12-27 · z的三次方
 
 [QiyiBridge.java](../src/cn/cubebridge/mobile/QiyiBridge.java) 负责三阶虚拟奇艺魔方。它接收实体图案、步法、时间、电量和可选的姿态样本。蓝牙订阅和发送队列由 Virtual 管理，实体写回仍须用户确认。模块按 GPL 第 3 版分发。

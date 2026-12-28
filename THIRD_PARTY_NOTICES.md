@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.23 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.24 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 27 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.23)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 28 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.24)核对版本和附件。
+
+## beta.24 · 复原同步与奇艺面转动
+
+z的三次方在 hjleva 原作 G2M Bridge V1.1 的二阶接入层增加了带确认的双向复原、实体状态回读与请求分类。三阶转 Smart Player Pro 固定使用奇艺 SC，停发姿态。新增操作说明与模拟回归。未引入新的第三方运行库，未随包分发原厂 App、分析样本或私聊资料。
 
 ## beta.23 · 三阶首次直连
 

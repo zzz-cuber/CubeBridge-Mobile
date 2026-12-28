@@ -24,6 +24,7 @@ public final class G2mBleTest {
     final ScanResult selected = new ScanResult();
     final Map<String,Integer> counts = new HashMap<>();
     final boolean forward;
+    String picture="",confirmed="";
     final G2mSession session;
     BluetoothGatt g;
     BluetoothGattServer server;
@@ -37,6 +38,8 @@ public final class G2mBleTest {
         session=new G2mSession(context,adapter,new Looper(),VIRTUAL,adapter.name,solo,forward,(type,value)->{
             if (type.equals("ERROR")) throw new AssertionError(value);
             if (type.equals("READY") || type.equals("MOVE")) assert value.matches("[URFDLB]{24}") : value;
+            if (type.equals("READY") || type.equals("MOVE") || type.equals("SNAPSHOT") || type.equals("REFRESH_CHANGED")) picture=value;
+            if (type.equals("SYNC_OK")) confirmed=value;
             counts.merge(type,1,Integer::sum);
         });
         session.start(selected,forward?MAC:null,forward?"GAN251Ui_0506":"WCU_MY22_0506",true);
@@ -132,6 +135,134 @@ public final class G2mBleTest {
         turn(2);
         Handler.run(60_000);
         assert count("MOVE")==old && !adapter.radio.advertising();
+    }
+    byte[] physicalFrame() {
+        assert g.active!=null;
+        return forward?wire.gan251Decrypt(g.active,MAC):wire.moyuDecrypt(g.active,MAC);
+    }
+    static final String SOLVED="UUUURRRRFFFFDDDDLLLLBBBB";
+    static final byte[] GAN_RESET=frame(0xd2,13,5,0x39,0x77,0,0,1,0x23,0x45,0x67,0x89,0xab);
+    // Four stickers per color, FBUDLR, without an A3 serial.
+    static final byte[] WCU_RESET=frame(0xa2,0,2,0x49,0x49,0x26,0xdb,0x92,0x4b,0x6d);
+    byte[] fresh(int serial){
+        return forward?frame(0xed,7,serial,0,5,0x39,0x70):wire.makeWcuFaceletStatePocket(wire.solvedFacelets(),serial);
+    }
+    int countOp(int op){
+        return (int)server.sent.stream().map(this::decode).filter(b->(b[0]&255)==op).count();
+    }
+    void confirm(int id,boolean byApp){
+        session.writeReset(id,session.stamp(),byApp);
+        Handler.run(0);
+        assert Arrays.equals(physicalFrame(),forward?GAN_RESET:WCU_RESET);
+    }
+    void finishWrite(){
+        g.done();
+        assert Arrays.equals(physicalFrame(),forward?frame(0xdd,4,0,0xed):frame(0xa3));
+        g.done();
+    }
+    void readThrough(){
+        subscribe();
+        byte[] query=forward?frame(0xa3):frame(0xdd,4,0,0xed);
+        byte[] probe=forward?frame(0xdd,4,0,0xed):frame(0xa3);
+        Handler.run(6200);
+        write(query);write(query);flush();
+        assert count("STATE_READ")==1 && Arrays.equals(physicalFrame(),probe);
+        g.done();feed(fresh(0));flush();
+        assert count("STATE_MATCH")==1 && count("SYNC_REQUEST")==0 && g.active==null;
+        turn(1);flush();write(query);flush();
+        assert !picture.equals(SOLVED) && g.active==null;
+        Handler.run(6300);write(query);flush();g.done();feed(fresh(0));flush();
+        assert !picture.equals(SOLVED) && count("REFRESH_CHANGED")==0 : "old serial";
+        Handler.run(6300);write(query);flush();g.done();turn(2);turn(3);flush();
+        feed(fresh(3));flush();
+        assert !picture.equals(SOLVED) && count("REFRESH_CHANGED")==0 : "motion after read";
+        Handler.run(6300);write(query);flush();g.done();feed(fresh(3));flush();
+        assert picture.equals(SOLVED) && count("REFRESH_CHANGED")==1 : "corrected same-serial picture";
+        assert count("MOVE")==3 && count("SYNC_OK")==0 && count("SYNC_REQUEST")==0;
+        Handler.run(6300);write(query);flush();g.done();
+        write(forward?WCU_RESET:GAN_RESET);flush();
+        assert session.quietDelay()>0 && count("SYNC_REQUEST")==1;
+        feed(fresh(3));flush();
+        assert session.quietDelay()==0 && count("SYNC_OK")==0;
+        Handler.run(6500);write(query);flush();
+        assert g.active==null : "do not start an advisory query behind the prompt";
+        confirm(18,true);finishWrite();feed(fresh(0));flush();
+        assert count("SYNC_OK")==1 && count("MOVE")==3;
+        stop();
+    }
+    void controls(){
+        subscribe();
+        session.gyro(false);Handler.run(0);
+        if(!forward)g.done();
+        if(forward){
+            write(frame(0xac,0,0));write(frame(0xac,0,1));flush();
+            assert count("TARGET_POSE_OFF")==1 && count("TARGET_POSE_ON")==1 && countOp(0xac)==0;
+        }
+        byte[] request=forward?WCU_RESET:GAN_RESET;
+        byte[] invalid=request.clone();invalid[19]=1;
+        write(invalid);
+        write(forward?frame(0xad):frame(0xd2,13));
+        write(forward?frame(0xae):frame(0x7d));
+        flush();
+        assert count("SYNC_REQUEST")==0 && g.active==null;
+        write(forward?frame(0xa1):frame(0xdf,3));flush();
+        write(forward?frame(0xa4):frame(0xdd,4,0,0xef));flush();
+        assert count("INFO_QUERY")==1 && count("POWER_QUERY")==1;
+        if(forward){
+            assert countOp(0xa4)==0 : "no invented 100 percent";
+            assert Arrays.equals(physicalFrame(),frame(0xdd,4,0,0xef));
+            g.done();feed(frame(0xef,2,0,37));flush();
+            assert countOp(0xa4)==1 && decode(server.sent.get(server.sent.size()-1))[1]==37;
+        }
+        turn(1);flush();Handler.run(2200);
+        assert !picture.equals(SOLVED);
+        long before=session.stamp();
+        write(request);flush();
+        assert count("SYNC_REQUEST")==1 && g.active==null;
+        turn(2);flush();Handler.run(2100);
+        session.writeReset(11,before,true);Handler.run(0);
+        assert count("SYNC_FAILED")==1 && g.active==null : "stale confirmation";
+        turn(3);flush();Handler.run(2100);
+        write(request);confirm(12,true);
+        feed(fresh(0));
+        assert count("SYNC_OK")==0 && !picture.equals(SOLVED) : "pre-write snapshot";
+        write(request);
+        assert count("SYNC_REQUEST")==2 : "duplicate writes";
+        finishWrite();
+        feed(fresh(0));flush();
+        assert confirmed.equals("12") && count("SNAPSHOT")==1 && picture.equals(SOLVED);
+        assert count("MOVE")==3 && count("TX")==3;
+        if(!forward)assert countOp(0xd2)==1;
+        int newest=server.sent.size()-1;
+        byte[] sent=decode(server.sent.get(newest));
+        assert (sent[0]&255)==(forward?0xa3:0xed) && (sent[forward?10:2]&255)==3;
+        turn(1);flush();Handler.run(2300);
+        assert count("MOVE")==4 && count("TX")==4 && !picture.equals(SOLVED);
+        confirm(13,false);finishWrite();
+        byte[] bad=fresh(1);bad[forward?4:1]=(byte)255;
+        feed(bad);flush();
+        assert count("SYNC_FAILED")==2 && !picture.equals(SOLVED);
+        confirm(14,false);finishWrite();
+        Handler.run(6100);flush();feed(fresh(0));
+        assert count("SYNC_FAILED")==3 && count("SYNC_OK")==1 && !picture.equals(SOLVED) : "late read";
+        confirm(15,false);
+        g.active=null;g.cb.onCharacteristicWrite(g,g.tx,133);
+        Handler.run(800);flush();
+        assert count("SYNC_FAILED")==4 && g.active==null : "failed write never retried";
+        confirm(16,false);finishWrite();feed(fresh(0));flush();
+        assert confirmed.equals("16") && count("SYNC_OK")==2 && picture.equals(SOLVED);
+        assert countOp(0xd2)==(forward?0:1) : "phone tap not a client ACK";
+        assert count("MOVE")==4 && count("TX")==4;
+        confirm(17,false);finishWrite();turn(1);flush();feed(fresh(1));flush();
+        assert count("SYNC_FAILED")==5 && !picture.equals(SOLVED) && count("MOVE")==5;
+        Handler.run(2100);
+        long peer=session.stamp();
+        server.cb.onConnectionStateChange(this.peer,0,0);
+        Handler.run(100);
+        session.writeReset(18,peer,true);Handler.run(0);
+        assert g.active==null && count("SYNC_FAILED")==6;
+        stop();
+        System.out.println("PASS pocket controls "+Build.VERSION.SDK_INT+" "+(forward?"251 -> MY22":"MY22 -> 251")+" "+counts);
     }
     void replay() {
         subscribe();
@@ -231,10 +362,15 @@ public final class G2mBleTest {
     public static void main(String[] args) {
         for (int sdk:new int[]{26,33}) for (boolean direction:new boolean[]{true,false}) {
             Build.VERSION.SDK_INT=sdk;
+            new G2mBleTest(direction,false).readThrough();
+            new G2mBleTest(direction,false).controls();
             new G2mBleTest(direction,false).replay();
             G2mBleTest solo=new G2mBleTest(direction,true);
             solo.turn(1);
             assert solo.count("MOVE")==1 && solo.count("ADV")==0 && solo.context.manager.server==null;
+            Handler.run(2100);solo.confirm(44,false);solo.finishWrite();
+            solo.feed(solo.fresh(0));
+            assert solo.picture.equals(SOLVED) && solo.confirmed.equals("44") && solo.context.manager.server==null;
             solo.stop();
         }
         System.out.println("PASS G2M BLE simulation: both directions, gyro, FIFO, retry, solo, stop, MY22 reconnect.");

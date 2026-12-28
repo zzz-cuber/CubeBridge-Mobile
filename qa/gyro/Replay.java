@@ -106,6 +106,10 @@ public final class Replay {
             int before = receiver.anchor();
             // The test clock is independent of the move timestamps.
             byte[] packet = output.pose(sample, poses * 100L);
+            if ("qiyi".equals(target)) {
+                expect(packet == null && receiver.anchor()==before, "QiYi face turns only");
+                return;
+            }
             expect(packet != null, "pose output");
             InputCodec.Batch b = receiver.feed(packet);
             expect(b.pose != null && b.moves.isEmpty() && b.state == null && !b.mismatch &&
@@ -119,7 +123,7 @@ public final class Replay {
 
         String finish(Cube cube, int count, int expectedPoses) {
             expect(turns == count, "translated turn total");
-            expect(poses == expectedPoses, "translated pose total");
+            expect(poses == ("qiyi".equals(target)?0:expectedPoses), "translated pose total");
             mirror = null;
             query(receiver.stateRequest());
             expect(mirror != null && mirror.facelets().equals(cube.facelets()), "final state query");
@@ -146,7 +150,7 @@ public final class Replay {
             this.label = label;
             fromGan = "gan".equals(brand);
             if (!"moyu".equals(brand)) peers.add(new Peer("moyu"));
-            if (!"qiyi".equals(brand)) peers.add(new Peer("qiyi","XMD"));
+            if (!"qiyi".equals(brand)) peers.add(new Peer("qiyi","B"));
             if(!fromGan){peers.add(new Peer("gan","I3"));peers.add(new Peer("gan","G4"));}
         }
 

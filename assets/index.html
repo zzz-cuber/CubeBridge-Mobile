@@ -39,6 +39,7 @@
  </div>
  <h2 id="appTitle"><em>02</em> 另一台设备上的 App</h2>
  <div id="apps" class="apps" role="group" aria-label="目标应用"></div>
+ <p id="qiChoice" hidden>Smart Player Pro 仅同步面转动，不转发陀螺仪。</p>
  <div id="variant" class="row slim" hidden><span>魔域连接方案</span><div class="toggle"><button id="b">B 默认</button><button id="a">A 对照</button></div></div>
 <section id="scMode" class="box" hidden>
  <div class="row"><h3>魔方星球连接</h3>
@@ -87,7 +88,7 @@
   <div class="row"><h3 id="phase"></h3><span id="battery"></span></div>
   <div id="chosen" hidden></div>
   <p id="identity" hidden></p>
-  <p id="qiNotice" hidden>本次使用奇艺 SC 广播。Smart Player Pro 无法显示陀螺仪状态，只同步面转动。</p>
+  <p id="qiNotice" hidden>已使用奇艺 SC 模式。仅同步面转动，整颗魔方的朝向不会跟随。</p>
   <p id="detail"></p>
   <p id="solveFirst" hidden>请先把 GAN 251 UI 的六面复原，再点选魔方。</p>
   <div id="scanBar" class="row" hidden>
@@ -104,7 +105,7 @@
    </div>
   </div>
  </section>
- <div id="approve" class="box confirm" hidden>
+ <div id="approve" class="box confirm" role="region" aria-labelledby="syncTitle" aria-live="polite" hidden>
   <h3 id="syncTitle"></h3><p id="prompt"></p>
   <div class="buttons"><button class="light" data-cmd="reject">取消</button><button class="primary" data-cmd="approve" disabled></button></div>
  </div>
@@ -237,9 +238,9 @@
   <p>使用可切换转译模式的组合时，在搜索前选「标准」或「极速」，手机会记住选择。转到奇艺时两种模式都逐步发送。遇到「复原步骤不完整」，请先用默认的「仅当前步」在练习页测试。若仍漏步，停止转译后展开「奇艺计时」，打开「附带历史步骤」对照。转魔方星球时始终逐步发送。仅转三阶 WCU 时，极速模式允许把排队的转动合发，每包最多 3 步。转动优先，姿态只发最新一帧。</p>
   <p>转 WCU 时，若手机步数还在增加，请先复制连接摘要。手机已恢复广播时，先在另一台设备退出 WCU 设备列表、重新进入并刷新。若手机仍显示已订阅，但 WCU 已断开，可点「只重开 WCU 广播」。实体连接和手机步数会保留。重新连接后请核对图案。</p>
   <p>搜不到时点「临时改名并重新广播」，无需手动输入。确认后会更改中转手机的系统蓝牙名，停止时尝试恢复。如意外退出，重新打开本软件并核对系统设置。</p>
-  <p>整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶自动姿态默认开启。连接时请整体转动魔方，若稍后才收到姿态，可在「空间姿态」切换广播型号，再用目标 App 重连。手动指定 GAN 型号时请先改选自动。请在目标 App 中核对实际方向。</p>
+  <p>转到魔方星球或 WCU CUBE 时，可整体转动魔方观察空间姿态。未检测到数据可能是传感器关闭、设备静止或协议不同。三阶自动姿态默认开启。连接时请整体转动魔方，若稍后才收到姿态，可在「空间姿态」切换广播型号，再用目标 App 重连。手动指定 GAN 型号时请先改选自动。请在目标 App 中核对实际方向。</p>
   <p>先断开魔方与其他 App 的连接，转动几下唤醒。可试魔域 WCU_MY3、奇艺 QY-QYSC、XMD Tornado V4 i、GAN Gen2 至 Gen4。按名称和地址尾号区分魔方，信号越接近 0 通常越强。上次同步过的魔方会有标记，仍需手动点连接。</p>
-  <p>需要复原同步时，请先把实物六面复原，停手两秒，点「复原同步」，查看提示再确认。确认后会尝试写回实物并回读，请等待结果。</p>
+  <p>转到奇艺 Smart Player Pro 时只转发面转动，不转发陀螺仪。奇艺作为手上的魔方时，有姿态数据仍可转给支持的目标。</p>
   <p>单机验转不广播。跨品牌时，在手机内编码和回读所选的目标协议，颜色仅示意。可试 R、R′、U、U′，核对步数、方向和面贴是否回到原状。</p>
  </div>
  <div id="helpTwo" hidden>
@@ -248,6 +249,8 @@
   <p>在另一台设备上打开目标 App，按本页显示的广播名称连接。试转 R、R′、U、U′、F、F′，再整体转动魔方，核对图案和朝向。单独关闭陀螺仪转发时，仍会同步面转动。</p>
   <p>单机验转只在本机查看魔方数据，不会向其他设备广播。若转译中断，可在下方查看连接摘要或展开全面版的运行日志。</p>
  </div>
+ <p><b>二阶和三阶如何复原同步？</b> 先把实物六面复原，停手两秒。在目标 App 点复原后，若手机弹出确认，请在 15 秒内核对实物并确认写回。若手机没收到请求，可直接点手机的「复原同步」。看到「实体回读已确认复原」后再转动。</p>
+ <p>有些按钮只改变目标 App 的画面。刷新图案、设置朝向和复原同步是不同操作。复原同步会更新魔方芯片记录，请勿在打乱或计时中使用。</p>
  <p>换魔方时点「断开并换一只」，再从列表选择。点「切换组合」后，请核对新的组合，再点连接。换好后，另一台设备也要重新连接。</p>
  <p>双设备转译时，手机和另一台设备无需在系统蓝牙里互相配对。手机发送成功后，请在目标 App 的练习页核对实际跟转。</p>
  <p>首次测试建议手机亮屏、保留本页面。请勿绑定账号、升级固件或改写未复原的魔方。失败时请先保存本次摘要再重试。</p>
@@ -255,7 +258,13 @@
  </details>
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.23　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.24　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
+<dialog id="qiPolicy" aria-modal="true" aria-labelledby="qiTitle" aria-describedby="qiExplain">
+ <span class="qiTag">奇艺 · Smart Player Pro</span>
+ <h3 id="qiTitle">只同步面转动</h3>
+ <p id="qiExplain">转动任意一面时，手机会逐步转发。转到奇艺时不转发陀螺仪数据，整体翻转魔方不会改变画面朝向。</p>
+ <button type="button" class="primary" id="qiAccept" autofocus>知道了</button>
+</dialog>
 <script>/*SCRIPT*/</script>
 </body></html>

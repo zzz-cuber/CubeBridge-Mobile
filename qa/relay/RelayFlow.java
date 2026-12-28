@@ -21,6 +21,9 @@ final class RelayFlow {
     BluetoothGattCharacteristic writeToApp;
     LiveFrames source;
     InputCodec display;
+    byte[] displayId;
+    int displayVersion, physicalResets, powerReads, stateReads, verifiedReads;
+    boolean permitReset, simulateFailure;
     QiyiTiming timer;
     int seen,orientations,replies,submitted,completed;
     String override="auto";
@@ -51,6 +54,7 @@ final class RelayFlow {
         if(timer!=null)timer.accept(bytes);
         InputCodec.Batch b=display.feed(bytes);
         if(b.state!=null)target=b.state.copy();
+        if(b.resetConfirmed)verifiedReads++;
         if(b.pose!=null){orientations++;poses++;}
         for(InputCodec.Move m:b.moves){
             int key=m.face*2+m.turn/2;
@@ -64,7 +68,19 @@ final class RelayFlow {
         for(int i=0;physical!=null&&!physical.closed&&physical.active!=null;i++){
             check(i<30,"input write loop");
             OutputCodec.Reply response=source.command(physical.active,now());
-            check(!response.reset&&!response.close,"unexpected physical operation");
+            check((!response.reset || permitReset) && !response.close,"unexpected physical operation");
+            if(response.reset){
+                physicalResets++;
+                permitReset=false;
+                if(!simulateFailure){
+                    cube=new Cube();
+                    source.state(cube,73);
+                    source.forgetHistory();
+                }
+            }else if(response.query){
+                if(response.stateQuery || from.equals("qiyi"))stateReads++;
+                else powerReads++;
+            }
             physical.done();
             for(byte[] f:response.data)physical.notify(f);
             Handler.run(0);
@@ -142,7 +158,7 @@ final class RelayFlow {
         physical.cb.onDescriptorWrite(physical,physical.service.nt.d,0);
         run(40);
         check(yes("ready")&&"RUN".equals(str("phase")),"no initial state");
-        check(yes("detecting")==(!forceOff && "auto".equals(override)),"unexpected pose probe");
+        check(yes("detecting")==(!to.equals("qiyi") && !forceOff && "auto".equals(override)),"unexpected pose probe");
     }
     void pose(int i){
         double a=i*0.025;
@@ -152,7 +168,8 @@ final class RelayFlow {
             int n=(int)Math.round(values[k]*1073741824.0);
             for(int j=0;j<4;j++)raw[1+k*4+j]=(byte)(n>>>(8*j));
         }
-        byte[] f=source.pose(Attitude.moyu(raw),now());
+        Attitude sample=Attitude.moyu(raw);
+        byte[] f=from.equals("qiyi")?Wire.qySensor(sample.qiyiFrame(i%100,now()*8/5,76)):source.pose(sample,now());
         check(f!=null,"source not ready for sample");
         physical.notify(f);
     }
@@ -197,6 +214,7 @@ final class RelayFlow {
         BluetoothGattService s=peripheral.svc.get(type.service);
         writeToApp=s.chars.get(type.write);
         BluetoothGattDescriptor subscription=s.chars.get(type.notify).desc.get(InputProfile.CCCD);
+        displayId=id.clone();displayVersion=type.generation;
         display=new InputCodec(to,type.generation,id,false);
         peripheral.cb.onConnectionStateChange(client,0,2);run(1);
         peripheral.cb.onMtuChanged(client,185);run(1);
@@ -235,14 +253,14 @@ final class RelayFlow {
         check(num("turns")==submitted,"local steps");
         check(fifo.isEmpty()&&submitted==completed,"turns still missing");
         check(cube.facelets().equals(str("faces"))&&cube.facelets().equals(target.facelets()),"pattern");
-        check(gyro?orientations>baseline:orientations==baseline,"pose delivery");
+        check(gyro&&!to.equals("qiyi")?orientations>baseline:orientations==baseline,"pose delivery");
         check(num("ganInvalid")==0,"bad target commands");
     }
     void exercise(){
         boot();
         if(hasSensor)pose(1);
         run(1550);
-        check(yes("motionSupported")== (hasSensor||to.equals("moyu")),"selected profile");
+        check(yes("motionSupported")== (!to.equals("qiyi")&&(hasSensor||to.equals("moyu"))),"selected profile");
         named();attach();burst(330,hasSensor);
         peripheral.cb.onConnectionStateChange(client,0,0);run(750);
         check(yes("ready")&&num("turns")==330,"lost physical during target disconnect");
@@ -263,6 +281,14 @@ final class RelayFlow {
         check(yes("motionSupported")==to.equals("moyu"),"advertised unsupported pose");
         named();attach();burst(9,false);
         pose(5);run(350);
+        if(to.equals("qiyi")){
+            check(num("poseCount")==0 && !yes("poseWanted") && str("modelTicket").isEmpty() &&
+                    str("alias").startsWith("QY-QYSC-S-"),"QiYi late sample must not change model");
+            app.forwardPose(str("session"),true);app.sensor(str("session"));run(300);
+            burst(40,true);
+            check(orientations==0 && !yes("forwardPose") && !yes("sensorOn"),"QiYi is turns-only");
+            finish();return;
+        }
         check(num("poseCount")>0,"late sample not observed");
         String ticket=str("modelTicket");
         if(to.equals("moyu")){
@@ -317,7 +343,7 @@ final class RelayFlow {
         boolean g4="gen4".equals(profile), i3="i3".equals(profile);
         check(yes("scFour")==g4 && yes("scI3")==i3,"profile changed");
         check(yes("fast")==(!g4&&fast),"wrong speed");
-        check(yes("autoMotion")!=userOff,"forgot pose option");
+        check(yes("autoMotion")==(!userOff || to.equals("qiyi")),"forgot pose option");
         named();attach();
         boolean transmit=(g4||i3||to.equals("moyu"))&&hasSensor&&!userOff;
         burst(180,transmit);
@@ -518,6 +544,10 @@ final class RelayFlow {
         idle.app.onDestroy();Handler.clear();
     }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("controls")){
+            ControlFlow.verify();
+            if(args.length>0)return;
+        }
         if(args.length==0 || args[0].equals("direct")){
             DirectFlow.verify();
             if(args.length>0)return;

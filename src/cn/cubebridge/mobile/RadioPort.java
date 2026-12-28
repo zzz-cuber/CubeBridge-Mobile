@@ -34,6 +34,7 @@ final class RadioPort implements OutputPort {
                 publish(()->owner.onSavedBroadcast(copy));
             }
             public void onQuery(){publish(owner::onQuery);}
+            public void onPower(){publish(owner::onPower);}
             public void onReset(){publish(owner::onReset);}
             public boolean serviceFirst(){return primaryService;}
             public int previousLayouts(){return advertised;}

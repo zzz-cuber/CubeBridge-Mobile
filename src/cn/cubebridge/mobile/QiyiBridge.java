@@ -48,8 +48,6 @@ final class QiyiBridge extends LiveFrames {
     private Cube cube, echoed;
     private long echoedAt;
     private boolean advanced;
-    private int poseSeq;
-    private long poseStart;
 
     QiyiBridge(byte[] id, Cube initial, int battery) {
         this(id, initial, battery, false);
@@ -89,8 +87,6 @@ final class QiyiBridge extends LiveFrames {
 
     void newSession() {
         initialized = false;
-        poseSeq = 0;
-        poseStart = -1;
         forgetHistory();
     }
 
@@ -221,14 +217,8 @@ final class QiyiBridge extends LiveFrames {
         solvedInBatch = false;
     }
 
-    byte[] pose(Attitude sample, long now) {
-        if (!initialized || sample == null) return null;
-        if (poseStart < 0) poseStart = now;
-        long stamp = Math.max(0L, now - poseStart) * 8 / 5;
-        byte[] data = Wire.qySensor(sample.qiyiFrame(poseSeq, stamp, level));
-        poseSeq = (poseSeq + 1) % 100;
-        return data;
-    }
+    // Output-only policy. Incoming QiYi XMD samples can still feed GAN/WCU.
+    @Override byte[] pose(Attitude sample, long now) { return null; }
 
     OutputCodec.Reply command(byte[] packet, long now) {
         OutputCodec.Reply result = new OutputCodec.Reply();

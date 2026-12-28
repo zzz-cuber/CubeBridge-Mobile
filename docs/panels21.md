@@ -1,6 +1,8 @@
 # 简洁版和全面版怎么选
 
-**只需安装一个 [CubeBridge Mobile beta.23 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.23/CubeBridge-Mobile-0.2.0-beta.23.apk)。** 全新安装默认进入简洁版，升级保留上次选择。点顶部的「全面版」或「简洁版」，下次打开会记住选择。偏好只保存在这台设备。
+> 第 24 版转到奇艺 Smart Player Pro 时，只同步面转动。奇艺实物仍可提供姿态。二阶和三阶均可在手机确认复原。[功能说明](controls24.md)
+
+**只需安装一个 [CubeBridge Mobile beta.24 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.24/CubeBridge-Mobile-0.2.0-beta.24.apk)。** 全新安装默认进入简洁版，升级保留上次选择。点顶部的「全面版」或「简洁版」，下次打开会记住选择。偏好只保存在这台设备。
 
 ## 日常连接
 
