@@ -8,6 +8,7 @@ interface OutputPort {
         void onReset();
         void onQuery();
         default void onPower(){}
+        default void onGanFrame(GanBridge.Notification frame){}
         default boolean allowPocketStatus(){return true;}
         // Service-first is a second standard legacy BLE layout. No peer
         // address, private API or change of the live protocol is involved.

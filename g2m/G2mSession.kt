@@ -38,19 +38,13 @@ class G2mSession(context: Context, adapter: BluetoothAdapter, worker: Looper,
             catch (_: RuntimeException) { callback("ERROR","无法启动二阶连接，请检查蓝牙权限后重新搜索。") }
         }
     }
-    fun start(result: ScanResult, advertised: ByteArray?, name: String, gyro: Boolean) = submit {
+    fun start(result: ScanResult, advertised: ByteArray?, name: String) = submit {
         if (forward != null) {
-            forward.setGyro(gyro)
             forward.start(result, advertised, name)
         } else {
             check(name.startsWith("WCU_MY22",true))
-            reverse!!.setGyro(gyro)
-            reverse.start(result, advertised)
+            reverse!!.start(result, advertised)
         }
-    }
-    fun gyro(enabled: Boolean) = submit {
-        forward?.setGyro(enabled)
-        reverse?.setGyro(enabled)
     }
     // RelayService holds the user's confirmation. Check the radio epoch again
     // here: a turn, re-connect or new subscription may be ahead of the UI.
@@ -118,7 +112,7 @@ object G2mPocket {
             val snapshot=G2mReverse.decodeGanState(mirror.snapshot()) ?: error("ED")
             check(p.makeWcuFaceletStatePocket(snapshot,i+1).contentEquals(p.makeWcuFaceletStatePocket(state,i+1)))
         }
-        check(p.parseGanGen4(mirror.fromWcu(p.makeWcuNeutralGyroscope()).single()).quaternion!=null)
+        check(mirror.fromWcu(p.makeWcuNeutralGyroscope()).isEmpty())
         check(mirror.turns==6)
     }
 }

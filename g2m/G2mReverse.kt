@@ -3,9 +3,6 @@
 // by hjleva. GAN 251 UI packet reference: gan2x2ui (see THIRD_PARTY_NOTICES.md).
 package com.example.cubebridge
 
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * One MY22 -> GAN 251 UI bridge. The BLE owner serializes calls and uses
@@ -16,13 +13,9 @@ class G2mReverse {
         private set
     var needsState = false
         private set
-    var gyro = true
-        private set
     var battery = -1
         private set
     var turns = 0
-        private set
-    var poses = 0
         private set
     var lastMove = ""
         private set
@@ -44,17 +37,12 @@ class G2mReverse {
     private var calibration: IntArray? = null
 
     /** Call again for the same device after reconnect. Keep the virtual timeline. */
-    fun start(gyro: Boolean = true): List<ByteArray> {
+    fun start(): List<ByteArray> {
         ready = false
         physical = -1
         deferred = null
         historySize = 0
-        return listOf(command(0xa1), requestState(), powerRequest(), setGyro(gyro))
-    }
-
-    fun setGyro(enabled: Boolean): ByteArray {
-        gyro = enabled
-        return command(0xac, 0, if (enabled) 1 else 0)
+        return listOf(command(0xa1), requestState(), powerRequest())
     }
 
     fun powerRequest() = command(0xa4)
@@ -76,11 +64,6 @@ class G2mReverse {
                 listOf(power())
             }
             0xa5 -> moves(raw)
-            0xab -> {
-                val sample = attitude(raw) ?: return emptyList()
-                poses++
-                if (ready && gyro) listOf(sample) else emptyList()
-            }
             else -> emptyList()
         }
     }
@@ -202,27 +185,6 @@ class G2mReverse {
             out.add(move.seal())
         }
         return out
-    }
-
-    /** Inverse of BridgeProtocol.makeWcuGyroscope. The two axis transforms
-     * in that routine compose to wire order w,x,y,z. No velocity is invented. */
-    private fun attitude(raw: ByteArray): ByteArray? {
-        val q = DoubleArray(4) { i ->
-            val p = 1 + 4 * i
-            val value = raw.octet(p) or (raw.octet(p + 1) shl 8) or
-                (raw.octet(p + 2) shl 16) or (raw.octet(p + 3) shl 24)
-            value / 1073741824.0
-        }
-        val norm = sqrt(q.sumOf { it * it })
-        if (norm !in 0.85..1.15) return null
-        val out = command(0xec, 10)
-        for (i in q.indices) {
-            val magnitude = (abs(q[i]) * 32767.0 / norm).roundToInt().coerceAtMost(32767)
-            val word = if (q[i] < 0 && magnitude != 0) magnitude or 0x8000 else magnitude
-            out[2 + i * 2] = (word ushr 8).toByte()
-            out[3 + i * 2] = word.toByte()
-        }
-        return out.seal()
     }
 
     private fun decodeCorners(colors: CharArray): IntArray? {

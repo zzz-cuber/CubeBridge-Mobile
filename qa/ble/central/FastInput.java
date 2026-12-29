@@ -98,8 +98,7 @@ final class FastInput extends FakeGatt {
 
     private int poses;
     @Override public void onPose(Attitude pose){
-        ck(pose!=null && moves==poses+1,"deliver the turn before a simultaneous pose");
-        ++poses;
+        throw new AssertionError("live input must ignore orientation");
     }
     private void mixed(int sdk){
         gan3Start(sdk,true,4);
@@ -109,14 +108,14 @@ final class FastInput extends FakeGatt {
         g.notify(record4(0xed,seed));
         for(int i=1;i<=512;++i){
             byte[] raw=new byte[24]; int time=i*55;
-            // Reverse record order on alternate packets; delivery stays turn-first.
+            // Reverse record order on alternate packets; keep the turn and drop the sample.
             int p=(i%2==0)?0:10, a=(i%2==0)?9:0;
             raw[p]=1;raw[p+1]=7;raw[p+2]=(byte)time;raw[p+3]=(byte)(time>>>8);
             raw[p+6]=(byte)i;raw[p+7]=(byte)(i>>>8);raw[p+8]=(byte)(32+((i%2)<<6));
             raw[a]=(byte)0xec;raw[a+1]=8;raw[a+2]=0x7f;raw[a+3]=(byte)0xff;
             int crc=Wire.ccitt(raw,0,22);raw[22]=(byte)crc;raw[23]=(byte)(crc>>>8);
             g.notify(Wire.gan(id,false).encrypt(raw));Handler.tick(55);
-            ck(moves==i && poses==i && states==1 && !g.closed,"mixed gen4 "+i);
+            ck(moves==i && poses==0 && states==1 && !g.closed,"mixed gen4 "+i);
         }
         ck(reconnects==0 && displayed.solved(),"mixed stream wraps without drift");
         input.stop();
@@ -124,14 +123,10 @@ final class FastInput extends FakeGatt {
     private void priority(int sdk,boolean allow){
         setup(sdk,"moyu",3);
         g.denyPriority=!allow;
-        ck(!input.gyro(false,true) && input.gyro(true,true),"optional MY3 startup sensor");
-        byte[] ac=new byte[20];ac[0]=(byte)0xac;ac[2]=1;
-        ck(Arrays.equals(Wire.moyu(id).encrypt(ac),g.active),"only AC for gyro");
-        if(allow)g.done();else{
-            g.active=null;g.cb.onCharacteristicWrite(g,g.service.wr,133);
-            ck(events.contains("SENSOR_DECLINED"),"optional AC failure");
-        }
-        ck(!input.gyro(true,true),"no duplicate probes before the first turn");
+        ck(g.active==null,"no optional AC sensor command on startup");
+        byte[] ab=new byte[20];ab[0]=(byte)0xab;ab[4]=0x40;
+        for(int i=0;i<300;i++)g.notify(Wire.moyu(id).encrypt(ab));
+        ck(poses==0 && moves==0 && g.active==null,"ignore MY3 sensors");
         for(int i=0;i<42;i++){
             g.notify(peripheral.move(1,i%2==0?0:2,i*60L).get(0));
             Handler.tick(60);
@@ -139,8 +134,7 @@ final class FastInput extends FakeGatt {
         }
         for(int i=0;i<30;i++){Handler.tick(100);while(g.active!=null)answer();}
         ck(g.balanced==(allow?1:0) && displayed.solved() && states==1 && reconnects==0,"release after idle");
-        ck(!input.gyro(true,true) && input.gyro(false),"manual only after turns");
-        g.done();input.stop();
+        ck(g.active==null,"no AC after turns");input.stop();
     }
     private void qiyiRecover(int sdk){
         setup(sdk,"qiyi",3);

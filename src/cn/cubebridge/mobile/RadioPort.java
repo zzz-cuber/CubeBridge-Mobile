@@ -35,6 +35,7 @@ final class RadioPort implements OutputPort {
             }
             public void onQuery(){publish(owner::onQuery);}
             public void onPower(){publish(owner::onPower);}
+            public void onGanFrame(GanBridge.Notification frame){publish(()->owner.onGanFrame(frame));}
             public void onReset(){publish(owner::onReset);}
             public boolean serviceFirst(){return primaryService;}
             public int previousLayouts(){return advertised;}
@@ -85,18 +86,7 @@ final class RadioPort implements OutputPort {
         byte[] copy=address.clone();
         send(()->target.setBroadcastIdentity(ticket,copy,remember));
     }
-    private final java.util.concurrent.atomic.AtomicLong sampleNumber=new java.util.concurrent.atomic.AtomicLong();
-    public void sourceMotion(boolean enabled){send(()->target.sourceMotion(enabled));}
-    public void pose(Attitude value){pose(value,0);}
-    public void pose(Attitude value,long queuedMs){
-        final long ticket=sampleNumber.incrementAndGet();
-        final long entered=System.nanoTime();
-        send(()->{
-            if(value!=null && sampleNumber.get()!=ticket)return;
-            long age=queuedMs+Math.max(0,(System.nanoTime()-entered)/1000000);
-            target.pose(value,age);
-        });
-    }
+    public void pose(Attitude ignored){}
     public void move(int face,int turn,long ms){send(()->target.move(face,turn,ms));}
     public void state(Cube value,int battery){
         Cube snapshot=value.copy();

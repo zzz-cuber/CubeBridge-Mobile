@@ -37,8 +37,7 @@ object ReverseTests {
     private fun handshake() {
         val r = G2mReverse()
         val init = r.start()
-        check(init.map { it.u(0) } == listOf(0xa1, 0xa3, 0xa4, 0xac))
-        check(init.last().contentEquals(command(0xac, 0, 1)))
+        check(init.map { it.u(0) } == listOf(0xa1, 0xa3, 0xa4))
         val state = command(0xdd, 4, 0, 0xed)
         val power = command(0xdd, 4, 0, 0xef)
         check(!r.ready && r.fromGan(state).isEmpty() && r.fromGan(power).isEmpty())
@@ -91,20 +90,11 @@ object ReverseTests {
         val rand = Random(251)
         repeat(200) {
             val values = DoubleArray(4) { rand.nextDouble(-1.0, 1.0) }
-            val norm = sqrt(values.sumOf { it * it })
             val sample = BridgeProtocol.GanQuaternion(values[0], values[1], values[2], values[3])
-            val frame = r.fromWcu(g.makeWcuGyroscope(sample)).single()
-            frame.checkRecord(0xec)
-            check(frame.u(1) == 10 && frame.word(10) == 0)
-            val q = checkNotNull(g.parseGanGen4(frame).quaternion)
-            val actual = doubleArrayOf(q.x, q.y, q.z, q.w)
-            for (i in actual.indices) check(abs(actual[i] - values[i] / norm) < 0.00005)
+            check(r.fromWcu(g.makeWcuGyroscope(sample)).isEmpty())
         }
-        check(r.fromWcu(command(0xab)).isEmpty() && r.poses == 200)
-        check(r.setGyro(false).contentEquals(command(0xac)))
-        check(r.fromWcu(g.makeWcuNeutralGyroscope()).isEmpty() && r.poses == 201)
-        r.setGyro(true)
-        check(r.fromWcu(g.makeWcuNeutralGyroscope()).single().u(2) == 127)
+        check(r.fromWcu(command(0xab)).isEmpty())
+        check(r.fromWcu(g.makeWcuNeutralGyroscope()).isEmpty())
         check(r.turns == 0 && r.snapshot().contentEquals(before))
     }
 
@@ -187,8 +177,8 @@ object ReverseTests {
             check(r.fromWcu(g.makeWcuFaceletStatePocket(actual, 24 + n)).single().contentEquals(latest))
             val baseline = r.reset()
             check(r.facelets == solved.corners())
-            r.start(false)
-            check(!r.ready && !r.gyro)
+            r.start()
+            check(!r.ready)
             val restored = r.fromWcu(g.makeWcuFaceletStatePocket(actual, 24 + n)).single()
             check(restored.contentEquals(baseline) && r.facelets == solved.corners())
         }
@@ -200,6 +190,6 @@ object ReverseTests {
         motion()
         highRate()
         gapsAndReconnect()
-        println("G2M reverse OK: MY22 to GAN 251, 600 turns at simulated 20 TPS, 200 poses, ED/D1/EF, gaps, calibration and reconnect")
+        println("G2M reverse OK: MY22 to GAN 251, 600 turns at simulated 20 TPS, 200 poses discarded, ED/D1/EF, gaps, calibration and reconnect")
     }
 }

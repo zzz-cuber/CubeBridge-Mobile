@@ -44,6 +44,14 @@ function Get-BridgeKotlinDependencies {
     (Resolve-Path -LiteralPath $file).Path
   }
 }
+# One release version must appear in the APK name, embedded help and diagnostics.
+[xml]$manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'AndroidManifest.xml') -Encoding UTF8 -Raw
+$releaseName=$manifest.manifest.GetAttribute('versionName','http://schemas.android.com/apk/res/android')
+if($releaseName -notmatch '^[0-9]+[.][0-9]+[.][0-9]+(-[a-z]+[.][0-9]+)?$'){throw 'Unexpected Android version name'}
+foreach($part in 'src/cn/cubebridge/mobile/RelayService.java','src/cn/cubebridge/mobile/screen/NativePanel.java','assets/index.html','THIRD_PARTY_NOTICES.md'){
+  $body=Get-Content -LiteralPath (Join-Path $PSScriptRoot $part) -Encoding UTF8 -Raw
+  if(!$body.Contains($releaseName)){throw "Missing $releaseName in $part"}
+}
 $kc=@(Get-BridgeKotlinDependencies)
 $std=$kc | Where-Object {$_ -like '*kotlin-stdlib-2.0.21.jar'}
 $annotations=$kc | Where-Object {$_ -like '*annotations-13.0.jar'}
@@ -56,7 +64,7 @@ foreach($d in $work,"$work\classes","$work\dex","$work\gen","$work\cases",$KeyDi
   $null=New-Item -ItemType Directory -Force -Path $d
 }
 $sign=Join-Path $KeyDir 'mobile.p12'
-$target=Join-Path $dest 'CubeBridge-Mobile-0.2.0-beta.24.apk'
+$target=Join-Path $dest ("CubeBridge-Mobile-"+$releaseName+".apk")
 Push-Location $PSScriptRoot
 try {
   Invoke-BridgeTool "$BuildTools\aapt2.exe" @('compile','--dir','res','-o',"$work\res.zip")

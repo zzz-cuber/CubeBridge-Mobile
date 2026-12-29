@@ -1,5 +1,7 @@
 # CubeBridge Mobile · 姿态协议与验证
 
+> **历史资料**。以下内容用于查阅旧版和离线编解码记录。beta.26 暂停所有实时姿态转发，不再依据传感器选择广播型号。当前操作见[面转核对](gan26.md)。
+
 z的三次方 · 0.2.0-beta.24 · 构建 27 · 2026-12-28
 
 在顶部选「全面版」可查看姿态帧数和型号选项。两种界面沿用相同的姿态处理。
@@ -52,8 +54,8 @@ GAN 251 UI 转 WCU CUBE 在图案应答完成并等待 250 毫秒后发送姿态
 
 开发者可在解压后的 CubeBridgeMobile 目录运行以下命令。先准备对应的 [上游 ZIP](https://github.com/poliva/smartcube-web-bluetooth/archive/2077416d6c828ec926dee424cf1bbfe4c0f25a47.zip)，替换示例路径。发行包不含上游录制或测试设备的地址清单。
 
-    .\qa\gyro\run.ps1 -Zip 'D:\path\smartcube-web-bluetooth.zip' -JdkBin 'D:\path\jdk\bin'
-    .\qa\ble\run.ps1 -JdkBin 'D:\path\jdk\bin'
+    .\qa\gyro\run.ps1 -Zip '.\dependencies\smartcube-web-bluetooth.zip' -JdkBin '.\dependencies\jdk\bin'
+    .\qa\ble\run.ps1 -JdkBin '.\dependencies\jdk\bin'
 
 BLE 模拟覆盖 Android API 26、33、35，包括连续面转动、姿态流、系统拒收、回调报错、通知超时和蓝牙服务异常。尚无本版实体魔方经手机到原厂 App 的端到端验证。反馈只需型号、版本、现象和连接摘要，请遮挡个人信息。
 

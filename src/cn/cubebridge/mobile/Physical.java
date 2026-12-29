@@ -307,21 +307,6 @@ final class Physical {
         return true;
     }
 
-    // Optional MY3 stream, never a reset. Auto only before the first turn.
-    boolean gyro(boolean enable) {return gyro(enable,false);}
-    boolean gyro(boolean enable,boolean startup) {
-        Session s=current;
-        if(!"moyu".equals(brand) || order!=3 || s==null || !s.running() || s.recovering ||
-           s.codec.verifying() || s.codec.missing() || s.codec.waitingForTurn() || s.resetPacket!=null ||
-           s.active!=null || !s.queue.isEmpty())return false;
-        if(startup ? (!enable || s.turned || s.probed || now()-s.runningSince>1600) : !stable())return false;
-        byte[] request=s.codec.requestGyro(enable);
-        if(request==null)return false;
-        s.probed=true;s.sensorLate=false;
-        s.gyroRequest=request;
-        s.guarded(()->{s.enqueue(request);s.pump();});
-        return current==s && s.gyroRequest!=null;
-    }
     boolean stable() {
         Session s=current;
         return s!=null && s.running() && !s.recovering && !s.codec.verifying() && !s.codec.missing()
@@ -506,8 +491,7 @@ final class Physical {
             pump();
         }
 
-        private byte[] gyroRequest;
-        private boolean turned,probed,boost,sensorLate;
+        private boolean boost;
         private int recentTurns;
         private long burstStart,nextBoost;
         private void priority(boolean active){
@@ -524,7 +508,6 @@ final class Physical {
             }
         }
         private void observeTurn(long t){
-            turned=true;
             if(recentTurns==0 || t-burstStart>=500){burstStart=t;recentTurns=0;}
             // Ask for lower central latency only for sustained movement.
             // No GATT writes or reconnections on devices declining the hint.
@@ -575,7 +558,6 @@ final class Physical {
             }
             if (!ok) {
                 if(active==optional)declined();
-                else if(active==gyroRequest) {active=gyroRequest=null;listener.onEvent("SENSOR_DECLINED");pump();}
                 else fail("WRITE_FAILED");
             }
         }
@@ -585,12 +567,6 @@ final class Physical {
             if(active==optional){
                 if(status!=BluetoothGatt.GATT_SUCCESS){guarded(this::declined);return;}
                 optional=null;
-            }
-            if (active==gyroRequest) {
-                active=gyroRequest=null;
-                if(status!=BluetoothGatt.GATT_SUCCESS)listener.onEvent("SENSOR_DECLINED");
-                else listener.onEvent("SENSOR_REQUEST_SENT");
-                guarded(this::pump);return;
             }
             if (status != BluetoothGatt.GATT_SUCCESS) { fail("WRITE_FAILED"); return; }
             if (active == resetPacket) {
@@ -686,7 +662,7 @@ final class Physical {
             if (batch.recheck) {
                 rechecking=endCheck=true;
                 listener.onEvent("SNAPSHOT_RECHECK");
-                // A Gen4 packet may also contain a valid turn or pose.
+                // A Gen4 packet may also contain a valid turn.
             }
             guarded(() -> {
                 if(batch.hardware!=null || batch.gyroFlag!=-1)listener.onHardware(batch.hardware,batch.gyroFlag);
@@ -725,10 +701,6 @@ final class Physical {
                     endCheck=true;
                     listener.onMove(move.face,move.turn,move.timeMs);
                 }
-                // A modern GAN notification may hold both movement and pose.
-                // Deliver every move first; only the newest valid pose is useful.
-                if(batch.pose!=null && current==this && !recovering && !codec.verifying() &&
-                        !codec.missing())listener.onPose(batch.pose);
                 if (!codec.missing()) historyAnchor = -1;
                 else if (running() && historyAnchor != codec.anchor()) recover();
             });
@@ -768,12 +740,8 @@ final class Physical {
             } else if (active != null && time >= writeDeadline) {
                 // A background probe with a lost callback must not tear down
                 // an otherwise healthy notification stream or overlap writes.
-                if((active!=optional && active!=gyroRequest) || codec.missing() ||
+                if(active!=optional || codec.missing() ||
                     recovering || !queue.isEmpty())fail("WRITE_TIMEOUT");
-                else if(active==gyroRequest && !sensorLate){
-                    sensorLate=true;
-                    listener.onEvent("SENSOR_LATE");
-                }
             } else if (recovering) {
                 if (time>=resyncUntil) fail("RESYNC_TIMEOUT");
                 else readBaseline();

@@ -75,7 +75,7 @@ async function run(){
   assert.equal(await loc('order3').getAttribute('aria-pressed'),'true');
   for(const id of ['scMode','motionChoice','speedChoice','aliasCard','variant','twoLogs','savedOptions','performancePanel','healthRow'])
    assert(!await shown(id),id);
-  assert.match(await loc('how').innerText(),/只装中转端.*魔方星球/);
+  assert.match(await loc('how').innerText(),/两台已有设备.*无需开发板/);
   await snap('simple-home');
   assert(await shown('buddySetup')&&!await shown('buddyStatus')&&!await shown('forgetGan'));
   await tap('buddySetup',['buddySetup','']);
@@ -119,14 +119,14 @@ async function run(){
   await tap('fullPanel',null);
   // Load using the same native-injected preference, then return to the default layout.
   await load('full');
-  assert(await shown('motionChoice')&&await shown('speedChoice'));
+  assert(!await shown('motionChoice')&&await shown('speedChoice'));
   assert.equal(await loc('fullPanel').getAttribute('aria-pressed'),'true');
   await change('simple');
   await paint({scAuto:false,scFour:true,autoMotion:false});
-  assert.match(await loc('optionsText').innerText(),/i4.*陀螺仪已关/);
+  assert.match(await loc('optionsText').innerText(),/i4/);
   await tap('savedOptions',['panel','full']);
   assert.equal(await loc('scCompat').getAttribute('aria-pressed'),'true');
-  assert.equal(await loc('motionSwitch').getAttribute('aria-checked'),'false');
+  assert.equal(await loc('motionSwitch').count(),0);
   await change('simple');
   for(const [s,expected] of [[{brand:'gan',app:'moyu',profile:'A'},'方案 A'],
         [{brand:'gan',app:'qiyi',qyHistory:true},'历史步骤'],[{fast:false},'标准模式']]){
@@ -193,6 +193,18 @@ async function run(){
   await tap('ganAddress',['ganAddress','9-1']);
   await paint({...broadcast,ganBound:true});assert(!await shown('ganAddress'));
   assert.match(await loc('nameHint').innerText(),/复查/);
+  const opening={...invalid,ganInvalid:2,ganIssue:true,ganOpenTitle:'首步回执前有写入未识别',
+    ganOpenCounts:'有效指令 0 · 图案查询 0 次\n未识别 2 条（首步回执前 2 条）',
+    ganOpenHelp:'请先保存摘要。若练习页不跟转，停手后换方式直连一次，再用魔方星球重连。',
+    directTicket:'open-2',fourPhase:'idle',fourKey:'9-8',canMini:true};
+  await paint(opening);
+  assert(await shown('ganOpening')&&await shown('ganOpenReport')&&!await shown('syncGan'));
+  assert.match(await loc('ganOpenCounts').innerText(),/首步回执前 2 条/);
+  assert(await p.evaluate(()=>document.getElementById('ganOpening').getBoundingClientRect().bottom<=document.getElementById('oneTools').getBoundingClientRect().top+1));
+  await snap('gan-opening');await tap('ganOpenReport',['report','']);
+  await tap('retryDirect',['retryDirect','open-2']);await tap('rescueGan',['rescueGan','9-3-1']);
+  await paint({...opening,ganCommands:1,ganIssue:false,exchange:true,directTicket:'',rescueTicket:''});
+  assert(!await shown('ganOpening')&&!await shown('retryDirect')&&!await shown('rescueGan')&&await shown('syncGan'));
   await paint(invalid);
   assert(await shown('rescueGan')&&!await shown('syncGan'));
   await change('full');await change('simple');
@@ -229,8 +241,65 @@ async function run(){
   assert(await shown('restartWcu'));await tap('restartWcu',['restartWcu','9-1-3']);
   await paint({...live,solo:true,stage:'OFF',checked:24});
   assert(await shown('loop')&&!await shown('out')&&!await shown('aliasCard'));
+  const nameless={...broadcast,brand:'gan',app:'moyu',alias:'WCU_MY32_1122',selected:{name:'GANi4_1234',tail:'1234'},protocol:'GAN Gen4',namedAdv:false,match:false,ganTicket:''};
+  await paint(nameless);
+  assert.match(await loc('advLabel').innerText(),/建议名.*未带名称/);
+  assert(await shown('tempName'));await snap('steps-unnamed');
+  await paint({...nameless,match:true,namedAdv:true});
+  assert.match(await loc('advLabel').innerText(),/广播已带名称/);
+  assert(!await shown('tempName'));
+  const session3={...live,solo:true,stage:'OFF',checked:24,canMini:true};
+  const four={...live,turns:0,submitted:0,linkMoves:0,moves:[],canMini:true,fourKey:'9-10',fourPhase:'idle',fourCount:0,
+    fourHint:'先在原版 App 打开练习，核对起始图案。白顶绿前，慢拧四步。'};
+  const moving={...four,turns:2,submitted:2,linkMoves:2,moves:['R','U'],solved:false,
+    faces:'UUUUUUFFFUBBRRRRRRRRRFFDFFDDDBDDBDDBFFDLLLLLLLLLUBBUBB',fourKey:'9-13',fourPhase:'move',fourCount:2,fourHint:'现在拧 U′，等下一步提示。'};
+  const ask={...four,turns:4,submitted:4,linkMoves:4,moves:['R','U','U′','R′'],fourKey:'9-19',fourPhase:'ask',fourCount:4,
+    fourHint:'手机已收到四次发送回调。原版练习页是否每步都跟转，并回到起始图案？'};
+  for(const [width,height] of [[320,568],[360,720],[393,850]]){
+   await p.setViewportSize({width,height});
+   await paint(session3);
+   assert(await shown('oneTools')&&!await shown('stepsBegin')&&await shown('mini'));
+   await tap('mini',['mini','9']);
+   await paint(four);
+   assert(await shown('stepsBegin')&&await shown('mini')&&!await shown('fourTest'));
+   for(const name of ['mini','stepsBegin']){
+     const box=await loc(name).boundingBox();
+     assert(box.x>=0 && box.x+box.width<=width+0.1 && box.height>=40,name);
+     await tap(name,[name,name==='mini'?'9':'9-10']);
+   }
+   await paint(moving);
+   assert(await shown('fourTest')&&await shown('stepsStop')&&!await shown('stepsYes'));
+   assert.equal(await loc('fourStrip').locator('.ok').count(),2);
+   assert.equal(await loc('fourStrip').locator('.now').textContent(),'U′');
+   await tap('stepsStop',['stepsStop','9-13']);
+   await paint(ask);
+   assert(await shown('stepsYes')&&await shown('stepsNo')&&!await shown('stepsBegin'));
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+   await snap('steps-'+width);
+   await tap('stepsNo',['stepsNo','9-19']);
+  }
+  await p.setViewportSize({width:390,height:844});
+  await paint(moving);await snap('steps-move');
+  await paint({...moving,fourPhase:'sent'});assert.equal(await loc('fourStrip').locator('.hold').count(),1);
+  await paint(ask);await snap('steps-ask');await tap('stepsYes',['stepsYes','9-19']);
+  for(const fourPhase of ['retry','match','miss']){
+   await paint({...(fourPhase==='retry'?moving:ask),fourPhase,fourKey:'9-20',fourHint:'上一步还没有发送回调。请跟着提示慢拧，一次只转一面。'});
+   assert(await shown('stepsBegin')&&!await shown('askSteps')&&!await shown('stepsStop'));
+   if(fourPhase==='retry')await snap('steps-retry');
+   await tap('stepsBegin',['stepsBegin','9-20']);
+  }
+  await paint({...g2mlive,canMini:true,fourKey:'10-1',fourPhase:'idle'});
+  await tap('mini',['mini','10']);await tap('stepsBegin',['stepsBegin','10-1']);
+  for(const prevent of [{approval:true},{writing:true},{recovering:true},{ready:false},{solo:true},{stage:'CONNECTED'},{fourKey:''}]){
+   await paint({...ask,...prevent});
+   assert(!await shown('stepsBegin')&&!await shown('stepsYes')&&!await shown('stepsNo'));
+   if(prevent.approval||prevent.writing||prevent.recovering||prevent.ready===false)assert(!await shown('mini'));
+   await p.evaluate(()=>{for(const id of ['stepsBegin','stepsYes','stepsStop','stepsNo'])document.getElementById(id).click()});
+   assert.deepEqual(await p.evaluate(()=>actions.splice(0)),[]);
+  }
+  await paint(idle);await tap('viewSimple',['viewSimple','']);
   await paint(g2m);await snap('simple-g2m');
-  assert(await shown('gyroSwitch')&&await shown('twoCredits')&&!await shown('assistGan'));
+  assert(!await shown('gyroSwitch')&&await shown('twoCredits')&&!await shown('assistGan'));
   await tap('start',['start','']);
   await paint(g2mlive);
   assert(await shown('sync'));
@@ -243,11 +312,24 @@ async function run(){
   await change('full');assert(await shown('twoLogs'));
   await change('simple');assert(!await shown('twoLogs'));
   assert.match(await loc('twoCredits').innerText(),/hjleva/);
-  await tap('gyroSwitch',['g2mOff','10']);
-  await paint({...g2mlive,g2mGyro:false});await tap('gyroSwitch',['g2mOn','10']);
+  assert.equal(await loc('gyroSwitch').count(),0);
   await paint({...g2m,brand:'moyu',app:'gan'});assert(await shown('unverified'));
   await paint({...live,poseOnline:true,poseCount:8,forwardPose:true,motionSupported:true});
-  assert(await shown('motion')&&await shown('poseOff'));
+  assert(!await shown('motion')&&!await shown('poseOff'));
+  const checked={...live,brand:'moyu',selected:{name:'WCU_MY32_2713',tail:'2713'},protocol:'魔域 MY3',
+    ganPort:'iCarry · 28BE4CB6',ganTurns:24,ganPictures:1,ganLevels:2,ganPoses:0,
+    ganLast:'上一步 R′ · 步号 24 · 最近发送电量 81%',ganTrace:'本次订阅的手机发送回执。已收到图案查询。请在练习页核对。'};
+  await paint(checked);
+  assert(await shown('ganCheck'));
+  assert.deepEqual(await p.locator('.ganCounts b').allTextContents(),['24','1','2','0']);
+  assert.match(await loc('ganLast').innerText(),/R′.*81%/);
+  await snap('gan-frames');
+  await paint({...checked,ganBound:false,rescueTicket:'review-12',fourPhase:'miss',fourKey:'8',fourCount:4,
+     fourHint:'你反馈原版没有跟转。先检查所选设备和图案，再看下方连接提示。',ganTrace:'四步未跟转。请先保存摘要，停手后点「重开并核对广播」。'});
+  assert(await shown('rescueGan'));
+  await snap('gan-review');
+  await tap('rescueGan',['rescueGan','review-12']);
+  await paint({...checked,stage:'ADVERTISING'});assert(!await shown('ganCheck'));
   await paint({...live,recovering:true});assert(await shown('phase')&&!await shown('syncGan'));
   await tap('report',['report','']);await tap('stop',['stop','']);
 
@@ -327,7 +409,7 @@ async function run(){
   assert.deepEqual(issues,[]);
   if(output)fs.writeFileSync(path.join(output,'panels.json'),JSON.stringify(measures,null,2));
   console.log('Panel modes PASS: '+(fixtures.length*widths.length*2)+' layouts across '+widths.length+' viewports, '+large+' larger-font cases, '+
-   'saved view injection, search, approval, sync, GAN broadcast and recovery, timing warning, G2M, solo, '+
+   'saved view injection, search, approval, sync, GAN broadcast and recovery, timing warning, G2M, solo, picture in picture, native fallback and four-turn checks, '+
    '640 live updates and 128 panel changes with no relay actions, zero network calls.');
  }finally{await browser.close()}
 }

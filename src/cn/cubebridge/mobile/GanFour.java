@@ -63,6 +63,10 @@ final class GanFour extends LiveFrames {
         return new GanFour(address, cube, level);
     }
 
+    GanBridge.Notification inspectOutput(byte[] ownPacket) {
+        return GanBridge.inspect(wire.decrypt(ownPacket),true);
+    }
+
     void newSession() {
         ready = false;
         forgetHistory();

@@ -295,6 +295,43 @@ public class GattSimulation implements OutputPort.Listener {
        Build.VERSION.SDK_INT+" 20 TPS x 600 + reconnect passed");
    stop();
  }
+ void carryIdle(){
+   setup("gan","B",true);link();subscribe();
+   InputCodec receiver=new InputCodec("gan",2,id,false);
+   for(byte[] op:receiver.begin())write(op);
+   elapse(1400);
+   Cube state=new Cube();
+   for(byte[] packet:s.packets)receiver.feed(packet);
+   chk(receiver.ready(),"iCarry idle baseline");
+   int base=s.packets.size();
+   // Simulate a quiet one-second drill with loss of the very last notification.
+   for(int i=0;i<3;i++){
+     v.move(i,0,SystemClock.elapsedRealtime());state.move(i,0);
+     elapse(1000);
+     chk(s.packets.size()==base+i+1 && num("GAN_SETTLE")==0,"no state between slow turns");
+     if(i<2)chk(receiver.feed(s.packets.get(base+i)).moves.size()==1,"prior turn received");
+   }
+   elapse(1499);chk(s.packets.size()==base+3,"no early idle state");
+   elapse(100);
+   chk(s.packets.size()==base+4 && num("GAN_SETTLE")==1,"one state after 2.5 seconds");
+   // Read the supplied pattern independently of any turn replay.
+   InputCodec fresh=new InputCodec("gan",2,id,false);
+   InputCodec.Batch recovered=fresh.feed(s.packets.get(base+3));
+   chk(recovered.moves.isEmpty() && recovered.state!=null &&
+       recovered.state.facelets().equals(state.facelets()),"rest state covers missing last move");
+   elapse(5500);chk(s.packets.size()==base+4 && num("MOVE_TX")==3,"no repeat while idle");
+   // Replying to a query replaces the trailing state, never the turn.
+   v.move(0,2,SystemClock.elapsedRealtime());elapse(700);
+   write(receiver.stateRequest());elapse(3000);
+   chk(num("GAN_SETTLE")==1 && s.packets.size()==base+6,"query replaces pending idle copy");
+   // Hold an older state in flight and enqueue a newer move behind it.
+   write(receiver.stateRequest());chk(s.pending,"older state pending");
+   v.move(2,2,SystemClock.elapsedRealtime());run();ack();elapse(2770);
+   chk(num("GAN_SETTLE")==2 && num("MOVE_TX")==5,"older callback must not cancel newer recovery");
+   v.move(1,2,SystemClock.elapsedRealtime());elapse(150);unsubscribe();
+   int at=s.packets.size();elapse(3300);chk(s.packets.size()==at,"cancel idle state after unsubscribe");
+   stop();
+ }
  void gan(){
    setup("gan","B",true);link();drop();chk(num("PEER_UP")==1&&num("PEER_DOWN")==1,"pre-CCCD timeout visible");link();
    byte[] testId=Wire.mac("C0:00:00:01:02:03");
@@ -333,14 +370,17 @@ public class GattSimulation implements OutputPort.Listener {
        chk(turns==1&&seen.facelets().equals(actual.facelets()),"one decoded move and matching state");
      }
    }
-   app.stateRequest();elapse(800);
+   // A silent interval after a solve must not inject periodic snapshots.
+   elapse(900);
+   chk(s.packets.size()==next && num("GAN_SETTLE")==0,"iCarry idle without extra traffic");
+   write(app.stateRequest());elapse(250);
    chk(s.packets.size()>next,"resting snapshot present");
    boolean matched=false;
    while(next<s.packets.size()){
      InputCodec.Batch b=app.feed(s.packets.get(next++));chk(!b.mismatch&&b.moves.isEmpty(),"no extra moves while idle");
      if(b.state!=null)matched=b.state.facelets().equals(actual.facelets());
    }
-   chk(matched,"latest snapshot after burst");checkPace();chk(num("MOVE_TX")==73 && num("GAN_SETTLE")==1,"distinct move counters");
+   chk(matched,"latest snapshot on request");checkPace();chk(num("MOVE_TX")==73 && num("GAN_SETTLE")==0,"distinct move counters");
    System.out.println("MoYu -> GAN API "+Build.VERSION.SDK_INT+" OK 73 moves total="+s.packets.size()+" callbacks="+num("TX"));
    v.move(1,1,12345);elapse(75);unsubscribe();int before=s.packets.size();elapse(2000);
    chk(before==s.packets.size(),"no delayed snapshot after unsubscribe");
@@ -716,11 +756,13 @@ public class GattSimulation implements OutputPort.Listener {
    byte[] d=new byte[20];d[0]=(byte)0xab;d[4]=0x40;
    s.throwOnNotify=throwsError;
    v.pose(Attitude.moyu(d));run();
+   chk(!s.pending && !s.closed,"sensor cannot enter notify");
+   v.move(1,0,40);run();
    if(throwsError)chk(s.closed && phase.equals("ERROR") && num("SERVER_ERROR")==1,"notify exception confined to output");
    else{
-      chk(s.pending,"pose in flight");v.move(1,0,40);run();
+     chk(s.pending,"turn in flight");v.move(1,2,80);run();
       Handler.run("moyu".equals(dest)?6001:2501);
-      chk(s.cancel && num("POSE_TIMEOUT")==1 && num("MOVE_TX")==0,"timeout never acknowledges a queued turn");
+     chk(s.cancel && num("TX_TIMEOUT")==1 && num("MOVE_TX")==0,"timeout never acknowledges a queued turn");
    }
    stop();
  }
@@ -733,38 +775,15 @@ public class GattSimulation implements OutputPort.Listener {
    Attitude pose=Attitude.moyu(d);
    chk(pose!=null && !s.pending,"ready");
    int initial=s.packets.size();
-   if(dest.equals("qiyi")){
-      if(busy)s.throwOnNotify=true;
-      for(int i=0;i<50;i++)v.pose(pose);
-      elapse(200);
-      chk(!s.pending && !s.closed && num("POSE_TX")==0 && num("POSE_BACKOFF")==0,"no QiYi orientation");
-      s.throwOnNotify=false;
-      v.move(1,0,40);v.move(1,2,90);elapse(800);
-      chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")==0,"QiYi turns unaffected");
-      stop();return;
-   }
-   if(busy)s.retries=1;
-   v.pose(pose);run();
-   if(busy)chk(!s.pending && num("POSE_BACKOFF")==1 && !s.cancel,"refused pose dropped");
-   else{
-      chk(s.pending && s.packets.size()==initial+1,"pose sent");
-      byte[] raw=s.packets.get(initial);
-      Attitude observed="qiyi".equals(dest)?Attitude.qiyi(Wire.qyInput(raw)):
-           "gan".equals(dest)?Attitude.gan(Wire.gan(id,false).decrypt(raw),4):
-             Attitude.moyu(Wire.moyu(id).decrypt(raw));
-      chk(observed!=null && observed.w==1,"re-read attitude at destination");
-   }
+   if(busy)s.throwOnNotify=true;
+   v.sourceMotion(true);
    for(int i=0;i<50;i++)v.pose(pose);
-   v.move(1,0,40);run();flush();elapse(200);
-   chk(!s.cancel && num("MOVE_TX")==1 && num("POSE_TX")== (busy?0:2),"turn delivered once");
-   v.pose(pose);run();
-   if(!busy){
-      chk(s.pending,"second pose");
-      s.ack(tablet,133);run();chk(!s.cancel && num("POSE_BACKOFF")==1,"failure isolates poses");
-   }
-   v.move(1,2,250);
-   elapse(800);
-   chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")== (busy?0:2),"turn unaffected by pose error");
+   elapse(200);
+   chk(!s.pending && !s.closed && s.packets.size()==initial && num("POSE_TX")==0 && num("POSE_BACKOFF")==0,"no orientation");
+   s.throwOnNotify=false;
+   if(busy)s.retries=1;
+   v.move(1,0,40);v.pose(pose);v.move(1,2,90);elapse(800);
+   chk(num("MOVE_TX")==2 && !s.cancel && num("POSE_TX")==0,"turns unaffected by pose input");
    stop();
  }
  // Observe only test sessions which opt into the transport trace.
@@ -1008,6 +1027,8 @@ public class GattSimulation implements OutputPort.Listener {
           new GattSimulation(false).scGan(model,ask,brand);
     }
     new GattSimulation().gan();
+    new GattSimulation(false).carryIdle();
+    new GattSimulation(true).carryIdle();
     new GattSimulation(false).initialReplies();
     new GattSimulation().cancelInitial();
     new GattSimulation().earlyQuery();

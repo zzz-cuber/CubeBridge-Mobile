@@ -40,13 +40,6 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 
 #identity{color:#466181;overflow-wrap:anywhere}
 #qiNotice{background:#fff4df;color:#815016;border-radius:9px;padding:9px 11px;margin:10px 0}
-#poseLabel{font-size:12px;color:#465e80;font-weight:600;text-align:right}
-#poseLabel.detected{color:#007653}
-#angleMeter{margin-top:5px}
-#angleText{font-size:14px;font-weight:650;color:#223c62;font-variant-numeric:tabular-nums}
-#motion .link{padding:9px 0;min-height:39px;font-size:13px}
-#motion #poseOff{color:#a23830}
-#motion #sensor{margin-right:12px}
 .angleTrack{height:6px;border-radius:4px;background:#e5edf6;overflow:hidden;margin-bottom:10px}
 #angleFill{background:#139674;height:100%;width:0;transition:width .16s linear}
 #aliasCard #tempName{width:100%;padding:11px;border-radius:10px;margin-top:9px;font-weight:650;font-size:14px}
@@ -84,15 +77,6 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #twoTarget b{color:#21426b;font-size:14px}
 #unverified{font-weight:600;color:#8a470f;background:#fff0d7;border-radius:6px;padding:2px 6px;margin-left:auto}
 #twoPanel{padding:10px 14px}
-#gyroRow{gap:10px}
-#gyroHint,#gyroStats{font-size:12px;line-height:1.45;margin-top:3px}
-#gyroStats{color:#365475;font-variant-numeric:tabular-nums}
-#gyroSwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
-#gyroSwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
-#gyroSwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
-#gyroSwitch[aria-checked=true]{color:var(--blue)}
-#gyroSwitch[aria-checked=true] .track{background:var(--blue)}
-#gyroSwitch[aria-checked=true] .track:before{transform:translateX(18px)}
 #twoCredits{margin:11px 0 0;text-align:center;color:#526786;font-size:12px}
 #twoCredits b{font-weight:650;color:#38557b}
 #twoLogs{padding:11px 14px;color:#38557b;font-size:13px}
@@ -106,22 +90,19 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 .two #launch{margin-top:12px}
 .two #aliasCard h3{font-variant-numeric:tabular-nums}
 @media(min-width:500px){.two .brands button{padding:14px 4px}.two .brands svg{margin:0 11px 0 0;height:39px}}
-@media(max-width:355px){#twoPanel{padding:11px 12px}#gyroRow{gap:6px}#gyroSwitch{gap:5px}#gyroSwitch .track{width:42px}#gyroSwitch[aria-checked=true] .track:before{transform:translateX(15px)}}
+@media(max-width:355px){#twoPanel{padding:11px 12px}}
 #solveFirst{font-weight:600;color:#8a470f;background:#fff4e2;padding:8px 10px;border-radius:9px;margin-top:9px}
 .two #out #aliasCard{margin-top:6px;border:0;border-radius:0;padding:4px 0 0;border-top:1px solid var(--line)}
 .two #aliasCard .link{min-height:36px}
 .two #nameHint{margin-top:0}
 .two #hint{line-height:1.45}
 
-#motionSwitch,#qyHistorySwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
-#motionSwitch .track,#qyHistorySwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
-#motionSwitch .track:before,#qyHistorySwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
-#motionSwitch[aria-checked=true],#qyHistorySwitch[aria-checked=true]{color:var(--blue)}
-#motionSwitch[aria-checked=true] .track,#qyHistorySwitch[aria-checked=true] .track{background:var(--blue)}
-#motionSwitch[aria-checked=true] .track:before,#qyHistorySwitch[aria-checked=true] .track:before{transform:translateX(18px)}
-#motionChoice{padding:8px 14px 12px}
-#motionChoice .row{gap:6px;flex-wrap:wrap}
-#motionHint{margin-top:2px}
+#qyHistorySwitch{display:flex;align-items:center;gap:7px;flex:none;min-height:46px;color:#576a85;font-size:13px;font-weight:600}
+#qyHistorySwitch .track{width:45px;height:27px;border-radius:18px;padding:3px;background:#8b9cb3}
+#qyHistorySwitch .track:before{content:"";display:block;width:21px;height:21px;border-radius:50%;background:white;box-shadow:0 1px 3px #192e5b1a}
+#qyHistorySwitch[aria-checked=true]{color:var(--blue)}
+#qyHistorySwitch[aria-checked=true] .track{background:var(--blue)}
+#qyHistorySwitch[aria-checked=true] .track:before{transform:translateX(18px)}
 #scMode .row{align-items:center;gap:8px}
 #scMode .toggle{display:flex;flex:1;max-width:100%;min-width:0}
 #scMode .toggle button{flex:1 1 auto;min-width:42px;padding:6px 8px}
@@ -145,11 +126,11 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 #panelChoice svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round}
 #savedOptions,#queueAlert,.simpleOnly{display:none}
 .simple .simpleOnly{display:block}
-.simple #variant,.simple #scMode,.simple #motionChoice,.simple #speedChoice,
+.simple #variant,.simple #scMode,.simple #speedChoice,
 .simple #performancePanel,.simple #inputRate,.simple #rateNote,.simple #identity,
-.simple #twoLogs,.simple #gyroStats,.simple #feedbackRow.empty,.simple #healthRow.empty,
+.simple #twoLogs,.simple #feedbackRow.empty,.simple #healthRow.empty,
 .simple #out.normalLink #outInfo,.simple.idle #steps,.simple.idle #hint,
-.simple:not(.two) #sent,.simple #poseInfo{display:none}
+.simple:not(.two) #sent{display:none}
 .simple header{min-height:68px}
 .simple .hero{padding:15px 17px;border-radius:17px}
 .simple.idle .hero{padding:14px 17px}
@@ -178,8 +159,7 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 .simple #aliasCard #ganAddress{width:100%;margin:4px 0;padding:10px 6px;border-radius:10px;
   color:#2057b8;background:#eaf1ff;min-height:46px;font-size:14px}
 .simple #ganCheckHelp{margin:7px 0 2px}
-.simple #search,.simple #out,.simple #state,.simple #motion{margin-top:11px;padding:13px 14px}
-.simple #motion .row{gap:6px;flex-wrap:wrap}
+.simple #search,.simple #out,.simple #state{margin-top:11px;padding:13px 14px}
 .simple .stats .link,.simple .diagnostics .link,.simple #retry,.simple #restartWcu{min-height:40px}
 .simple .diagnostics{margin-top:13px;padding:0;border:none;background:transparent}
 .simple #feedbackRow,.simple #healthRow{padding:0 4px}
@@ -223,7 +203,7 @@ h2{display:flex;align-items:center;margin:19px 0 9px;font-size:16px}em{font-size
 }
 
 #boundNote{color:#077154;font-size:12px;line-height:1.55}
-.simple #motion.dormant,.simple #out.ganReady #scStatus{display:none}
+.simple #out.ganReady #scStatus{display:none}
 .simple #out.normalLink #stage{font-size:14px}
 .simple #search.linked #phase{display:none}
 .simple #search.linked{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px;align-items:center}
@@ -304,3 +284,42 @@ header>svg{flex:none}
 #qiAccept{min-height:46px;width:100%;border-radius:13px;font-size:15px;font-weight:650;padding:10px 12px}
 #reset.verified{color:#09634d;background:#ecfaf5;border-color:#bfebdf}
 .simple #qiChoice{display:none}
+#launch #start{flex:1.6}
+#launch #solo{flex:1}
+#routeGuide,#oneGuide{font-size:12px;line-height:1.6;text-align:center;color:#4c6381;margin:8px auto 0}
+#routeGuide:not([hidden])~#hint{display:none}
+#oneTools .buttons{margin-top:10px;gap:8px}
+#oneTools .buttons button{padding:12px 6px;min-height:45px;font-size:14px;flex:1}
+#oneTools #stepsBegin{flex:1.65;background:#116657;color:#fff}
+#fourTest{margin-top:10px}
+#fourStrip{display:flex;gap:7px;margin:12px 0}
+#fourStrip b{flex:1;background:#f0f4fa;color:#465b78;text-align:center;line-height:42px;border-radius:10px;font-size:19px}
+#fourStrip b.now{background:#205acc;color:white}
+#fourStrip b.hold{background:#fff0ce;color:#75500d}
+#fourStrip b.ok{background:#d9f5ec;color:#05614d}
+#fourTest[data-phase="match"]{background:#edf9f5;border-color:#a0dbbf}
+#fourTest[data-phase="retry"],#fourTest[data-phase="miss"]{background:#fff5e7;border-color:#f1ce99}
+#fourHint{font-size:14px;line-height:1.58;color:#293e5e;margin:7px 0 0}
+@media(max-width:340px){#oneTools .buttons button{font-size:13px}#routeGuide{text-align:left}}
+
+#viewSimple{display:block;width:100%;margin:18px auto 0;color:#38567d;font-size:13px;background:#e9eff7;min-height:42px;border:0;border-radius:12px}
+
+#advLabel{color:#4c6680;font-size:12px;font-weight:600;margin:5px 0 1px}#advLabel.blankAd{color:#a34800}
+
+/* The counters belong to the current subscription only. */
+#ganCheck { margin:12px 0 8px; padding:12px; border-radius:14px; background:#eff7f5; color:#193d39 }
+#ganCheck h3 { font-size:14px; margin:0 }
+#ganPort { color:#15665a; font:600 12px/1.4 monospace; letter-spacing:.02em }
+.ganCounts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; text-align:center; margin:11px 0 6px }
+.ganCounts span { font-size:12px; color:#456863; min-width:0 }
+.ganCounts b { display:block; color:#0c5145; font-size:19px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#ganLast,#ganTrace { font-size:12px; line-height:1.6; margin:4px 0 0; color:#304f4b; overflow-wrap:anywhere }
+#ganTrace { color:#506963 }
+#ganOpening{background:#fff9ee;border:1px solid #ebc986;padding:14px 15px 15px}
+#ganOpening h3{color:#844108;font-size:16px;line-height:1.4}
+#ganOpening p{color:#65431d;margin:6px 0 0;font-size:14px;line-height:1.55}
+#ganOpening #ganOpenCounts{font-variant-numeric:tabular-nums;white-space:pre-line;font-weight:600}
+#ganOpening #ganOpenReport{display:block;color:#194c9b;min-height:44px;font-weight:600;font-size:14px}
+#ganOpening #retryDirect,#ganOpening #retryDirectModel,#ganOpening #rescueGan{margin-top:5px}
+#ganOpening #rescueGan{background:white;color:#194c9b;border:1px solid #bacdea}
+#ganOpening #retryDirectModel{background:#eef4ff;color:#194c9b}

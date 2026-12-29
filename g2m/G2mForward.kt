@@ -1,6 +1,6 @@
 // G2M Bridge V1.1 by hjleva · authorized CubeBridge Mobile integration.
 // z的三次方: extracted the 251 path into a service-owned, single-selection session.
-// G2M owns the gesture history, WCU state handshake, notification FIFO and gyro.
+// G2M owns the gesture history, WCU state handshake, notification FIFO.
 package com.example.cubebridge
 
 import android.bluetooth.*
@@ -45,11 +45,7 @@ internal class G2mForward(
     private var ganGatt: BluetoothGatt? = null
     private var advertising = false
     @Volatile private var bridgeActive = false
-    private var gyroForwardingEnabled = true
     private var ganMac = ByteArray(6)
-    @Volatile private var lastGanGyroAt = 0L
-    @Volatile private var lastGanGyroCount = 0
-    @Volatile private var lastGanQuaternion: BridgeProtocol.GanQuaternion? = null
     private var moveSerial = 0
     private var cubeFacelets = BridgeProtocol.solvedFacelets()
     private var lastGanMoveSerial: Int? = null
@@ -92,69 +88,10 @@ internal class G2mForward(
     private val wcuNotificationQueues = mutableMapOf<BluetoothDevice, ArrayDeque<ByteArray>>()
     private val wcuNotificationsInFlight = mutableSetOf<BluetoothDevice>()
     private val wcuClientMtu = mutableMapOf<BluetoothDevice, Int>()
-    private val wcuIdleSignalAt = mutableMapOf<BluetoothDevice, Long>()
-    private val wcuIdleGyroCount = mutableMapOf<BluetoothDevice, Int>()
-    private val wcuIdleGyroPendingClients = mutableSetOf<BluetoothDevice>()
-    private val wcuIdleSignalLoggedClients = mutableSetOf<BluetoothDevice>()
     private val wcuA3SettleTasks = mutableMapOf<BluetoothDevice, Runnable>()
-    private val wcuGyroDisabledClients = mutableSetOf<BluetoothDevice>()
-    private val wcuIdleCompatibilitySignal = object : Runnable {
-        override fun run() {
-            val now = SystemClock.elapsedRealtime()
-            synchronized(wcuNotificationLock) {
-                wcuClients.toList().forEach { device ->
-                    val mtu = wcuClientMtu[device] ?: return@forEach
-                    val idleFor = if (lastGanMoveAt == 0L) Long.MAX_VALUE else now - lastGanMoveAt
-                    val lastRefresh = wcuIdleSignalAt[device] ?: now
-                    val queue = wcuNotificationQueues[device]
-                    if (gyroForwardingEnabled && mtu <= 64 && device in wcuStateReadyClients &&
-                        device !in wcuGyroDisabledClients && idleFor >= 500L &&
-                        now - lastRefresh >= 500L && device !in wcuNotificationsInFlight &&
-                        queue.isNullOrEmpty()) {
-                        // Repeat the last real orientation when available. This keeps the WCU
-                        // session alive without resetting a whole-cube rotation to identity.
-                        val latestQuaternion = lastGanQuaternion
-                        val packet = if (gyroForwardingEnabled && latestQuaternion != null)
-                            BridgeProtocol.makeWcuGyroscope(latestQuaternion)
-                        else BridgeProtocol.makeWcuNeutralGyroscope()
-                        wcuNotificationQueues.getOrPut(device) { ArrayDeque() }.addLast(
-                            BridgeProtocol.moyuEncrypt(packet, wcuMac)
-                        )
-                        wcuIdleGyroPendingClients.add(device)
-                        wcuIdleSignalAt[device] = now
-                        if (wcuIdleSignalLoggedClients.add(device)) {
-                            addLog("低 MTU 客户端 MTU=$mtu：空闲时每 0.5 秒发送中性 AB 陀螺仪状态；不伪造转动。")
-                        }
-                        dispatchNextWcuNotificationLocked(device)
-                    }
-                }
-            }
-            if (bridgeActive) uiHandler.postDelayed(this, 250L)
-        }
-    }
     private val wcuNotificationRetryCount = mutableMapOf<BluetoothDevice, Int>()
     private val maxWcuNotificationRetries = 3
     private var ganNotifyChar: BluetoothGattCharacteristic? = null
-
-    fun setGyro(enabled: Boolean) {
-        gyroForwardingEnabled = enabled
-        if (!enabled) synchronized(wcuNotificationLock) {
-            for (device in wcuNotificationQueues.keys) dropGyro(device)
-        }
-    }
-
-    // Called under wcuNotificationLock. Preserve the packet already accepted
-    // by Android and every face turn, including any held for A3 settlement.
-    private fun dropGyro(device: BluetoothDevice) {
-        val queue = wcuNotificationQueues[device] ?: return
-        val held = if (device in wcuNotificationsInFlight) queue.peekFirst() else null
-        val items = queue.iterator()
-        while (items.hasNext()) {
-            val item = items.next()
-            if (item !== held && BridgeProtocol.moyuDecrypt(item,wcuMac).firstOrNull()==0xab.toByte())
-                items.remove()
-        }
-    }
 
     fun start(result: ScanResult, advertised: ByteArray?, name: String) {
         require(BridgeProtocol.isGan251(name))
@@ -165,7 +102,6 @@ internal class G2mForward(
         selectedGanName = name
         if (!solo) {
             advertiser = adapter.bluetoothLeAdvertiser ?: error("手机不支持外设广播")
-            uiHandler.postDelayed(wcuIdleCompatibilitySignal, 250L)
         }
         openGanGatt(result.device, name)
     }
@@ -245,6 +181,11 @@ internal class G2mForward(
 
     private fun hasWcuGattClients(): Boolean = synchronized(wcuNotificationLock) { wcuGattConnections.isNotEmpty() }
 
+    // Android can report the same physical link to both client and server.
+    // The input cube is never an output phone, including after a reconnect.
+    private fun inputLink(device: BluetoothDevice) =
+        selectedGanDevice?.address == device.address
+
     private val gattServerCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) = dispatch {
             if (!bridgeActive || server == null) return@dispatch
@@ -252,8 +193,10 @@ internal class G2mForward(
             else { addLog("WCU GATT 服务添加失败，状态码 $status"); setStatus("状态：服务添加失败 ($status)") }
         }
         override fun onConnectionStateChange(device: BluetoothDevice, statusCode: Int, newState: Int) = dispatch {
+            if (inputLink(device)) return@dispatch
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (statusCode != BluetoothGatt.GATT_SUCCESS) return@dispatch
                     wcuAdvertisingRestartToken++
                     synchronized(wcuNotificationLock) { wcuGattConnections.add(device) }
                     event("PEER","")
@@ -266,7 +209,6 @@ internal class G2mForward(
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val wasSubscribed = wcuClients.remove(device)
                     val disconnectedMtu = wcuClientMtu[device]
-                    val idleGyroCount = wcuIdleGyroCount[device] ?: 0
                     synchronized(wcuNotificationLock) { wcuGattConnections.remove(device) }
                     wcuStateReadyClients.remove(device)
                     wcuA3PendingClients.remove(device)
@@ -279,15 +221,10 @@ internal class G2mForward(
                         wcuLastNotifyAt.remove(device)
                         wcuLastActionNotifyAt.remove(device)
                         wcuClientMtu.remove(device)
-                        wcuIdleSignalAt.remove(device)
-                        wcuIdleGyroCount.remove(device)
-                        wcuIdleGyroPendingClients.remove(device)
-                        wcuIdleSignalLoggedClients.remove(device)
-                        wcuGyroDisabledClients.remove(device)
                         wcuA3SettleTasks.remove(device)?.let { uiHandler.removeCallbacks(it) }
                     }
                     val reason = if (statusCode == BluetoothGatt.GATT_SUCCESS) "正常断开回调（Android 未提供发起方，无法判断是否手动）" else "GATT/链路错误"
-                    addLog("WCU 客户端已断开：${device.address}，状态码 $statusCode（$reason；MTU=${disconnectedMtu ?: "未知"}；此前已订阅=$wasSubscribed；空闲 AB 成功=$idleGyroCount；剩余订阅数 ${wcuClients.size}）。")
+                    addLog("WCU 客户端已断开：${device.address}，状态码 $statusCode（$reason；MTU=${disconnectedMtu ?: "未知"}；此前已订阅=$wasSubscribed；剩余订阅数 ${wcuClients.size}）。")
                     powerWaiters.remove(device)
                     if (!hasWcuGattClients()) { event("DOWN",statusCode.toString()); scheduleWcuAdvertisingRecovery() }
                     else if (wasSubscribed && wcuClients.isEmpty()) event("UNSUB","")
@@ -296,6 +233,7 @@ internal class G2mForward(
             }
         }
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) = dispatch {
+            if (inputLink(device)) return@dispatch
             synchronized(wcuNotificationLock) { wcuClientMtu[device] = mtu }
             addLog("WCU 客户端 ${device.address} 协商 MTU=$mtu。")
         }
@@ -304,19 +242,14 @@ internal class G2mForward(
                 wcuNotificationsInFlight.remove(device)
                 val queue = wcuNotificationQueues[device]
                 val sentOpcode = queue?.peekFirst()?.let { BridgeProtocol.moyuDecrypt(it, wcuMac).firstOrNull()?.toInt()?.and(0xFF) }
-                val wasIdleGyroSignal = sentOpcode == 0xAB && wcuIdleGyroPendingClients.remove(device)
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    if (wasIdleGyroSignal) wcuIdleGyroPendingClients.add(device)
                     retryWcuNotificationLocked(device, "发送回执状态码 $status")
                     return@synchronized
                 }
                 wcuNotificationRetryCount.remove(device)
                 val notifiedAt = SystemClock.elapsedRealtime()
                 wcuLastNotifyAt[device] = notifiedAt
-                if (sentOpcode == 0xAB) wcuIdleSignalAt[device] = notifiedAt
-                if (wasIdleGyroSignal) wcuIdleGyroCount[device] = (wcuIdleGyroCount[device] ?: 0) + 1
                 if (sentOpcode == 0xA5) { wcuLastActionNotifyAt[device] = notifiedAt; event("TX","") }
-                if (sentOpcode == 0xAB && !wasIdleGyroSignal) event("GYRO_TX","")
                 queue?.pollFirst()
                 if (queue?.isEmpty() == true) wcuNotificationQueues.remove(device)
                 if (status == BluetoothGatt.GATT_SUCCESS && sentOpcode == 0xA3 && device in wcuA3PendingClients) {
@@ -342,11 +275,9 @@ internal class G2mForward(
                     uiHandler.postDelayed(settle, 250L)
                 }
                 if (sentOpcode == 0xA1 || sentOpcode == 0xA3 || sentOpcode == 0xA4) {
-                    if (!wasIdleGyroSignal) {
                         wcuNotifySuccessLogged = true
                         addLog("Android 已确认 WCU 初始化通知 0x%02X 发送完成。".format(sentOpcode))
-                    }
-                } else if (!wasIdleGyroSignal && !wcuNotifySuccessLogged) {
+                } else if (!wcuNotifySuccessLogged) {
                     wcuNotifySuccessLogged = true
                     addLog("Android 已确认 WCU 通知发送成功；后续动作通知不逐条刷新日志。")
                 }
@@ -407,11 +338,6 @@ internal class G2mForward(
                     wcuLastActionNotifyAt.remove(device)
                     wcuNotificationQueues.remove(device)
                     wcuNotificationsInFlight.remove(device)
-                    wcuIdleSignalAt[device] = SystemClock.elapsedRealtime()
-                    wcuIdleGyroCount[device] = 0
-                    wcuIdleGyroPendingClients.remove(device)
-                    wcuIdleSignalLoggedClients.remove(device)
-                    wcuGyroDisabledClients.remove(device)
                     wcuA3SettleTasks.remove(device)?.let { uiHandler.removeCallbacks(it) }
                 }
                 addLog("WCU 客户端 ${device.address} 已订阅动作通知")
@@ -422,9 +348,6 @@ internal class G2mForward(
                     wcuStateReadyClients.remove(device)
                     wcuA3PendingClients.remove(device)
                     wcuDeferredMoves.remove(device)
-                    wcuIdleGyroPendingClients.remove(device)
-                    wcuIdleSignalLoggedClients.remove(device)
-                    wcuGyroDisabledClients.remove(device)
                     wcuA3SettleTasks.remove(device)?.let { uiHandler.removeCallbacks(it) }
                 }
                 addLog("WCU 客户端 ${device.address} 已取消动作通知订阅")
@@ -527,7 +450,6 @@ internal class G2mForward(
                     gatt.close()
                     if (wasCurrent) {
                         ganGatt = null
-                        lastGanQuaternion = null
                         setStatus("状态：GAN 未连接，准备自动重试")
                         selectedGanDevice?.let { if (it.address == gatt.device.address) scheduleGanReconnect(it, selectedGanName) }
                     }
@@ -727,8 +649,6 @@ internal class G2mForward(
             BridgeProtocol.applyGanMoveToFacelets(cubeFacelets,move.face,move.direction)
             val packet = BridgeProtocol.moyuEncrypt(BridgeProtocol.makeWcuMovePocket(moveSerial,wcuMoveHistory),wcuMac)
             wcuClients.toList().forEach { device ->
-                wcuIdleSignalAt[device] = SystemClock.elapsedRealtime()
-                wcuIdleSignalLoggedClients.remove(device)
                 when {
                     device in wcuA3PendingClients -> wcuDeferredMoves.getOrPut(device) { ArrayDeque() }.addLast(packet.copyOf())
                     device in wcuStateReadyClients -> sendWcuNotification(device, packet)
@@ -776,6 +696,8 @@ internal class G2mForward(
             }
             return
         }
+        // No orientation forwarding, including when idle on a small MTU.
+        if (ganProto == GanProto.V3 && clear[0] == 0xEC.toByte()) return
         val packet = when (ganProto) {
             GanProto.V3 -> BridgeProtocol.parseGanGen4(clear)
             GanProto.V2 -> BridgeProtocol.parseGanV2(clear)
@@ -798,22 +720,6 @@ internal class G2mForward(
             } else {
                 if (packet.message.isNotBlank() && !ganUnknownLogged) { ganUnknownLogged = true; addLog("${packet.message}；等待首个动作到达后开始同步。") }
                 return
-            }
-        }
-        packet.quaternion?.let { q ->
-            lastGanQuaternion = q
-            lastGanGyroAt = SystemClock.elapsedRealtime()
-            lastGanGyroCount++
-            event("POSE","")
-            if (gyroForwardingEnabled) {
-                val bytes = BridgeProtocol.makeWcuGyroscope(q)
-                val clients = synchronized(wcuNotificationLock) {
-                    wcuClients.filter { it in wcuStateReadyClients && it !in wcuGyroDisabledClients }
-                }
-                clients.forEach { sendWcuGyroscopeNotification(it, BridgeProtocol.moyuEncrypt(bytes, wcuMac)) }
-                if (lastGanGyroCount == 1 || lastGanGyroCount % 50 == 0) {
-                    addLog("GAN 陀螺仪姿态已解析并转发：${lastGanGyroCount} 帧；WCU 客户端 ${clients.size} 个。")
-                }
             }
         }
         if (sync.reading && packet.initialized && ganInitialized) {
@@ -858,8 +764,6 @@ internal class G2mForward(
             } else event("LOG","未读到完整初始图案，请从复原状态开始。")
             val baseline = if (picture != null || earlyMoves.isEmpty()) stateSerial else (earlyMoves.first().serial - 1) and 0xFF
             ganInitialized = true
-            lastGanQuaternion = null
-            lastGanGyroAt = 0L
             lastGanMoveSerial = baseline
             lastGanMoveAt = SystemClock.elapsedRealtime()
             ganReconnectAttempt = 0
@@ -917,21 +821,7 @@ internal class G2mForward(
                     pendingGanMoves.isEmpty()) sync.refresh { ganGatt?.let { sendGanStateRequest(it) } == true }
             }
             0xa4 -> event("POWER_QUERY","")
-            0xac -> {
-                if (device !in wcuClients || clear[1].toInt() !in 0..1 || clear[2].toInt() !in 0..1) return
-                val enabled = clear[2].toInt() == 1
-                synchronized(wcuNotificationLock) {
-                    if (enabled) wcuGyroDisabledClients.remove(device)
-                    else {
-                        wcuGyroDisabledClients.add(device)
-                        dropGyro(device)
-                    }
-                }
-                event(if (enabled) "TARGET_POSE_ON" else "TARGET_POSE_OFF","")
-                // The ATT write was acknowledged. WCU 2.0.15 has no working
-                // AC response handler. The next real AB reflects the switch.
-                return
-            }
+            0xac -> return // ATT already acknowledged. No sensor stream.
             0xa2 -> {
                 if (device in wcuClients && wcuClients.size == 1 && ganInitialized &&
                     clear.contentEquals(G2mReverse.wcuSolved())) {
@@ -990,20 +880,6 @@ internal class G2mForward(
     private fun sendWcuNotification(device: BluetoothDevice, value: ByteArray) {
         synchronized(wcuNotificationLock) {
             val queue = wcuNotificationQueues.getOrPut(device) { ArrayDeque() }
-            queue.addLast(value.copyOf())
-            dispatchNextWcuNotificationLocked(device)
-        }
-    }
-
-    /** Keep only the newest pending AB frame so high-rate gyro data cannot queue ahead of moves. */
-    private fun sendWcuGyroscopeNotification(device: BluetoothDevice, value: ByteArray) {
-        synchronized(wcuNotificationLock) {
-            if (device !in wcuGattConnections || device !in wcuClients || device in wcuGyroDisabledClients) return
-            val queue = wcuNotificationQueues.getOrPut(device) { ArrayDeque() }
-            val tail = queue.peekLast()
-            val tailOpcode = tail?.let { BridgeProtocol.moyuDecrypt(it, wcuMac).firstOrNull()?.toInt()?.and(0xFF) }
-            val headIsInFlight = device in wcuNotificationsInFlight && queue.peekFirst() === tail
-            if (tailOpcode == 0xAB && !headIsInFlight) queue.removeLast()
             queue.addLast(value.copyOf())
             dispatchNextWcuNotificationLocked(device)
         }

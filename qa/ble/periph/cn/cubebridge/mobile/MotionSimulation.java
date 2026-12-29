@@ -45,7 +45,7 @@ final class MotionSimulation extends GattSimulation {
     }
     static double dot(Attitude a,Attitude b){return Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);}
     static String sensorProfile(String target){
-        return MotionRoute.choose(target,"B","auto",true);
+        return "gan".equals(target)?"I3":"B"; // Sensor-bearing test inputs include i3.
     }
     InputCodec startTarget(String dest,String profile,boolean fast){
         speed=fast;
@@ -114,9 +114,9 @@ final class MotionSimulation extends GattSimulation {
                 byte[] data=src.equals("qiyi")?Wire.qySensor(physical.qiyiFrame(offered%100,t*8L/5,61)):source.pose(physical,t);
                 chk(data!=null,"source orientation "+note);
                 InputCodec.Batch b=decode.feed(data);
-                chk(b.pose!=null && b.moves.isEmpty() && dot(b.pose,physical)>0.99999,"input axes and zero turns "+note);
-                real.add(b.pose);
-                v.pose(b.pose);
+                chk(b.pose==null && b.moves.isEmpty() && b.state==null,"drop standalone live sensor "+note);
+                real.add(physical);
+                v.pose(physical);
             }
             Handler.run(1);
         }
@@ -151,14 +151,13 @@ final class MotionSimulation extends GattSimulation {
         chk(read==steps && shown.facelets().equals(oracle.facelets()),"all 54 stickers "+note);
         chk(forwarded==num("POSE_TX"),"orientation callback count "+note);
         if(!dest.equals("moyu"))chk(sizes.size()==steps && maxBatch==1,"one live turn per packet "+note);
-        if(dest.equals("qiyi"))chk(forwarded==0 && whileTurning==0,"inactive QiYi pose lane");
+        chk(forwarded==0 && whileTurning==0,"all live orientation outputs disabled");
         if(!sensor){chk(forwarded==0,"no synthetic gyro");++empty;}
         else if(jitter){
-            chk((dest.equals("qiyi") || whileTurning>length/160) && peak<=8 && maxDelay<=350 && num("RX_INVALID")==0 &&
+            chk(peak<=8 && maxDelay<=350 && num("RX_INVALID")==0 &&
                     num("RX")>40,"irregular input and queries "+note);
             irregular++;irregularTurns+=read;irregularPoses+=forwarded;irregularPeak=Math.max(irregularPeak,peak);
         }else if(latency<=20){
-            chk(dest.equals("qiyi") || whileTurning>=length/125,"live update rate "+whileTurning+" "+note);
             chk(maxDelay<=latency+22,"turn priority "+maxDelay+" "+note);
             normalWorst=Math.max(normalWorst,maxDelay);
         }else if(serialPressure){
@@ -167,8 +166,7 @@ final class MotionSimulation extends GattSimulation {
             chk(forwarded==0,"do not put stale poses behind buffered moves");
             int start=s.packets.size();
             v.pose(orientation(offered));elapse(200);
-            chk(dest.equals("qiyi") ? s.packets.size()==start : s.packets.size()==start+1 && display.feed(s.packets.get(start)).pose!=null,
-                    "fresh pose immediately after pressure");
+            chk(s.packets.size()==start,"sensor blocked after pressure");
             if(Build.VERSION.SDK_INT==35)System.out.println(note+" sustained overload, drain wait "+maxDelay+"ms");
         }else{
             chk(maxDelay<=latency*2 && peak<=6,"bounded under pressure "+maxDelay+" "+note);
@@ -190,52 +188,28 @@ final class MotionSimulation extends GattSimulation {
             chk(radio.rsp.company==0x0504 && radio.rsp.name && id[1]==(byte)0xa3,"SC split name/ID");
             chk(v.suggestedName(dest,"XMD").startsWith("QY-QYSC-S-"),"old XMD forces SC too");
             chk(!MotionRoute.needsSamples(dest,"auto") && MotionRoute.alternative(dest,variant,"auto",true)==null,"no profile change");
-            int count=s.packets.size();
-            for(int n=0;n<25;n++){v.pose(orientation(n));elapse(80);}
-            chk(s.packets.size()==count && num("POSE_TX")==0,"no pose on QiYi");
-            v.move(0,0,100);elapse(200);chk(num("MOVE_TX")==1,"QiYi moves retained");
-            stop();return;
         }
-        // Target commands cannot cause a fabricated pose or replay the last
-        // sample it disabled. Do not turn on a sensor that doesn't exist.
+        int count=s.packets.size();
+        // Optional requests and stale calls cannot move a cube or re-enable a stream.
         if(dest.equals("moyu")){
-            int before=s.packets.size();
             byte[] ac=new byte[20];ac[0]=(byte)0xac;
-            write(Wire.moyu(id).encrypt(ac));flush();v.pose(orientation(1));elapse(220);
-            chk(num("TARGET_POSE_OFF")==1 && num("POSE_TX")==0,"WCU AC off");
-            ac[2]=1;write(Wire.moyu(id).encrypt(ac));flush();elapse(260);
-            chk(num("TARGET_POSE_ON")==1 && num("POSE_TX")==0,"WCU AC on without source");
-            for(int i=before;i<s.packets.size();i++)
-                chk((Wire.moyu(id).decrypt(s.packets.get(i))[0]&255)!=0xac,"WCU AC handled without unsafe echo");
+            for(int enable:new int[]{0,1}){
+                ac[2]=(byte)enable;write(Wire.moyu(id).encrypt(ac));flush();
+            }
         }
-        v.move(0,0,40);v.pose(orientation(3));v.pose(orientation(4));
-        Handler.run(200);ack();elapse(110);
-        chk(num("POSE_TX")==0 && num("MOVE_TX")==1,"stale attitude dropped");
-        v.pose(orientation(6));run();chk(s.pending,"accepted fresh frame");
-        Handler.run(95);
-        v.pose(orientation(7));v.pose(orientation(8));v.pose(orientation(9));
-        v.move(1,2,200);Handler.run(40);ack();
-        chk(s.pending,"a waiting turn goes first");
-        ack();elapse(230);
-        chk(num("MOVE_TX")==2 && num("POSE_TX")==2,"only last pending sample "+dest+" "+num("POSE_TX"));
-        InputCodec.Batch newest=app.feed(s.packets.get(s.packets.size()-1));
-        chk(newest.pose!=null && dot(newest.pose,orientation(9))>0.99999,"latest sample chosen");
-        // The next slot must not cross a pause or a subscription boundary.
-        elapse(210);
-        v.pose(orientation(10));v.pose(orientation(11));v.pose(null);ack();elapse(240);
-        chk(num("POSE_TX")==3,"off clears pending frame");
-        v.pose(orientation(12));v.pose(orientation(13));
-        unsubscribe();ack();subscribe();elapse(1600);
-        chk(num("POSE_TX")==3,"no old orientation after re-subscribe");
-        // A single rejected sample must not mute a whole solve.
-        s.retries=1;v.pose(orientation(14));elapse(510);v.pose(orientation(15));elapse(130);
-        chk(num("POSE_TX")==4 && num("POSE_BACKOFF")==1 && num("POSE_PAUSED")==0,
-            "sensor retries on fresh sample only");
-        for(int i=0;i<3;i++){s.retries=1;v.pose(orientation(16+i));elapse(1300);}
-        v.pose(orientation(22));elapse(200);
-        chk(num("POSE_PAUSED")==1 && num("POSE_TX")==4 && !s.cancel,"persistent failure isolated");
-        v.move(2,2,2000);elapse(200);
-        chk(num("MOVE_TX")==3 && !s.cancel,"turns after refused orientation");
+        v.sourceMotion(true);
+        for(int n=0;n<50;n++){v.pose(orientation(n));elapse(80);}
+        chk(s.packets.size()==count && num("POSE_TX")==0,"no orientation or synthetic idle packet");
+        v.move(0,0,40);v.pose(orientation(3));v.pose(orientation(4));elapse(250);
+        chk(num("MOVE_TX")==1,"turn before optional sensor");
+        unsubscribe();subscribe();elapse(1500);
+        v.pose(orientation(8));v.sourceMotion(true);elapse(130);
+        int initial=s.packets.size();
+        s.retries=1;
+        for(int n=1;n<=4;n++){v.pose(orientation(n));elapse(200);}
+        chk(s.packets.size()==initial && s.retries==1,"sample cannot own next GATT submission");
+        v.move(1,0,50);v.move(1,2,110);elapse(800);
+        chk(num("MOVE_TX")==3 && num("POSE_TX")==0 && !s.cancel,"turn retry, no sensor lane");
         stop();
     }
     void recovery(String dest){

@@ -11,8 +11,8 @@ public final class MotionRouteTests {
         for(String dst:new String[]{"gan","qiyi","moyu"}){
             String no=MotionRoute.choose(dst,"B","auto",false);
             String yes=MotionRoute.choose(dst,"B","auto",true);
-            check(MotionRoute.supports(dst,yes)==!dst.equals("qiyi"));
-            check(MotionRoute.needsSamples(dst,"auto")==!dst.equals("qiyi"));
+            check(!MotionRoute.supports(dst,yes) && yes.equals(no));
+            check(!MotionRoute.needsSamples(dst,"auto"));
             check(MotionRoute.alternative(dst,yes,"auto",false)==null);
             if(dst.equals("qiyi")){
                 check("B".equals(no) && no.equals(yes));
@@ -21,8 +21,8 @@ public final class MotionRouteTests {
             }else if(!dst.equals("moyu")){
                 check(!MotionRoute.supports(dst,no));
                 check(MotionRoute.alternative(dst,no,"auto",false)==null);
-                check(MotionRoute.alternative(dst,yes,"auto",true).equals(no));
-                check(MotionRoute.alternative(dst,no,"auto",true).equals(yes));
+                check(MotionRoute.alternative(dst,yes,"auto",true)==null);
+                check(MotionRoute.alternative(dst,no,"auto",true)==null);
             }else{
                 check("B".equals(yes) && "B".equals(no));
                 check(MotionRoute.alternative(dst,yes,"auto",true)==null);

@@ -1,8 +1,16 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.24 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.26 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 28 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.24)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 29 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.26)核对版本和附件。
+
+## beta.26 · 面转通知核对与设备兼容
+
+z的三次方在既有三阶 BLE 服务增加了 GAN 通知特征、帧类型、面、方向和连续步号核对，调整 iCarry 启动与静置时序。在二阶 G2M 集成层和反向适配层关闭姿态转发与空闲姿态包。保留 hjleva 的 G2M Bridge V1.1 原作署名及许可，当前调整属于 CubeBridge Mobile。参考 [bazingamc 的 ESP32 网关](https://github.com/bazingamc/cubebridge)、[douduidou 的分支](https://github.com/douduidou/cubebridge)、[gan-web-bluetooth](https://github.com/afedotov/gan-web-bluetooth) 和 [csTimer](https://github.com/cs0x7f/cstimer) 的公开资料。没有捆绑原厂应用、网站或实物录制数据。
+
+### 四步核对、小窗和原生简易界面
+
+z的三次方在现有服务上增加了四步核对、Android 系统画中画和原生简易界面。核对过程只观察使用者实际转动、图案和中转端的发送回调，最终结果由使用者对照原厂练习页确认。原生简易界面共用原连接、设备选择和复原确认逻辑。二阶沿用 hjleva 的 G2M Bridge V1.1 和下列适配。新增测试使用模拟设备和合成数据，不代表任何原厂认可或赛事准入。
 
 ## beta.24 · 复原同步与奇艺面转动
 
@@ -89,4 +97,4 @@ CubeBridge 主程序沿用 CubeBridge3 的 GPL-3.0-only 许可。原项目版权
 - [gan2x2ui](https://github.com/thomaslekieffre/gan2x2ui/blob/4024e8d2367ec36f4830293c5d8f861b72dc42cb/docs/PROTOCOL.en.md) 的 GAN 251 UI 设备说明、指令和三轴限制。保留 [MIT 声明](licenses/gan2x2ui.txt)。
 - [csTimer](https://github.com/cs0x7f/cstimer/pull/551) 的设备识别与动作处理讨论，以及 [gan-sdk-ts 的 Gen4 文档](https://github.com/vo0ov/gan-sdk-ts/blob/41ead2a5c5e2f07b2e1d9f907716be4435fbaff4/docs/cube-protocols.md#L227-L275) 用于核对报文结构。打包时不包含这些项目的应用、设备录制或运行库。
 
-姿态字段与公开录制还参考上文的 smartcube-web-bluetooth、gan-web-bluetooth 和 [WeiLong V10 AI 协议记录](https://github.com/lukeburong/weilong-v10-ai-protocol)。本版沿用 Java 姿态读取与归一化逻辑，Gen2 输出布局的移植来源见上表。公开回放数据不随程序分发。姿态试发为实验功能，未经厂商确认。
+姿态字段与公开录制还参考上文的 smartcube-web-bluetooth、gan-web-bluetooth 和 [WeiLong V10 AI 协议记录](https://github.com/lukeburong/weilong-v10-ai-protocol)。保留既有编解码及离线样本测试的来源说明。beta.26 不转译姿态，公开回放数据不随程序分发。

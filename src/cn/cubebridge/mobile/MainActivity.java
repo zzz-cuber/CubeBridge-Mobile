@@ -107,6 +107,37 @@ public final class MainActivity extends Activity {
     private String checkSession="", checkName="";
     private long checkDeadline;
     private void endCheck(){if(broadcast!=null){broadcast.close();broadcast=null;}}
+    private android.widget.FrameLayout base;
+    private CubeMiniView miniView;
+    private boolean small,supportsMini;
+    private boolean canShowMini(JSONObject v){
+        return supportsMini && v.optBoolean("running") && v.optBoolean("ready")
+            && !v.optBoolean("writing") && !v.optBoolean("approval") && !v.optBoolean("recovering");
+    }
+    private void minimize(String session){
+        if(small || !here || service==null)return;
+        JSONObject v=service.view();
+        if(!canShowMini(v) || !session.equals(v.optString("session")))return;
+        try{
+            miniView.update(v);
+            showSmall(true);
+            PictureInPictureParams params=new PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(320,156)).build();
+            if(enterPictureInPictureMode(params))return;
+        }catch(RuntimeException ignored){}
+        showSmall(false);
+        toast("系统未允许画中画。可直接切换到其他 App，通知栏会保留连接。");
+    }
+    private void showSmall(boolean value){
+        small=value;
+        if(miniView==null)return;
+        if(value)miniView.bringToFront();
+        miniView.setVisibility(value?View.VISIBLE:View.GONE);
+        if(!value)render();
+    }
+    @Override public void onPictureInPictureModeChanged(boolean active,android.content.res.Configuration config){
+        super.onPictureInPictureModeChanged(active,config);showSmall(active);
+    }
     private WebView web;
     private boolean bound,loaded,here,asking,local,checkingOffline;
     private String suggestion="",health="",cachedCap="",cachedAlias="";
@@ -125,6 +156,27 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         buddy=new BuddySetup(this,()->here && service!=null && service.canAssist(),this::requestBuddy);
+        base=new android.widget.FrameLayout(this);
+        supportsMini=getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        miniView=new CubeMiniView(this);
+        miniView.setVisibility(View.GONE);base.addView(miniView,-1,-1);
+        if(Build.VERSION.SDK_INT>=35){
+            base.setOnApplyWindowInsetsListener((v,i)->{
+                android.graphics.Insets inset=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                v.setPadding(inset.left,inset.top,inset.right,inset.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(base);
+        if(getPreferences(MODE_PRIVATE).getBoolean("nativePanel",false))useNative(false);
+        else {
+            try{openPanel();}
+            catch(IOException|RuntimeException|LinkageError unavailable){useNative(true);}
+        }
+        bound=bindService(new Intent(this,RelayService.class),link,BIND_AUTO_CREATE);
+    }
+    private NativePanel nativeUI;
+    private void openPanel()throws IOException{
         web=new WebView(this);
         web.setBackgroundColor(0xfff4f6fa);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -139,26 +191,42 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                 return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageFinished(WebView w,String u){loaded=true;render();}
+            @Override public void onPageFinished(WebView w,String u){
+                if(web!=w||isDestroyed())return;
+                w.evaluateJavascript("typeof window.update==='function'",value->{
+                    if(web!=w||isDestroyed())return;
+                    if(!"true".equals(value)){useNative(true);return;}
+                    loaded=true;render();
+                });
+            }
+            @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
+                if(web==w&&!isDestroyed())useNative(true);
+                return true;
+            }
         });
         web.addJavascriptInterface(new Actions(),"Native");
-        android.widget.FrameLayout base=new android.widget.FrameLayout(this);
-        base.addView(web);
-        if(Build.VERSION.SDK_INT>=35){
-            base.setOnApplyWindowInsetsListener((v,i)->{
-                android.graphics.Insets inset=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                v.setPadding(inset.left,inset.top,inset.right,inset.bottom);
-                return WindowInsets.CONSUMED;
-            });
-        }
-        setContentView(base);
-        try {
-            String panel=getPreferences(MODE_PRIVATE).getBoolean("fullPanel",false)?"full":"simple";
-            String html=asset("index.html").replace("/*PANEL*/",panel)
-                    .replace("/*STYLE*/",asset("style.css")).replace("/*SCRIPT*/",asset("panel.js"));
-            web.loadDataWithBaseURL("https://appassets.androidplatform.net/",html,"text/html","UTF-8",null);
-        }catch(IOException e){toast("安装包资源缺失，请重新安装。");finish();return;}
-        bound=bindService(new Intent(this,RelayService.class),link,BIND_AUTO_CREATE);
+        base.addView(web,0,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        String panel=getPreferences(MODE_PRIVATE).getBoolean("fullPanel",false)?"full":"simple";
+        String html=asset("index.html").replace("/*PANEL*/",panel)
+                .replace("/*STYLE*/",asset("style.css")).replace("/*SCRIPT*/",asset("panel.js"));
+        web.loadDataWithBaseURL("https://appassets.androidplatform.net/",html,"text/html","UTF-8",null);
+    }
+    private void discardWeb(){
+        WebView old=web;
+        web=null;
+        if(old==null)return;
+        if(old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);
+        old.destroy();
+    }
+    private void useNative(boolean automatic){
+        if(nativeUI!=null||isDestroyed()||isFinishing())return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("nativePanel",true).apply();
+        discardWeb();
+        nativeUI=new NativePanel(this,this::safeCommand);
+        base.addView(nativeUI,0,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        loaded=true;
+        if(automatic)toast("系统网页组件不可用，已切换到原生简易界面。");
+        render();
     }
     private String asset(String file)throws IOException{
         try(InputStream in=getAssets().open(file);ByteArrayOutputStream b=new ByteArrayOutputStream()){
@@ -168,22 +236,26 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();here=true;nextCheck=0;render();}
     @Override protected void onPause(){
-        here=false;checkOwner=null;manualCheck=false;stopBuddy();endCheck();super.onPause();
+        here=false;checkOwner=null;manualCheck=false;stopBuddy();endCheck();
+        super.onPause();
     }
     @Override protected void onDestroy(){
         stopBuddy();screen.removeCallbacksAndMessages(null);endCheck();loaded=here=false;
+
         if(service!=null)service.unobserve(redraw);
         if(bound)unbindService(link);
-        if(web!=null){
-            web.removeJavascriptInterface("Native");
-            ((ViewGroup)web.getParent()).removeView(web);web.destroy();web=null;
-        }
+        discardWeb();
+        if(nativeUI!=null)nativeUI.dismissPrompt();
+        nativeUI=null;
         super.onDestroy();
     }
     private void render(){
-        if(!here||!loaded||service==null||web==null)return;
+        if(!loaded||service==null||(web==null&&nativeUI==null) || (!here&&!small))return;
         try{
             JSONObject v=service.view();
+            if(small)miniView.update(v);
+            if(small||!here)return;
+            v.put("canMini",supportsMini);
             if(SystemClock.elapsedRealtime()>=nextCheck) {
                 cachedCap=RelayService.capability(this);cachedAlias="";
                 if(cachedCap.equals("ON")||cachedCap.equals("SCAN_ONLY")){
@@ -208,8 +280,11 @@ public final class MainActivity extends Activity {
             v.put("cap",cap).put("permissionHint",permissionHint).put("health",health).put("checkingOffline",checkingOffline);
             if(!v.optBoolean("running") && buddy.role()==BuddySetup.RELAY)manualCheck=false;
             syncBuddy(v);
-            String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
-            web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
+            if(nativeUI!=null)nativeUI.render(v);
+            else {
+                String json=JSONObject.quote(v.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
+                web.evaluateJavascript("window.update && window.update(JSON.parse("+json+"))",null);
+            }
             if(!isFinishing() && !isDestroyed()){
                 if(service.claimPrompt(v.optString("session")))compatibility(v);
                 else ganSetup(v);
@@ -343,7 +418,7 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT<31 && Settings.Secure.getInt(getContentResolver(),Settings.Secure.LOCATION_MODE,0)==0){
             toast("旧版安卓请先打开定位开关，再搜索蓝牙。");return;
         }
-        if(!only&&cap.equals("SCAN_ONLY")){toast("手机未提供广播能力，可先用单机验转。");render();return;}
+        if(!only&&cap.equals("SCAN_ONLY")){toast("手机未提供广播能力，可先用单机跟转。");render();return;}
         if(!G2mHost.restoreName(this)){
             toast("正在核对 G2M 的原蓝牙名，请保持蓝牙开启，稍后再试。");return;
         }
@@ -419,7 +494,7 @@ public final class MainActivity extends Activity {
             signer.matches("[0-9a-f]{64}")?"与原发布证书不同，可能是自行编译或第三方修改的版本":"无法核对签名";
         String value="Android 版移植与开发\nz的三次方（GitHub · zzz-cuber）\n"+
             "CubeBridge Mobile "+installedVersion()+"\n\n"+
-            "三阶转魔域参考 hjleva 的 G2M，转奇艺移植 Alex Beng 的模拟器，结合 z的三次方的 qybridge。三阶适配与界面由 z的三次方制作。\n\n"+
+            "三阶转魔域参考 hjleva 的 G2M，转奇艺移植 Alex Beng 的模拟器，结合 z的三次方的 qybridge。三阶适配与界面由 z的三次方制作。\n\n设备与网络\n这台安卓设备负责蓝牙转译，不使用网络。请在另一台设备上打开原厂 App，先到练习页核对跟转。房间是否允许使用请向主办方确认。\n\n"+
             "三阶转魔方星球参考与移植\nbazingamc、douduidou、Alex Beng、CadenAlgo\n详见开源许可中的来源与修改说明。\n\n"+
             "G2M Bridge V1.1 原作者 hjleva\nhttps://github.com/hjleva/G2M-Bridge\n经授权用于二阶转译。界面集成及魔域转 GAN 反向适配由 z的三次方制作。\n\n"+
             "CubeBridge 主程序基于 CubeBridge3 项目，遵循 GNU GPL v3（GPL-3.0-only）。第三方模块见来源与许可。\n\n"+
@@ -533,10 +608,20 @@ public final class MainActivity extends Activity {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("fullPanel","full".equals(argument)).apply();
             return;
         }
-        if(service==null||!here||isFinishing()||isDestroyed())return;
+        if(service==null||!here||small||isFinishing()||isDestroyed())return;
         switch(action){
-            case "g2mOn":service.gyroTwo(argument,true);break;
-            case "g2mOff":service.gyroTwo(argument,false);break;
+            case "viewSimple":
+                if(web!=null)useNative(false);
+                break;
+            case "viewRegular":
+                if(nativeUI!=null&&!service.view().optBoolean("running")){
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("nativePanel",false).apply();
+                    recreate();
+                }
+                break;
+            case "mini":minimize(argument);break;
+            case "stepsBegin":case "stepsYes":case "stepsNo":case "stepsStop":
+                service.fourAction(action,argument);break;
             case "clearG2m":service.clearG2m(argument);break;
             case "assistGan":assist(true);break;
             case "ganAddress":openCheck(argument);break;
@@ -554,11 +639,6 @@ public final class MainActivity extends Activity {
                 break;
             case "syncGan":
                 toast(service.syncGan(argument)?"已请求补发当前图案，请在魔方星球核对。":"请确认已订阅，停手两秒后再试。");
-                break;
-            case "autoMotion":
-                if("on".equals(argument)||"off".equals(argument)){
-                    service.automaticMotion("on".equals(argument));nextCheck=0;render();
-                }
                 break;
             case "qyHistory":
                 if("on".equals(argument)||"off".equals(argument))service.qiyiHistory("on".equals(argument));
@@ -588,33 +668,6 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("取消",null)
                     .setPositiveButton("重开广播",(dialog,which)->{
                         if(here && service==owner)owner.restartWcu(argument);
-                    }).show();
-                break;
-            }
-            case "center":service.center(argument);break;
-            case "sensor":service.sensor(argument);break;
-            case "poseOff":service.forwardPose(argument,false);break;
-            case "changeProfile":{
-                final RelayService owner=service;
-                final String model=owner.alternateLabel(argument);
-                if(model.isEmpty())break;
-                new AlertDialog.Builder(this).setTitle("本次切换到 "+model+"？")
-                    .setMessage("请先结束本次练习并停手。将重开手机广播，目标 App 需要重新连接。实体魔方保持连接，手机步数保留。原来临时改过的名称会尝试恢复，需要时再使用新名称。")
-                    .setNegativeButton("取消",null).setPositiveButton("切换并重开广播",(d,w)->{
-                        if(here && service==owner && !owner.changeProfile(argument))
-                            toast("当前连接有变化或仍在转动。请停手两秒后再试。");
-                    }).show();
-                break;
-            }
-            case "poseOn":{
-                final RelayService owner=service;
-                if(!owner.canRelayPose(argument))break;
-                final long subscribed=owner.poseSubscription();
-                new AlertDialog.Builder(this).setTitle("转发实体姿态？")
-                    .setMessage("只发本次连接中实际收到的姿态。原厂 App 可能忽略、方向不准或断开，建议只在练习页测试。本次转译期间生效。")
-                    .setNegativeButton("取消",null).setPositiveButton("开始转发",(d,w)->{
-                        if(here && service==owner && owner.poseSubscription()==subscribed)
-                             owner.forwardPose(argument,true);
                     }).show();
                 break;
             }
@@ -662,10 +715,14 @@ public final class MainActivity extends Activity {
             default:break;
         }
     }
+    private void safeCommand(String action,String argument){
+        try{command(action,argument);}
+        catch(RuntimeException failure){toast("操作未完成，请检查蓝牙、权限和当前连接。");}
+    }
     private final class Actions {
         @JavascriptInterface public void send(String action,String argument){
             if(action==null||argument==null||action.length()>22||argument.length()>64)return;
-            runOnUiThread(()->{try{command(action,argument);}catch(RuntimeException e){toast("操作未完成，请检查蓝牙、权限和当前连接。");}});
+            runOnUiThread(()->{if(web!=null)safeCommand(action,argument);});
         }
     }
 }

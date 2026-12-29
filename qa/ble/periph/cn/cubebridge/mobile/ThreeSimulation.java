@@ -205,21 +205,10 @@ final class ThreeSimulation extends GattSimulation {
             v.pose(MotionSimulation.orientation(i));elapse(50);
         }
         elapse(250);
-        chk(report.lateInfo==1 && num("POSE_TX")>0 && num("MOVE_TX")==0,"one late capability event");
-        int fresh=-1,poses=0;
-        for(int i=start;i<s.packets.size();i++){
-            byte[] raw=channel.decrypt(s.packets.get(i));
-            int kind=wcu?(raw[0]&255):(raw[0]&255)>>>4;
-            if(kind==(wcu?0xa1:5)){
-                chk(fresh<0 && Wire.get(raw,104,wcu?5:1)==(wcu?12:1),"no duplicated hardware update");
-                fresh=i;
-            }
-            if(kind==(wcu?0xab:1)){
-                chk(fresh>=0 && fresh<i,"late capability must precede real orientation");poses++;
-            }
-        }
-        chk(poses==num("POSE_TX"),"real poses complete");
-        late+=poses;
+        chk(report.lateInfo==0 && num("POSE_TX")==0 && num("MOVE_TX")==0,"no late sensor capability or notification");
+        chk(s.packets.size()==start,"no sensor, keep-alive, or capability packet");
+        v.move(1,0,80);elapse(250);
+        chk(num("MOVE_TX")==1,"turn still reaches client");
         stop();
     }
     void overlap(){
@@ -241,7 +230,7 @@ final class ThreeSimulation extends GattSimulation {
         v.sourceMotion(true);v.pose(sample);run();elapse(205);
         chk(num("POSE_TX")==0,"stale warm-up pose suppressed");
         v.pose(sample);elapse(100);
-        chk(num("POSE_TX")==1 && count<s.packets.size(),"newest pose visible after warm-up");
+        chk(num("POSE_TX")==0 && count<s.packets.size(),"no sensor after resubscription");
         stop();
     }
     void reviewCases(){

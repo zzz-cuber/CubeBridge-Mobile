@@ -6,37 +6,6 @@ final class SelfCheck {
     private static final byte[] FIRST={(byte)0xc2,13,3,21,8,13};
     private static final byte[] SECOND={(byte)0xc6,6,19,2,71,21};
 
-    // Synthetic vectors never leave these temporary, isolated test encoders.
-    private static void orientation(String source,String target){
-        String src=MotionRoute.choose(source,"B","auto",true);
-        String dst=MotionRoute.choose(target,"B","auto",true);
-        LiveFrames real=Frames.output(source,src,FIRST,new Cube(),80);
-        LiveFrames sim=Frames.output(target,dst,SECOND,new Cube(),80);
-        InputCodec receive=new InputCodec(source,2,FIRST,false);
-        InputCodec display=new InputCodec(target,2,SECOND,false);
-        for(byte[] b:real.initial(0))receive.feed(b);
-        for(byte[] b:sim.initial(0))display.feed(b);
-        for(int i=0;i<4;i++){
-            byte[] frame=new byte[20];frame[0]=(byte)0xab;
-            for(int axis=0;axis<4;axis++)frame[4+axis*4]=(byte)(axis==i?-32:32);
-            Attitude ref=Attitude.moyu(frame);
-            long ms=50L*i;
-            byte[] sample="qiyi".equals(source)?Wire.qySensor(ref.qiyiFrame(i,ms,80)):real.pose(ref,ms);
-            InputCodec.Batch a=receive.feed(sample);
-            if(a.pose==null || !a.moves.isEmpty() || a.state!=null)throw new IllegalStateException("source");
-            byte[] translated=sim.pose(a.pose,ms);
-            if("qiyi".equals(target)){
-                if(translated!=null)throw new IllegalStateException("turns only");
-                continue;
-            }
-            InputCodec.Batch b=display.feed(translated);
-            Attitude q=b.pose;
-            if(!a.moves.isEmpty() || !b.moves.isEmpty() || a.state!=null || b.state!=null || q==null ||
-                    Math.abs(q.x*ref.x+q.y*ref.y+q.z*ref.z+q.w*ref.w)<0.99999)
-                throw new IllegalStateException("orientation");
-        }
-    }
-
     // A closed, strictly in-memory check. No advertising or physical writes.
     static String run(){
         int pairs=0;
@@ -79,7 +48,6 @@ final class SelfCheck {
                     InputCodec.Batch snap=client.feed(out.snapshot());
                     if(snap.state==null||!snap.state.facelets().equals(ref.facelets()))throw new IllegalStateException();
                 }
-                orientation(a,b);
                 pairs++;
             } catch(RuntimeException e){return "未通过  "+order+"阶 "+a+" → "+b;}
         }
@@ -87,6 +55,6 @@ final class SelfCheck {
             com.example.cubebridge.G2mPocket.INSTANCE.verify();
             pairs+=2;
         }catch(RuntimeException invalid){return "未通过  二阶 G2M 双向转译";}
-        return pairs+" 条路径离线通过。三阶 72 步、模拟姿态转发 16 帧、奇艺拦截 8 帧，二阶 12 步。另验 GAN 方案 48 步。实机跟转请看目标 App。";
+        return pairs+" 条路径离线通过。三阶 72 步、二阶 12 步，均只核对面转。另验 GAN 方案 48 步。实机跟转请看目标 App。";
     }
 }

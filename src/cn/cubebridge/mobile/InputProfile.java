@@ -33,6 +33,9 @@ final class InputProfile {
     private static final InputProfile GAN4 = new InputProfile(4,
             "00000010-0000-fff7-fff6-fff5fff4fff0", "0000fff6"+SIG, "0000fff5"+SIG);
 
+    // The order of the scan candidates must never choose the output service.
+    static InputProfile ganOutput(boolean modern){ return modern?GAN4:GAN2; }
+
     static InputProfile[] profiles(String brand) {
         if ("moyu".equals(brand)) return new InputProfile[] {MY3};
         if ("qiyi".equals(brand)) return new InputProfile[] {QY};

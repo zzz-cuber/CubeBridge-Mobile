@@ -108,8 +108,10 @@ final class RelayFlow {
     }
     void boot(){
         Build.VERSION.SDK_INT=api;
+        app.getSharedPreferences("settings",0).edit().putBoolean("automaticMotion",!forceOff)
+            .putBoolean("g2mGyro",true).apply(); // old installs must not restore forwarding
         app.onCreate();
-        check(num("order")==3&&yes("autoMotion") && (yes("scFour")?!yes("fast"):yes("fast")),"initial mode");
+        check(num("order")==3&&!yes("autoMotion") && (yes("scFour")?!yes("fast"):yes("fast")),"initial mode");
         check(!yes("qyHistory"),"default history must be off");
         app.choose(from,to,"B",3);app.speed(fast);
         if (to.equals("qiyi")) {
@@ -122,7 +124,6 @@ final class RelayFlow {
             check(!yes("qyHistory"),"unrelated route changed QiYi settings");
         }
         if(!"auto".equals(override))app.scMode(override);
-        if(forceOff)app.automaticMotion(false);
         app.scan(false);
         app.qiyiHistory(!qyHistory);
         check(yes("qyHistory")==qyHistory,"setting locked while scanning");
@@ -158,7 +159,7 @@ final class RelayFlow {
         physical.cb.onDescriptorWrite(physical,physical.service.nt.d,0);
         run(40);
         check(yes("ready")&&"RUN".equals(str("phase")),"no initial state");
-        check(yes("detecting")==(!to.equals("qiyi") && !forceOff && "auto".equals(override)),"unexpected pose probe");
+        check(!yes("detecting")&&!yes("poseWanted"),"sensor probe");
     }
     void pose(int i){
         double a=i*0.025;
@@ -234,7 +235,8 @@ final class RelayFlow {
         if(!to.equals("qiyi"))check(yes("exchange") && num("stateSent")==1,"bidirectional exchange missing");
         check(to.equals("gan")?yes("ganStateAsked"):num(to.equals("moyu")?"myCommands":"qyHello")>0,"initial query");
     }
-    void burst(int n,boolean gyro){
+    void burst(int n,boolean gyro){burst(n,gyro,0);}
+    void burst(int n,boolean gyro,int expectedUnrecognised){
         int baseline=orientations;
         for(int i=0;i<n;i++){
             int k=(submitted*5+submitted/9)%12;
@@ -253,14 +255,19 @@ final class RelayFlow {
         check(num("turns")==submitted,"local steps");
         check(fifo.isEmpty()&&submitted==completed,"turns still missing");
         check(cube.facelets().equals(str("faces"))&&cube.facelets().equals(target.facelets()),"pattern");
-        check(gyro&&!to.equals("qiyi")?orientations>baseline:orientations==baseline,"pose delivery");
-        check(num("ganInvalid")==0,"bad target commands");
+        check(orientations==0 && baseline==0,"orientation escaped");
+        if(to.equals("gan")){
+            check(num("ganTurns")==num("linkMoves") && num("ganPoses")==0 &&
+                num("ganPictures")>0 && num("ganLevels")>0,"separate notification counters");
+            check(str("ganPort").endsWith(yes("scFour")?"FFF6":"28BE4CB6"),"notify channel");
+        }
+        check(num("ganInvalid")==expectedUnrecognised,"bad target commands");
     }
     void exercise(){
         boot();
         if(hasSensor)pose(1);
         run(1550);
-        check(yes("motionSupported")== (!to.equals("qiyi")&&(hasSensor||to.equals("moyu"))),"selected profile");
+        check(!yes("motionSupported")&&!yes("scI3"),"sensor changed profile");
         named();attach();burst(330,hasSensor);
         peripheral.cb.onConnectionStateChange(client,0,0);run(750);
         check(yes("ready")&&num("turns")==330,"lost physical during target disconnect");
@@ -276,63 +283,15 @@ final class RelayFlow {
     }
     void lateSensor(){
         boot();
-        // No sample arrives in the 1.4 s observation period.
-        run(1800);
-        check(yes("motionSupported")==to.equals("moyu"),"advertised unsupported pose");
-        named();attach();burst(9,false);
-        pose(5);run(350);
-        if(to.equals("qiyi")){
-            check(num("poseCount")==0 && !yes("poseWanted") && str("modelTicket").isEmpty() &&
-                    str("alias").startsWith("QY-QYSC-S-"),"QiYi late sample must not change model");
-            app.forwardPose(str("session"),true);app.sensor(str("session"));run(300);
-            burst(40,true);
-            check(orientations==0 && !yes("forwardPose") && !yes("sensorOn"),"QiYi is turns-only");
-            finish();return;
-        }
-        check(num("poseCount")>0,"late sample not observed");
-        String ticket=str("modelTicket");
+        run(1800);named();attach();burst(9,false);
+        String alias=str("alias");
         if(to.equals("moyu")){
-            check(ticket.isEmpty(),"MY32 must keep profile");
-            burst(40,true);
             send(display.requestGyro(false));run(240);
-            check(yes("targetPoseOff"),"target pose-off");
-            int before=orientations;
-            burst(15,false);pose(45);run(180);
-            check(before==orientations,"target disabled pose");
             send(display.requestGyro(true));run(240);
-            check(!yes("targetPoseOff"),"target pose-on");
-            burst(50,true);
-            String reconnect=str("wcuTicket");
-            check(app.canRestartWcu(reconnect),"restart only target");
-            app.restartWcu(reconnect);run(1200);
-            check(!app.canRestartWcu(reconnect),"old restart ticket");
-            check(!physical.closed&&num("turns")==submitted,"restart lost input");
-            named();attach();burst(12,true);reconnects++;
-        }else{
-            check(!ticket.isEmpty()&&!yes("motionSupported")&&orientations==0,"late sensor choices");
-            String old=str("alias");
-            check(app.changeProfile(ticket),"switch on");
-            changes++;
-            check(!app.changeProfile(ticket),"stale profile ticket");
-            run(1500);
-            check(!physical.closed&&num("turns")==submitted&&peripheral.closed,"must preserve physical");
-            check(yes("motionSupported")&&!str("alias").equals(old),"updated model");
-            named();attach();burst(123,true);
-            String session=str("session");
-            app.forwardPose(session,false);run(180);
-            int before=orientations;
-            pose(9);run(160);
-            check(orientations==before&&!yes("forwardPose"),"manual pause");
-            app.forwardPose(session,true);run(180);burst(14,true);
-            check(!app.changeProfile(ticket),"old switch callback");
-            check(app.changeProfile(str("modelTicket")),"switch off");
-            changes++;
-            run(1500);
-            check(!physical.closed&&str("alias").equals(old),"ordinary profile not restored");
-            named();attach();before=orientations;
-            pose(12);run(200);burst(48,false);
-            check(orientations==before&&!yes("motionSupported"),"sent pose to non-gyro model");
         }
+        for(int i=0;i<96;i++){pose(i);run(5);}
+        burst(48,true);
+        check(orientations==0 && alias.equals(str("alias")) && !yes("forwardPose"),"late samples changed output");
         finish();
     }
     void configured(String profile,boolean userOff){
@@ -343,15 +302,13 @@ final class RelayFlow {
         boolean g4="gen4".equals(profile), i3="i3".equals(profile);
         check(yes("scFour")==g4 && yes("scI3")==i3,"profile changed");
         check(yes("fast")==(!g4&&fast),"wrong speed");
-        check(yes("autoMotion")==(!userOff || to.equals("qiyi")),"forgot pose option");
+        check(!yes("autoMotion"),"forgot pose option");
         named();attach();
-        boolean transmit=(g4||i3||to.equals("moyu"))&&hasSensor&&!userOff;
-        burst(180,transmit);
+        burst(180,hasSensor);
         int before=orientations;
         if(hasSensor)pose(2);
         run(400);
-        if(!transmit)check(orientations==before,"unexpected pose");
-        check(str("modelTicket").isEmpty() || "auto".equals(profile),"override allows accidental model change");
+        check(orientations==before && before==0 && field("modelTicket")==null,"sensor bypass");
         finish();
     }
     // Reproduce the diagnostic signature (0 valid commands, 3 unknown).
@@ -457,7 +414,7 @@ final class RelayFlow {
     static final String observed="42:19:7C:32:0F:A1";
     void checkOverAir(String expected){
         BluetoothLeAdvertiser adv=app.m.adapter.radio;
-        check(adv.active && Arrays.equals(GanBridge.manufacturer(Wire.mac(expected)),adv.data.payload),
+        check(adv.active && Arrays.equals(GanBridge.manufacturer(Wire.mac(expected)),adv.data.company>=0?adv.data.payload:adv.rsp.payload),
                 "manufacturer record");
         check(!app.report().contains(observed) && !app.view().toString().contains(observed),"private broadcast in UI or logs");
     }
@@ -544,6 +501,10 @@ final class RelayFlow {
         idle.app.onDestroy();Handler.clear();
     }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("steps")){
+            TurnCheckFlow.verify();
+            if(args.length>0)return;
+        }
         if(args.length==0 || args[0].equals("controls")){
             ControlFlow.verify();
             if(args.length>0)return;

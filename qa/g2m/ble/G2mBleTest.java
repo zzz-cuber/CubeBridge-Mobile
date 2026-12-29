@@ -42,7 +42,7 @@ public final class G2mBleTest {
             if (type.equals("SYNC_OK")) confirmed=value;
             counts.merge(type,1,Integer::sum);
         });
-        session.start(selected,forward?MAC:null,forward?"GAN251Ui_0506":"WCU_MY22_0506",true);
+        session.start(selected,forward?MAC:null,forward?"GAN251Ui_0506":"WCU_MY22_0506");
         Handler.run(0);
         connect();
     }
@@ -70,7 +70,7 @@ public final class G2mBleTest {
         g.cb.onServicesDiscovered(g,0);
         assert g.subscribed;
         g.cb.onDescriptorWrite(g,g.rx.descriptor,0);
-        for (int expected:forward?new int[]{0xdd}:new int[]{0xa1,0xa3,0xa4,0xac}) {
+        for (int expected:forward?new int[]{0xdd}:new int[]{0xa1,0xa3,0xa4}) {
             byte[] raw=forward?wire.gan251Decrypt(g.active,MAC):wire.moyuDecrypt(g.active,MAC);
             assert (raw[0]&255)==expected;
             g.done();
@@ -91,12 +91,36 @@ public final class G2mBleTest {
         BluetoothGattService svc=server.getService(forward?WCU:GAN);
         rx=svc.getCharacteristic(forward?WCU_RX:GAN_RX);
         tx=svc.getCharacteristic(forward?WCU_TX:GAN_TX);
+        // In a dual-role adapter Android can also report the active source link to
+        // the GATT server. It must not create, clear or block an output peer.
+        int oldPeers=count("PEER"), oldDown=count("DOWN"), oldSubs=count("SUB");
+        BluetoothDevice sourceEcho = new BluetoothDevice();
+        sourceEcho.address=selected.d.address;
+        for (BluetoothDevice reported : forward ? new BluetoothDevice[]{selected.d, sourceEcho} : new BluetoothDevice[]{selected.d}) {
+            server.cb.onConnectionStateChange(reported,0,2);
+            server.cb.onMtuChanged(reported,247);
+            Handler.run(0);
+            assert count("PEER")==oldPeers : "source link treated as output";
+            server.cb.onConnectionStateChange(reported,0,0);
+            Handler.run(0);
+            assert count("DOWN")==oldDown && count("SUB")==oldSubs && ad.advertising();
+        }
+        if (forward) {
+            server.cb.onConnectionStateChange(peer,133,2);
+            Handler.run(0);
+            assert count("PEER")==oldPeers : "failed link treated as connected";
+        }
         server.cb.onConnectionStateChange(peer,0,2);
         server.cb.onMtuChanged(peer,517);
         if (!forward) write(frame(0xdd,4,0,0xed)); // read before CCCD
         server.cb.onDescriptorWriteRequest(peer,1,rx.descriptor,false,true,0,new byte[]{1,0});
         Handler.run(0);
         assert server.response==0 && count("SUB")>=1;
+        int afterPeer=count("PEER"), afterDown=count("DOWN"), afterSub=count("SUB");
+        server.cb.onConnectionStateChange(selected.d,0,2);
+        server.cb.onConnectionStateChange(selected.d,0,0);
+        Handler.run(0);
+        assert count("PEER")==afterPeer && count("DOWN")==afterDown && count("SUB")==afterSub;
         if (forward) write(frame(0xa3));
         flush();
         assert server.sent.stream().map(this::decode).anyMatch(b->(b[0]&255)==(forward?0xa3:0xed));
@@ -192,11 +216,9 @@ public final class G2mBleTest {
     }
     void controls(){
         subscribe();
-        session.gyro(false);Handler.run(0);
-        if(!forward)g.done();
         if(forward){
             write(frame(0xac,0,0));write(frame(0xac,0,1));flush();
-            assert count("TARGET_POSE_OFF")==1 && count("TARGET_POSE_ON")==1 && countOp(0xac)==0;
+            assert count("TARGET_POSE_OFF")==0 && count("TARGET_POSE_ON")==0 && countOp(0xac)==0;
         }
         byte[] request=forward?WCU_RESET:GAN_RESET;
         byte[] invalid=request.clone();invalid[19]=1;
@@ -280,14 +302,8 @@ public final class G2mBleTest {
             Handler.run(30);
         }
         assert count("TX")==600 && count("MOVE")==600;
-        assert count("POSE")==1200 && count("GYRO_TX")==600 : counts;
-        session.gyro(false);
-        Handler.run(0);
-        if (!forward) {
-            byte[] off=wire.moyuDecrypt(g.active,MAC);
-            assert (off[0]&255)==0xac && off[2]==0;
-            g.done();
-        }
+        assert count("POSE")==0 && count("GYRO_TX")==0 && countOp(forward?0xab:0xec)==0 : counts;
+        assert g.active==null : "no AC request";
         pose();
         assert !server.pending;
         server.reject=1;
@@ -311,11 +327,10 @@ public final class G2mBleTest {
             server.cb.onMtuChanged(peer,23);
             Handler.run(1500);
             assert !server.pending : "gyro off also suppresses idle frames";
-            session.gyro(true);
             Handler.run(0);
             pose();
             flush();
-            assert count("GYRO_TX")==601;
+            assert count("GYRO_TX")==0 && countOp(0xab)==0;
             server.cb.onConnectionStateChange(peer,0,0);
             Handler.run(1100);
             assert count("DOWN")==1 && count("ADV")==2;
@@ -373,6 +388,6 @@ public final class G2mBleTest {
             assert solo.picture.equals(SOLVED) && solo.confirmed.equals("44") && solo.context.manager.server==null;
             solo.stop();
         }
-        System.out.println("PASS G2M BLE simulation: both directions, gyro, FIFO, retry, solo, stop, MY22 reconnect.");
+        System.out.println("PASS G2M BLE simulation: both directions, sensors blocked, FIFO, retry, solo, stop, MY22 reconnect.");
     }
 }

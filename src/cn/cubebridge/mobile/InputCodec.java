@@ -230,7 +230,9 @@ final class InputCodec {
         Batch out = new Batch();
         if (qiyi) {
             byte[] frame = Wire.qyInput(packet);
-            if (frame != null && (frame[0]&255)==0xcc) out.pose=Attitude.qiyi(frame);
+            if (frame != null && (frame[0]&255)==0xcc) {
+                if(!stream)out.pose=Attitude.qiyi(frame);
+            }
             else if (frame != null) qiyiFrame(frame, out);
         } else {
             if (moyu || gen == 2) require(packet.length == 20);
@@ -316,12 +318,11 @@ final class InputCodec {
         switch (d[0] & 255) {
             case 0xa1:
                 b.hardware=model(d,1,8);
-                // The status field is only a hint. Only an actual AB sample can
-                // select an orientation-capable profile or be forwarded.
+                // Offline codec tests may inspect sensors. A live link never decodes them.
                 int flag=Wire.get(d,104,5);
                 if(flag==12 || flag==0)b.gyroFlag=flag==12?1:0;
                 break;
-            case 0xab: b.pose=Attitude.moyu(d);break;
+            case 0xab: if(!stream)b.pose=Attitude.moyu(d);break;
             case 0xa3:
                 if(staleSnapshot(d[19]&255))return;
                 if(stream && ready() && !resetPending && stateWanted && (d[19]&255)!=serial){
@@ -373,7 +374,7 @@ final class InputCodec {
     private void gan2Frame(byte[] d, Batch b) {
         int count = Wire.get(d,4,8);
         switch ((d[0]&255) >> 4) {
-            case 1: b.pose=Attitude.gan(d,4);break;
+            case 1: if(!stream)b.pose=Attitude.gan(d,4);break;
             case 5: b.hardware=model(d,5,8);b.gyroFlag=Wire.get(d,104,1);break;
             case 4:
                 if (staleSnapshot(count)) return;
@@ -540,7 +541,7 @@ final class InputCodec {
 
     private void record(int op, byte[] d, int pos, int len, Batch b) {
         if(gen==4 && op==0xec) {
-            if(len>=8)b.pose=Attitude.gan(d,pos*8);
+            if(!stream && len>=8)b.pose=Attitude.gan(d,pos*8);
             return;
         }
         if(gen==4 && op==0xfc) { if(len>1)b.hardware=model(d,pos+1,len-1);return; }

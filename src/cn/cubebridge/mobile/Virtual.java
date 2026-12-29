@@ -127,30 +127,8 @@ final class Virtual implements OutputPort {
         if (old!=null) old.release();
     }
 
-    // Never queue a stream of orientations behind a turn. The handoff from
-    // the foreground service accounts for time on the way to the BLE worker.
-    public void sourceMotion(boolean enabled){
-        Session s=active;
-        if(s!=null)s.run(()->{
-            if(s.handshake.hasStartup())s.startGan();
-            s.out.sourceMotion(enabled);
-            s.handshake.sourceMotion(enabled);
-            if(!enabled)s.poses.clear();
-            else if(s.streaming() && !s.moving())s.pump();
-        });
-    }
-    public void pose(Attitude value){pose(value,0);}
-    public void pose(Attitude value,long queuedMs){
-        Session s=active;
-        if(s==null)return;
-        s.run(()->{
-            if(value==null){s.poses.clear();return;}
-            if(!s.hasPose || !s.subscribed || s.closing || s.hold || s.waitReset ||
-               queuedMs<0 || queuedMs>MotionRoute.MAX_AGE)return;
-            s.poses.offer(value,now()-queuedMs);
-            s.pump();
-        });
-    }
+    // Older in-process callers cannot inject orientation into a live link.
+    public void pose(Attitude ignored){}
 
     public void move(int face,int turn,long timeMs) {
         Session s=active;
@@ -170,7 +148,7 @@ final class Virtual implements OutputPort {
                 s.quietAfter=received+350;
                 s.settled=false;
                 for (int i=0;i<frames.size();i++) {
-                    s.enqueue(frames.get(i),Kind.TURN,received);
+                    s.enqueue(frames.get(i),Kind.TURN,received,face*2+(turn==2?1:0));
                     // Preserve a possible solved marker between the two parts
                     // of a half turn. Never hide the end of a solve in history.
                     if (s.fast && (i+1<frames.size() || s.out.solved())) s.queue.barrier();
@@ -188,7 +166,6 @@ final class Virtual implements OutputPort {
         if (s==null) return;
         if(s.qiyi && s.subscribed && !s.hold && !s.closing)listener.onEvent("QY_RESYNC");
         s.hold=true;
-        s.poses.clear();
         s.settleAt=0;
         // The outstanding operation must complete before the new baseline.
         if(s.queue.pending()>0)listener.onEvent("TURN_QUEUE_RESET");
@@ -328,6 +305,9 @@ final class Virtual implements OutputPort {
         boolean waitingToResume;
         final byte[] id;
         final String suggested;
+        final boolean carry;
+        private int sentSerial=-1;
+        private GanBridge.Notification checkedFlight;
         final InputProfile layout;
         final ArrayDeque<BluetoothGattService> services=new ArrayDeque<>();
         final Map<UUID,byte[]> readValues=new HashMap<>(), descriptions=new HashMap<>();
@@ -346,12 +326,9 @@ final class Virtual implements OutputPort {
         AdvertiseCallback advert;
         boolean subscribed, auxSubscribed, waitReset, resetReadback, closing, namedBroadcast;
         boolean paced, hold, retryWait;
-        long sendAfter,sensorAfter,submittedAt;
+        long sendAfter,submittedAt;
         boolean watching,slowReported;
         int baselineRevision,inFlightRevision;
-        byte[] sensor;
-        final PoseLane poses=new PoseLane();
-        final boolean hasPose;
         long settleAt;
         boolean settleTimer;
         int advRetries;
@@ -372,10 +349,9 @@ final class Virtual implements OutputPort {
         Session(String app,String profile,Cube initial,int battery) {
             gan="gan".equals(app);
             gan4=gan && "G4".equals(profile);
+            carry=gan && !gan4 && !GanBridge.I3.equals(profile);
             qiyi="qiyi".equals(app);
             qiyiTiming=qiyi && !listener.qiyiHistory();
-            hasPose=MotionRoute.supports(app,profile);
-            poses.reset();
             compact=!(gan || qiyi || "A".equals(profile));
             handshake=new ThreeHandshake(gan,wcu(),listener);
             queue=new RelayOutbox(wcu(),fast);
@@ -385,7 +361,7 @@ final class Virtual implements OutputPort {
             lease=new BroadcastLease(gan?listener.savedBroadcast():null);
             out=Frames.output(app,profile,id,initial,battery,qiyi && !qiyiTiming);
             InputProfile[] options=InputProfile.profiles(app);
-            layout=options[gan4?0:options.length-1]; // GAN4, GAN2, QYSC or MY3
+            layout=gan?InputProfile.ganOutput(gan4):options[options.length-1];
             configure();
         }
 
@@ -776,9 +752,7 @@ final class Virtual implements OutputPort {
             paced=retryWait=false;
             handshake.reset();
             callbackErrors=0;
-            poses.reset();
-            if(disconnect)sensor=null;
-            sensorAfter=sendAfter=0;
+            sendAfter=0;
             settleAt=0;settleTimer=false;
             sentTurnAt=-1;
             quietAfter=0;
@@ -911,7 +885,10 @@ final class Virtual implements OutputPort {
             post(() -> {
                 boolean enable=Arrays.equals(value,ENABLE);
                 int status=GATT_SUCCESS;
-                if (!desc.getUuid().equals(CCCD) || !claim(d)) status=GATT_WRITE_NOT_PERMITTED;
+                if (!desc.getUuid().equals(CCCD) ||
+                    (gan && (desc.getCharacteristic()==null ||
+                            !layout.notify.equals(desc.getCharacteristic().getUuid()))) || !claim(d))
+                    status=GATT_WRITE_NOT_PERMITTED;
                 else if (prepare) status=GATT_REQUEST_NOT_SUPPORTED;
                 else if (off!=0) status=GATT_INVALID_OFFSET;
                 else if (!enable && !Arrays.equals(value,DISABLE)) status=GATT_INVALID_ATTRIBUTE_LENGTH;
@@ -978,7 +955,7 @@ final class Virtual implements OutputPort {
             subscribed=true;
             lease.resetEvidence();
             handshake.subscribe();
-            sensorAfter=now()+180;
+            sentSerial=-1;
             listener.onEvent("MTU_"+mtu);
             listener.onEvent("SUBSCRIBE");
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
@@ -987,6 +964,8 @@ final class Virtual implements OutputPort {
                 // Wake on a query or a turn. The timer only serves passive clients.
                 if (!beforeSubscribe.isEmpty()) openGan();
                 laterEpoch(ThreeHandshake.GAN_GRACE_MS,this::startGan);
+                // Preserve one bounded recovery for a passive client that missed
+                // startup. The normal iCarry path has no recurring idle snapshots.
                 laterEpoch(1090,() -> repeatGanState(3));
                 return;
             }
@@ -1071,7 +1050,10 @@ final class Virtual implements OutputPort {
         }
 
         void settle() {
-            settleAt=now()+500;
+            // A single trailing state can repair a missing last notification.
+            // Leave a deliberate pause between turns in an iCarry practice drill.
+            // Rearming uses the latest move time. No periodic idle traffic.
+            settleAt=now()+(carry?2500:500);
             if(!settleTimer)armSettle();
         }
         void armSettle(){
@@ -1091,29 +1073,6 @@ final class Virtual implements OutputPort {
             listener.onEvent("GAN_SETTLE");
             emit(out.snapshot());
             return true;
-        }
-        void poseFailed(){
-            poses.failed(now());
-            listener.onEvent(poses.paused()?"POSE_PAUSED":"POSE_BACKOFF");
-        }
-        void sendPoseIfDue(){
-            if(!hasPose || !streaming() || handshake.warming || waitReset || callbackErrors!=0)return;
-            long t=now();
-            long wait=poses.delay(t,Math.max(sensorAfter,sendAfter));
-            if(wait<0)return;
-            if(wait>0){
-                if(!poses.timer){
-                    poses.timer=true;
-                    laterEpoch(wait,()->{poses.timer=false;pump();});
-                }
-                return;
-            }
-            byte[] f=out.pose(poses.take(t),t);
-            if(f==null || f.length+3>mtu)return;
-            sensor=f;
-            // Queue is empty and the characteristic is free. The sender below
-            // submits now or drops this optional sample on Android rejection.
-            enqueue(f,Kind.POSE,-1);
         }
 
         void receive(byte[] frame) {
@@ -1145,12 +1104,10 @@ final class Virtual implements OutputPort {
             }
             if (qiyi)listener.onEvent(reply.hello?"QY_HELLO":reply.query?"QY_STATE_QUERY":reply.reset?"QY_SYNC_REQUEST":"QY_REQUEST");
             if (reply.sensor>=0) {
-                poses.enable(reply.sensor!=0);
                 // Keep the model response for independent protocol tests.
                 // WCU Android 2.0.15 dispatches AC notifications to an
                 // unimplemented handler. ATT write confirmation is enough.
                 if(wcu())reply.data.clear();
-                listener.onEvent(reply.sensor==0?"TARGET_POSE_OFF":"TARGET_POSE_ON");
             }
             handshake.reply(reply);
             if(gan && !reply.close && !reply.reset){
@@ -1183,7 +1140,6 @@ final class Virtual implements OutputPort {
                 if (early || !out.ready()) { listener.onEvent("RX_INVALID"); return; }
                 if (!waitReset) {
                     waitReset=true;
-                    poses.clear();
                     listener.onEvent("RESET_REQUEST");
                     listener.onReset();
                 }
@@ -1212,39 +1168,27 @@ final class Virtual implements OutputPort {
         }
         void emit(byte[] frame){enqueue(frame,handshake.kind(frame,null),-1);}
         void enqueue(byte[] frame,Kind kind,long queuedAt) {
+            enqueue(frame,kind,queuedAt,-1);
+        }
+        void enqueue(byte[] frame,Kind kind,long queuedAt,int action) {
             if (!subscribed || closing) return;
             if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
             if (kind==Kind.TURN && queue.pending()==3)listener.onEvent(qiyi?"QY_BACKLOG":gan?"GAN_BACKLOG":"MY32_BACKLOG");
-            if ((wcu() && queue.size()>=128) || !queue.add(frame,kind,queuedAt)) {
+            if ((wcu() && queue.size()>=128) || !queue.add(frame,kind,queuedAt,action)) {
                 listener.onEvent("QUEUE_FULL");
                 disconnect("平板接收速度不足，重新连接后同步当前状态");
                 return;
             }
-            if(kind==Kind.INFO || kind==Kind.CAPABILITY)handshake.infoQueued();
             if(kind==Kind.TURN)listener.onTraffic(queue.pending(),0,-1,-1);
             pump();
         }
-        // The source may send its first orientation long after the device-info
-        // exchange. Advertise that change ONCE, in order, before forwarding a
-        // fresh sample. Never send an unsolicited state as a gyro update.
-        boolean refreshMotionInfo(){
-            if(!hasPose || waitReset || !streaming() || handshake.hasStartup() || !handshake.needsMotionInfo())return false;
-            byte[] info=out.motionInfo();
-            if(info==null)return false;
-            listener.onEvent("MOTION_INFO_UPDATE");
-            enqueue(info,Kind.CAPABILITY,-1);
-            return true;
-        }
-
         // Only one outstanding notification. Android's onNotificationSent is
         // the point at which the next characteristic value may be submitted.
         @SuppressWarnings("deprecation")
         void pump() {
             if (!subscribed || closing || peer==null || inFlight!=null || retryWait || hold) return;
             if(queue.isEmpty()){
-                // A delayed final baseline belongs ahead of any optional sample.
                 if(settleAt!=0 && now()>=settleAt && finishBurst())return;
-                if(!refreshMotionInfo())sendPoseIfDue();
                 return;
             }
             long delay=sendAfter-now();
@@ -1275,6 +1219,25 @@ final class Virtual implements OutputPort {
                 return;
             }
             mtuBlocked=null;
+            GanBridge.Notification checked=null;
+            if(gan){
+                // Check what we are actually about to give Android, not the
+                // original packet type. A failed submission must not advance
+                // the serial. A stale callback must never certify a new link.
+                if(f.length==20 && notifyChar.getUuid().equals(layout.notify) &&
+                        layout.generation==(gan4?4:2))
+                    checked=gan4 ? ((GanFour)out).inspectOutput(f.clone())
+                                 : ((GanTwo)out).inspectOutput(f.clone());
+                int action=submission.last.action;
+                if(checked==null || (size==1)!=(action>=0) ||
+                        !checked.matches(action,sentSerial,gan4) ||
+                        (head.kind==Kind.BASE && checked.channel!=GanBridge.Channel.STATE) ||
+                        (head.kind==Kind.INFO && checked.channel!=GanBridge.Channel.INFO)){
+                    listener.onEvent("GAN_FRAME_REJECTED");
+                    disconnect("面转与当前 GAN 型号或步号不符，已停止发送。请重新连接。");
+                    return;
+                }
+            }
             final long submit=now();
             boolean ok;
             if (Build.VERSION.SDK_INT>=33) {
@@ -1283,11 +1246,6 @@ final class Virtual implements OutputPort {
                 if (!ok) listener.onEvent("REJECT_STATUS_"+(result&65535));
             } else {
                 ok=notifyChar.setValue(f) && server.notifyCharacteristicChanged(peer,notifyChar,false);
-            }
-            if (!ok && f==sensor) {
-                queue.commit(submission);sensor=null;
-                poseFailed();
-                pump();return;
             }
             if (!ok) {
                 if (retrying!=head.data) { retrying=head.data; retries=0; }
@@ -1305,8 +1263,10 @@ final class Virtual implements OutputPort {
                 return;
             }
             retrying=null;
-            if (gan && f!=sensor) sendAfter=now()+(size>0 && fast ? 8 : 20);
+            if (gan) sendAfter=now()+(size>0 && fast ? 8 : 20);
             queue.commit(submission);
+            checkedFlight=checked;
+            if(checked!=null && checked.serial>=0)sentSerial=checked.serial;
             flight=submission;
             inFlight=f;
             submittedAt=submit;
@@ -1343,7 +1303,6 @@ final class Virtual implements OutputPort {
             // Do not free the outstanding operation while its callback could
             // still acknowledge a later turn. Close only the destination link.
             if(flightEpoch!=epoch)listener.onEvent("PREVIOUS_TX_TIMEOUT");
-            else if(inFlight==sensor)listener.onEvent("POSE_TIMEOUT");
             listener.onEvent("TX_TIMEOUT");
             txFailure();
         }
@@ -1357,21 +1316,15 @@ final class Virtual implements OutputPort {
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
                 Kind completed=flight.last.kind;
+                GanBridge.Notification checked=checkedFlight;
+                checkedFlight=null;
                 flight=null;
-                boolean orientation=inFlight==sensor;
-                if(orientation)sensor=null;
                 long submitted=sentTurnAt;
                 sentTurnAt=-1;
                 boolean turn=submitted>=0;
                 inFlight=null;
                 if (flightEpoch!=epoch) { pump(); return; }
                 if (turn) listener.onTraffic(queue.pending(),0,-1,Math.max(0,callback-submitted));
-                poses.timing(Math.max(0,callback-submittedAt),queue.pending()>=2 || status!=GATT_SUCCESS);
-                if(orientation) {
-                    if(status!=GATT_SUCCESS)poseFailed();
-                    else {poses.success();listener.onEvent("POSE_TX");}
-                    pump();return;
-                }
                 if (status!=GATT_SUCCESS) {
                     if(qiyi && turn)listener.onEvent("QY_TURN_UNCERTAIN");
                     listener.onEvent("TX_CALLBACK_"+(status&65535));
@@ -1387,7 +1340,13 @@ final class Virtual implements OutputPort {
                     return;
                 }
                 callbackErrors=0;
+                if(checked!=null)listener.onGanFrame(checked);
                 if(inFlightRevision==baselineRevision){
+                    // An explicit query, manual sync or correction can already have
+                    // covered this burst. Never let an older in-flight state cancel
+                    // the repair for a newer turn waiting behind it.
+                    if(carry && checked!=null && checked.channel==GanBridge.Channel.STATE &&
+                            queue.pending()==0)settleAt=0;
                     handshake.delivered(completed);
                     if(gan && completed==Kind.BASE){lease.delivered();recordExchange();}
                 }

@@ -54,6 +54,10 @@ final class GanTwo extends LiveFrames {
         return next;
     }
 
+    GanBridge.Notification inspectOutput(byte[] ownPacket) {
+        return GanBridge.inspect(wire.decrypt(ownPacket),false);
+    }
+
     void newSession() {
         ready = false;
         forgetHistory();

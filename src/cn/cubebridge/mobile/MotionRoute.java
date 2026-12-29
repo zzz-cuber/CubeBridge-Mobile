@@ -5,33 +5,18 @@ package cn.cubebridge.mobile;
  * alone never makes an orientation sample, and a legacy profile stays selectable. */
 final class MotionRoute {
     static final String XMD="XMD";
-    static final long SAMPLE_WINDOW=1400;
     static final long MAX_AGE=150;
     private MotionRoute(){}
-    static String choose(String target,String variant,String ganMode,boolean detected){
-        if("gan".equals(target)){
-            if("auto".equals(ganMode))return detected ? GanBridge.I3 : "B";
-            return GanBridge.select(ganMode);
-        }
-        if("qiyi".equals(target))return "B"; // Smart Player Pro: SC, face turns only.
+    // The last parameter is retained for old settings/replay callers.
+    // No sensor, including a late one, may select a different service.
+    static String choose(String target,String variant,String ganMode,boolean ignored){
+        if("gan".equals(target))return GanBridge.select(ganMode);
+        if("qiyi".equals(target))return "B";
         return variant;
     }
-    static boolean supports(String target,String model){
-        return "moyu".equals(target) ||
-               ("gan".equals(target) && (GanBridge.I3.equals(model)||GanBridge.FOUR.equals(model)));
-    }
-    static boolean needsSamples(String target,String ganMode){
-        return "moyu".equals(target) ||
-               ("gan".equals(target)&&"auto".equals(ganMode));
-    }
-    // A late sensor packet never changes the device under an active client.
-    // Offer a reversible, explicit profile change on the automatic routes.
-    static String alternative(String target,String model,String ganMode,boolean seen){
-        if(!seen || model==null)return null;
-        if("gan".equals(target) && "auto".equals(ganMode))
-            return GanBridge.I3.equals(model)?"B":("B".equals(model)?GanBridge.I3:null);
-        return null;
-    }
+    static boolean supports(String target,String model){return false;}
+    static boolean needsSamples(String target,String ganMode){return false;}
+    static String alternative(String target,String model,String ganMode,boolean seen){return null;}
     static String label(String target,String model){
         if("gan".equals(target))return GanBridge.FOUR.equals(model)?"GAN Gen4 (i4)":
                   GanBridge.I3.equals(model)?"GAN Gen2 (i3)":"GAN Gen2 (iCarry)";

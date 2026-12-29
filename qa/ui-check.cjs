@@ -37,35 +37,31 @@ async function run(){
   assert(await page.locator('[data-cmd=self]').isDisabled());
   await paint({order:3,scAuto:true,fast:true,autoMotion:true});
   assert(await page.locator('[data-cmd=self]').isEnabled());
-  const autogyro=page.locator('#motionSwitch');
-  assert.equal(await autogyro.getAttribute('aria-checked'),'true');
-  assert.match(await page.locator('#motionHint').innerText(),/魔域上报/);
-  await autogyro.tap();assert.deepEqual(await lastCommand(),['autoMotion','off']);
-  await paint({order:3,scAuto:true,fast:true,autoMotion:false});
-  await autogyro.tap();assert.deepEqual(await lastCommand(),['autoMotion','on']);
-  await paint({order:3,scAuto:false});assert(await autogyro.isDisabled());
+  const noSensors=async()=>assert.equal(await page.locator('#motionSwitch,#gyroSwitch,#motion,#poseOn,#poseOff,#sensor,#changeProfile').count(),0);
+  await noSensors();
+  await paint({order:3,scAuto:false,autoMotion:true});
+  await noSensors();
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.24/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.26/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
-    assert(!await gyro.isVisible());assert(await gyro.isDisabled());
+   await noSensors();
     assert(!await page.locator('#twoCredits').isVisible());
     assert(!await page.locator('#twoLogs').isVisible());
     assert(await page.evaluate(()=>{
       const n=commands.length;
-      document.getElementById('gyroSwitch').dispatchEvent(new MouseEvent('click'));
       document.getElementById('clearG2m').dispatchEvent(new MouseEvent('click'));
       return commands.length===n;
     }));
   };
   const twoPanel=async reverse=>{
-    assert(await gyro.isVisible());assert(await gyro.isEnabled());
+   await noSensors();
     assert.match(await page.locator('#twoCredits').innerText(),/G2M Bridge V1.1 · 原作者 hjleva/);
     assert.match(await page.locator('#twoCredits').innerText(),/z的三次方/);
     assert.equal(await page.locator('#twoApp').innerText(),reverse?'魔方星球':'WCU CUBE');
     assert.equal(await page.locator('#unverified').isVisible(),reverse);
-    assert.equal(await page.locator('#start').innerText(),'蓝牙搜索魔方');
+    assert.equal(await page.locator('#start').innerText(),'双机转译');
     for(const id of ['scMode','speedChoice','variant','apps','aliasCard','motion','performancePanel'])assert(!await page.locator('#'+id).isVisible());
     assert.equal(await page.locator('#g2m,#my22gan,#twoRoutes,#keepPanel,#marker').count(),0);
   };
@@ -77,10 +73,7 @@ async function run(){
   await paint({...gan2,app:'gan'});await twoPanel(false);
   await paint({order:2,app:'moyu'});await twoPanel(true);
   await paint(gan2);
-  assert.equal(await gyro.getAttribute('aria-checked'),'true');
-  await gyro.tap();assert.deepEqual(await lastCommand(),['g2mOff','12']);
-  await paint({...gan2,g2mGyro:false});assert.equal(await gyro.getAttribute('aria-checked'),'false');
-  await gyro.tap();assert.deepEqual(await lastCommand(),['g2mOn','12']);
+  await noSensors();
   await page.locator('#brandsmoyu').tap();assert.deepEqual(await lastCommand(),['select','moyu|gan|B|2']);
   await paint({order:2,brand:'moyu',app:'gan'});await twoPanel(true);
   await page.locator('#brandsgan').tap();assert.deepEqual(await lastCommand(),['select','gan|moyu|B|2']);
@@ -93,9 +86,9 @@ assert.equal(await fast.getAttribute('aria-pressed'),'false');
 assert(!await perf.isVisible());
 await fast.tap();assert.deepEqual(await lastCommand(),['speed','fast']);
 await paint({fast:true});assert.equal(await fast.getAttribute('aria-pressed'),'true');
-assert.match(await page.locator('#speedHint').innerText(),/魔方星球.*每 90° 单独发送.*优先.*姿态.*最新/);
+assert.match(await page.locator('#speedHint').innerText(),/魔方星球.*每 90° 发一步/);
 await paint({brand:'gan',app:'moyu',fast:true});
-assert.match(await page.locator('#speedHint').innerText(),/排队.*合发.*最多 3 步.*转动优先.*姿态.*最新.*漏步/);
+assert.match(await page.locator('#speedHint').innerText(),/排队.*合发.*最多 3 步.*漏步/);
 await paint({fast:true});
 await snap('speed-choice');
 await paint({app:'moyu',fast:true});assert(!await fast.isVisible());assert(await fast.isDisabled());
@@ -336,7 +329,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   assert(await page.locator('#inputRate').isVisible());
   assert.equal(await page.locator('#alias').innerText(),'GAN251Ui_0123');
   assert.equal(await page.locator('.face i').count(),24);
-  assert.match(await page.locator('#gyroStats').innerText(),/48 帧.*37 帧/);
+  await noSensors();
   assert.match(await page.locator('#twoCredits').innerText(),/反向适配.*待实测/);
   await page.locator('[data-cmd=copy]').tap();assert.deepEqual(await lastCommand(),['copy','']);
   const my22={...reverseLive,brand:'gan',app:'moyu',selected:{name:'GAN251Ui_1234',tail:'1234'},alias:'WCU_MY22_6743',
@@ -367,37 +360,17 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
     for(const id of ['motion','poseOn','poseOff','sensor','changeProfile'])assert(!await page.locator('#'+id).isVisible());
     assert(await page.locator('#qiNotice').isVisible());
   }
-  // Keep the profile-change checks on GAN output, which still supports both modes.
-  const late={...ganMotion,app:'gan',brand:'moyu',scAuto:true,motionSupported:false,poseModel:'GAN Gen2 (iCarry)',
-    alias:'GAN356iCarry',modelTicket:'29-9-1-ADVERTISING',modelNext:'GAN Gen2 (i3)'};
-  const switchModel=page.locator('#changeProfile');
-  await paint(late);assert.match(await switchModel.innerText(),/转发姿态/);
-  await snap('late-sensor');
-  await switchModel.tap();assert.deepEqual(await lastCommand(),['changeProfile',late.modelTicket]);
-  for(const diff of [{recovering:true},{detecting:true},{naming:true},{poseCount:0},{approval:true},{stage:'CONNECTED'},{modelTicket:''},{order:2}]){
-    await paint({...late,...diff});assert(!await switchModel.isVisible());
-  }
-  await paint({...late,motionSupported:true,stage:'SUBSCRIBED',modelNext:'GAN Gen2 (iCarry)'});
-  assert.match(await switchModel.innerText(),/仅发面转动/);
+  // Legacy preferences must never recreate a control or a live action.
+  await paint({...ganMotion,app:'gan',brand:'moyu',scAuto:true,poseOnline:true,modelTicket:'obsolete'});
+  await noSensors();
   const gyroOut={...ganMotion,app:'moyu',alias:'WCU_MY32_5108',motionSupported:true,poseModel:'WCU MY32 B'};
   await paint(gyroOut);
-  assert(!await page.locator('#qiNotice').isVisible());assert(await autogyro.isDisabled());
+  assert(!await page.locator('#qiNotice').isVisible());await noSensors();
   assert(await page.locator('#tempName').isVisible());await page.locator('#tempName').tap();
   assert.deepEqual(await lastCommand(),['tempName','29']);
-  await snap('gyro-gan');
   await paint({...gyroOut,stage:'SUBSCRIBED',tx:9,namedAdv:true,match:true});
-  assert(!await page.locator('#tempName').isVisible());assert(await page.locator('#poseOn').isVisible());
-  await page.locator('#poseOn').tap();assert.deepEqual(await lastCommand(),['poseOn','29']);
-  await paint({...gyroOut,stage:'SUBSCRIBED',forwardPose:true,poseSent:22,tx:9});
-  assert(!await page.locator('#qiNotice').isVisible());await page.locator('#poseOff').tap();
-  assert.deepEqual(await lastCommand(),['poseOff','29']);
-  await paint({...gyroOut,poseOnline:false,poseCount:0,poseDescription:'尚未检测到姿态',stage:'SUBSCRIBED'});
-  assert(!await page.locator('#poseOn').isVisible());assert(!await page.locator('#angleMeter').isVisible());
-  await paint({...gyroOut,brand:'moyu',app:'gan',solo:true,stage:'OFF',poseOnline:false,poseCount:0,hardware:'WCU_MY32',protocol:'魔域 MY3'});
-  assert(!await page.locator('#tempName').isVisible());await page.locator('#sensor').tap();
-  assert.deepEqual(await lastCommand(),['sensor','29']);
-  await paint(gyroOut);
-  await page.locator('#center').tap();assert.deepEqual(await lastCommand(),['center','29']);
+  assert(!await page.locator('#tempName').isVisible());await noSensors();
+  await paint({...gyroOut,brand:'moyu',app:'gan',solo:true,stage:'OFF'});await noSensors();
   const my32={...live,order:3,brand:'gan',app:'moyu',alias:'WCU_MY32_6190',selected:{name:'GAN356iCarry',tail:'5F89'},
      turns:365,tx:379,linkMoves:361,submitted:361,tps:5,peakTps:8,peakQueue:2,waitMean:5,waitPeak:41,ackMean:31,ackPeak:60,myCommands:8,wcuTicket:'9-3-1'};
   const watch={...my22,session:'31',stage:'SUBSCRIBED',protocol:'GAN Gen4',hardware:'251Ui',
@@ -406,12 +379,12 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   await paint(watch);await snap('g2m-live');
   const steady=await page.evaluate(state=>{
     const cells=Array.from(document.querySelectorAll('#net .face i'));
-    const element=document.getElementById('gyroSwitch');
+   const element=document.getElementById("twoLogs");
     const records=new MutationObserver(()=>{});records.observe(document.querySelector('main'),{childList:true,subtree:true});
     for(let n=1;n<=120;n++)window.update({...state,turns:state.turns+n,tps:n%20,poseCount:state.poseCount+n,
       faces:n%2?state.faces.slice(4)+state.faces.slice(0,4):state.faces});
     const changes=records.takeRecords();records.disconnect();
-    return [cells.length,cells.every(c=>c.isConnected),element===document.getElementById('gyroSwitch'),changes.length];
+    return [cells.length,cells.every(c=>c.isConnected),element===document.getElementById('twoLogs'),changes.length];
   },{...main,...watch});
   assert.deepEqual(steady,[24,true,true,0]);
   assert(await page.locator('#aliasCard').isVisible());
@@ -422,7 +395,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   assert(!await page.locator('#net').isVisible());
   await paint(watch);
   assert.match(await page.locator('#stage').innerText(),/WCU CUBE 已订阅/);
-  assert.match(await page.locator('#gyroStats').innerText(),/716 帧.*684 帧/);
+  await noSensors();
   for (const state of [watch,reverseLive,twoLive]){
     await paint(state);assert(await page.locator('#sync').isEnabled());
     await page.locator('#sync').tap();assert.deepEqual(await lastCommand(),['reset','']);
@@ -439,10 +412,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   await paint(watch);
   for(const id of ['retry','restartWcu','motion','performancePanel','speedChoice'])assert(!await page.locator('#'+id).isVisible());
   assert(!await page.locator('[data-cmd=refresh]').isVisible());
-  await gyro.tap();assert.deepEqual(await lastCommand(),['g2mOff','31']);
-  await paint({...watch,g2mGyro:false,turns:29,linkMoves:29});
-  assert.equal(await gyro.getAttribute('aria-checked'),'false');assert.equal(await page.locator('#turns').innerText(),'29');
-  await gyro.tap();assert.deepEqual(await lastCommand(),['g2mOn','31']);
+  await paint({...watch,g2mGyro:true,turns:29,linkMoves:29});await noSensors();assert.equal(await page.locator('#turns').innerText(),'29');
   await page.locator('#twoLogs summary').tap();
   assert.match(await page.locator('#logText').innerText(),/已订阅/);
   await paint({...watch,g2mLog:'<img src=bogus>测试'});
@@ -452,7 +422,7 @@ assert(!await perf.isVisible());assert(await page.locator('#inputRate').isVisibl
   await page.locator('#twoLogs summary').tap();
   await paint({...watch,stage:'ADVERTISING',hasDrop:true});assert(await drop.isVisible());
   await page.locator('#replace').tap();assert.deepEqual(await lastCommand(),['replace','31']);
-  await paint(twoLive);assert(!await gyro.isVisible());assert(await gyro.isDisabled());
+  await paint(twoLive);await noSensors();
   assert(!await page.locator('#aliasCard').isVisible());assert(!await page.locator('#out').isVisible());
   await snap('twoLive');await page.locator('#stop').tap();assert.deepEqual(await lastCommand(),['stop','']);
 // Simulate a delayed phone-side callback in both modes. These are UI fixtures, not device results.
@@ -470,8 +440,7 @@ assert.match(await page.locator('#rateNote').innerText(),/含补步.*官方 TPS/
 assert.deepEqual(await page.locator('#metrics b').allTextContents(),['2 步','57 ms','90 ms']);
 assert.deepEqual(await page.locator('#metrics span').allTextContents(),['4 步','119 ms','120 ms']);
 assert.deepEqual(await page.locator('#packetTotals b').allTextContents(),['363','141']);
-assert(!await page.locator('#poseOn').isVisible());assert(await page.locator('#poseOff').isVisible());
-assert(await page.locator('#center').isVisible());assert.match(await page.locator('#poseHint').innerText(),/转动优先/);
+  await noSensors();
 await snap('speed-live');
 await page.locator('#perfDetail summary').tap();
 assert.match(await page.locator('#perfDetail summary').innerText(),/非端到端/);
@@ -538,14 +507,11 @@ for(const fast of [false,true]){
   assert(!await page.locator('#qyWarning').isVisible());
 }
 
-await paint({...burst,targetPoseOff:true,forwardPose:false});
-assert(!await page.locator('#poseOn').isVisible());assert.match(await page.locator('#poseHint').innerText(),/目标 App 已关闭/);
-await paint({...burst,posePaused:true,forwardPose:false});
-assert(!await page.locator('#poseOn').isVisible());assert.match(await page.locator('#poseHint').innerText(),/三次/);
+  await paint({...burst,targetPoseOff:true,forwardPose:true});await noSensors();
 await paint({...burst,forwardPose:false,fast:false,packed:0,waitMean:0,waitPeak:0,ackMean:-1,ackPeak:-1});
 assert.equal(await page.locator('#speedStatus').innerText(),'标准');
 assert.deepEqual(await page.locator('#metrics b').allTextContents(),['2 步','0 ms','—']);
-assert(await page.locator('#poseOn').isVisible());
+  await noSensors();
 await paint({...my32,linkMoves:0,submitted:0,peakQueue:0,waitMean:-1,waitPeak:-1,ackMean:-1,ackPeak:-1});
 assert.deepEqual(await page.locator('#metrics b').allTextContents(),['0 步','—','—']);
 assert.deepEqual(await page.locator('#metrics span').allTextContents(),['0 步','—','—']);
@@ -604,8 +570,7 @@ await paint(my32);await snap('my32');
        await twoPanel(brand==='moyu');
        assert(await page.evaluate(()=>{
          const box=id=>document.getElementById(id).getBoundingClientRect();
-         return box('gyroTitle').right<=box('gyroSwitch').left && box('start').bottom<innerHeight &&
-          box('gyroSwitch').height>=44 && box('start').height>=44 && box('twoCredits').bottom<innerHeight;
+    return box('start').bottom<innerHeight && box('start').height>=44 && box('twoCredits').bottom<innerHeight;
        }),'two-layer UI fits at '+width);
      }else await g2mBlocked();
      const timing=order===3&&app==='qiyi'&&brand!=='qiyi';
@@ -625,7 +590,7 @@ await paint(my32);await snap('my32');
    if(width===320)await snap('narrow');
    await paint(my22);assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 overflow '+width);
    await paint({...watch,hasDrop:true,poseCount:63680,poseSent:3412,g2mLog:'abc'.repeat(380)});
-   assert(await drop.isVisible());assert(await gyro.isVisible());
+   assert(await drop.isVisible());await noSensors();
    await page.locator('#twoLogs summary').tap();
    assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'MY22 diagnostic overflow '+width);
    await page.locator('#twoLogs summary').tap();
@@ -645,7 +610,7 @@ assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'per
      assert.equal(cols,state.order||3);
    }
   }
-  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts plus 25 GAN output layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, gyro toggles, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, QiYi timing choice on both sources, zero network calls.');
+  assert.deepEqual(errors,[]);console.log('Panel PASS: 55 layouts plus 25 GAN output layouts (5 widths), initial 3x3, G2M selection for 2x2 both directions, single-action search, session guard, device selection, no gyro controls, live counters, escaped logs and clear, copy name, solo, saved diagnostic, permissions, ticketed 3x3 reset, 120 G2M and 81 3x3 in-place updates, speed metrics, QiYi timing choice on both sources, zero network calls.');
  }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -116,7 +116,7 @@ async function run([brand,model,name,mac,sensor]:string[],stride:number,history:
     });
     const pass=!invalid && moves.length===expected.length && wrong===-1 &&
         axes && gyro.length===poses.length && endOK &&
-        (brand==='qiyi' || sensor==='no' ? poses.length===0 : poses.length===90);
+        poses.length===0 && gyro.length===0;
     console.log((pass?'PASS':'CHECK')+' '+brand+'/'+model+' stride='+stride+(brand==='qiyi'?' history='+history:'')+' identity='+(mf?'broadcast':'fixture')+' start-query='+ready+
         ' commands='+commands+' unmatched='+invalid+' packets='+sent+' moves='+moves.length+
         ' firstError='+wrong+' gyro='+gyro.length+'/'+poses.length+' axes='+axes+' final='+endOK);

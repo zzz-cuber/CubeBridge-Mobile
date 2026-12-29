@@ -169,7 +169,7 @@ public final class Replay {
                     gen4.seed(cube, battery);
                 }
             }
-            if (connected && batch.pose != null) for (Peer peer : peers) peer.pose(batch.pose);
+            if(batch.pose!=null)throw new AssertionError("live sensor sample");
             for (InputCodec.Move move : batch.moves) {
                 if (cube == null) throw new AssertionError(label + " move before baseline");
                 cube.move(move.face, move.turn);
@@ -208,7 +208,7 @@ public final class Replay {
             String result = label + " PASS: MOVE=" + matched + " FACELETS=" + snapshots;
             if (!fromGan) result += " GAN iCarry=" + gen2.checked() + " i3=" + i3.checked() +
                     " Gen4=" + gen4.checked();
-            for (Peer peer : peers) result += peer.finish(cube, matched, expectedPoses);
+            for (Peer peer : peers) result += peer.finish(cube, matched, 0);
             System.out.println(result);
         }
     }
@@ -225,13 +225,17 @@ public final class Replay {
             // Compare the beta.13 MY22 adapter against an independent decoder.
             BridgeProtocol g2m=BridgeProtocol.INSTANCE;
             G2mReverse adapter=new G2mReverse();
-            adapter.start(true);
+            adapter.start();
             int generated=0, moves=0;
             TwoInput fixture="2".equals(id[3])?new TwoInput(false,Wire.mac(id[4]),false):null;
             boolean sc = label.startsWith("QYSC-S-");
             MoveCheck check = "moves".equals(id[5]) ? new MoveCheck(label, id[1]) : null;
             InputCodec codec = fixture!=null?null:new InputCodec(id[1], Integer.parseInt(id[2]), Wire.mac(id[4]),
                     false, Integer.parseInt(id[3]), check != null);
+            // Independent offline parser keeps the original annotation check;
+            // the live parser must ignore every one of those orientation samples.
+            InputCodec reference=check==null?null:new InputCodec(id[1],Integer.parseInt(id[2]),Wire.mac(id[4]),false);
+            if(reference!=null)reference.begin();
             if(fixture!=null)fixture.begin();else codec.begin();
             List<Attitude> samples = new ArrayList<>();
             int received = 0, rejected = 0, startup = 0;
@@ -265,17 +269,11 @@ public final class Replay {
                         byte[] clear=g2m.moyuDecrypt(frame(row),Wire.mac(id[4]));
                         List<byte[]> outputs=adapter.fromWcu(clear);
                         moves+=b.moves.size();
-                        for(byte[] sent:outputs) if((sent[0]&255)==0xec) {
-                            BridgeProtocol.GanQuaternion quat=g2m.parseGanGen4(sent).getQuaternion();
-                            Attitude sample=Attitude.moyu(g2m.makeWcuGyroscope(quat));
-                            if(b.pose==null || sample==null || Math.abs(sample.x-b.pose.x)>6e-5 ||
-                               Math.abs(sample.y-b.pose.y)>6e-5 || Math.abs(sample.z-b.pose.z)>6e-5 ||
-                               Math.abs(sample.w-b.pose.w)>6e-5) throw new AssertionError("G2M gyro conversion");
-                            if(connected)generated++;
-                        }
+                        for(byte[] sent:outputs)if((sent[0]&255)==0xec)generated++;
                     }
-                    if (b.pose != null) {
-                        if (connected) samples.add(b.pose);
+                    Attitude sample=reference==null?b.pose:reference.feed(frame(row)).pose;
+                    if (sample != null) {
+                        if (connected) samples.add(sample);
                         else ++startup;
                     }
                     if (b.unsupportedSlice || b.mismatch) throw new IllegalStateException("state mismatch");
@@ -304,9 +302,9 @@ public final class Replay {
                 System.out.println(label+" live status OK: pairs="+pairs+" flags="+flags);
             }
             if(fixture!=null){
-                System.out.println("G2M reverse: ready="+adapter.getReady()+" converted="+generated+"/"+expected+
+                System.out.println("G2M reverse: ready="+adapter.getReady()+" forwarded poses="+generated+"/"+expected+
                     " moves="+adapter.getTurns()+"/"+moves);
-                if(!adapter.getReady() || generated!=expected || adapter.getTurns()!=moves)
+                if(!adapter.getReady() || generated!=0 || adapter.getTurns()!=moves)
                     throw new AssertionError("MY22 replay mismatch");
             }
             boolean ok = rejected == 0 && expected == samples.size() && worst <= 1e-7;

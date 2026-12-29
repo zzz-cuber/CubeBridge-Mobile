@@ -43,7 +43,6 @@ internal class G2mRadio(
     )
     private val bridge = G2mReverse()
     private var active = false
-    private var gyro = true
     private var cube: BluetoothDevice? = null
     private lateinit var cubeMac: ByteArray
     private var input: Input? = null
@@ -91,11 +90,6 @@ internal class G2mRadio(
         link.gatt = device.connectGatt(context, false, link, BluetoothDevice.TRANSPORT_LE,
             BluetoothDevice.PHY_LE_1M_MASK, handler)
         if (link.gatt == null) link.lost("无法打开实体连接") else link.monitor()
-    }
-    fun setGyro(enabled: Boolean) {
-        gyro = enabled
-        if (!enabled) output?.pose = null
-        safely { input?.takeIf { it.listening }?.send(bridge.setGyro(enabled)) }
     }
     fun writeSolved() = input?.writeSolved() == true
 
@@ -147,7 +141,6 @@ internal class G2mRadio(
             if (input !== this) return
             input = null
             close()
-            output?.pose = null
             if (tries >= 4) return fail("$reason，重连未成功。请唤醒魔方后重新搜索。")
             val wait = 1000L shl tries++
             event("RECONNECT", "$reason，${wait / 1000} 秒后重连。")
@@ -202,7 +195,7 @@ internal class G2mRadio(
                 lastRead = now()
                 deadline = lastRead + 12_000
                 nextPower = lastRead + 120_000
-                bridge.start(gyro).forEach { send(it) }
+                bridge.start().forEach { send(it) }
             }
         }
         fun refreshPicture() {
@@ -268,7 +261,7 @@ internal class G2mRadio(
                 if (op == 0xa2) sync.written(status == 0) {
                     lastRead = now()
                     // Keep reset readback separate from normal recovery. It must
-                    // be submitted now, ahead of a newly queued gyro preference.
+                    // be submitted in order.
                     commands.addFirst(ByteArray(20).also { it[0] = 0xa3.toByte() })
                     drain()
                     writing && opInFlight == 0xa3
@@ -286,7 +279,6 @@ internal class G2mRadio(
             if (!live(g) || ch !== rx || !listening || bytes.size != 20) return
             safely {
                 val moves = bridge.turns
-                val poses = bridge.poses
                 val battery = bridge.battery
                 val raw = BridgeProtocol.moyuDecrypt(bytes, cubeMac)
                 if (sync.reading && raw.op() == 0xa3) {
@@ -305,7 +297,6 @@ internal class G2mRadio(
                 }
                 val frames = bridge.fromWcu(raw)
                 if (bridge.battery != battery && bridge.battery >= 0) event("BATTERY", bridge.battery.toString())
-                if (bridge.poses != poses) event("POSE", "")
                 if ((bridge.needsState || (synced && !bridge.ready)) && !recovering) {
                     event("GAP","")
                     recovering = true
@@ -357,7 +348,6 @@ internal class G2mRadio(
         private var flight: Frame? = null
         private var waiting = false
         private var retries = 0
-        var pose: ByteArray? = null
 
         // Android server callbacks arrive on binder threads. Never let a callback
         // belonging to a closed server advance its replacement's queue.
@@ -474,7 +464,6 @@ internal class G2mRadio(
             retries = 0
             early.clear()
             fifo.clear()
-            pose = null
         }
         private fun reply(d: BluetoothDevice, req: Int, status: Int, offset: Int = 0, value: ByteArray? = null) {
             if (server?.sendResponse(d, req, status, offset, value) != true && peer == d)
@@ -570,27 +559,19 @@ internal class G2mRadio(
             }
         }
 
-        // G2M FIFO. Deliver all ordered actions and responses; the newest EC
-        // orientation uses only spare slots and can never block a waiting turn.
+        // Send only state, actions and command responses.
         fun enqueue(raw: ByteArray) {
             if (!subscribed || output !== this) return
-            if (raw.op() == 0xec) {
-                if (!gyro) return
-                pose = raw
-            } else {
+            if (raw.op() == 0xec) return
                 if (fifo.size >= 192) return drop("魔方星球通知积压，正在重新同步。")
                 fifo.addLast(Frame(BridgeProtocol.gan251Encrypt(raw, virtualMac), raw.op(), epoch))
-            }
             pump()
         }
         private fun pump() {
             val d = peer ?: return
             val host = server ?: return
             if (!subscribed || waiting || flight != null) return
-            val frame = fifo.pollFirst() ?: pose?.let {
-                pose = null
-                Frame(BridgeProtocol.gan251Encrypt(it, virtualMac), 0xec, epoch)
-            } ?: return
+            val frame = fifo.pollFirst() ?: return
             val ok = try {
                 if (Build.VERSION.SDK_INT >= 33)
                     host.notifyCharacteristicChanged(d, notify, false, frame.packet) == 0
@@ -620,7 +601,6 @@ internal class G2mRadio(
                 retries = 0
                 when (frame.op) {
                     0x01 -> event("TX", "")
-                    0xec -> event("GYRO_TX", "")
                 }
             }
             pump()
