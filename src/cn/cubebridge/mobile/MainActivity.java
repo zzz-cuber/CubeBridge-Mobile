@@ -632,6 +632,7 @@ public final class MainActivity extends Activity {
             case "retryDirect":retryDirect(argument);break;
             case "retryDirectModel":retryDirectModel(argument);break;
             case "keepName":service.keepCurrentName(argument,suggestion);break;
+            case "carryStyle":service.carryStyle(argument);render();break;
             case "scMode":
                 if ("gen2".equals(argument)||"gen4".equals(argument)||"i3".equals(argument)||"auto".equals(argument)){
                     service.scMode(argument);nextCheck=0;render();

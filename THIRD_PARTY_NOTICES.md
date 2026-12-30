@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.26 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.27 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 29 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.26)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 30 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.27)核对版本和附件。
+
+## beta.27 · iCarry 发送顺序与停止回执
+
+z的三次方在魔域三阶转 iCarry 路线上加入「开发板顺序」和「兼容补图」，调整订阅时的发送次序、直接读取、面转间隔和同一连接重新订阅时的历史处理。三阶转译停止时检查 Android GATT 服务的断开回调，新增超时、异常及重连测试。本版沿用下方列出的上游项目、许可和作者署名。开发板顺序为本项目的 Android 实现，逐包核对使用合成输入，原厂应用和实机无线链路仍需另测。
 
 ## beta.26 · 面转通知核对与设备兼容
 

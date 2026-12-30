@@ -1,23 +1,27 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none';script-src 'sha256-Rqj+M9dYGBHbVUMQd4DhY6nvYrHQZdFzqjahgD5KyYE='"><title>面转核对速查 · CubeBridge beta.26</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none';script-src 'sha256-6mmMjvCIBL5eYVcmgYUExy8ecoe0JgO+52qgNtdxBLc='"><title>面转核对速查 · CubeBridge beta.27</title>
 <style>
 *{box-sizing:border-box}body{background:#f2f6fa;color:#122f51;margin:0;font:16px/1.7 system-ui,sans-serif}main{max-width:660px;margin:auto;padding:22px 16px}h1{font-size:26px;line-height:1.4;margin:.35em 0}h2{font-size:19px;margin:0 0 6px}header,footer{padding:0 4px}header small{color:#096b64;font-weight:700}section{padding:18px;margin:15px 0;background:white;border-radius:16px;border:1px solid #dfe7ed}section p{margin:.4em 0}strong{color:#075e53}.steps{display:flex;gap:6px;text-align:center;margin:14px 0}.steps b{flex:1;background:#e6f1ff;border-radius:12px;padding:8px 0;font-size:25px}dl{margin:0}dt{font-weight:700;margin-top:10px}dd{margin:0;color:#394f67}.warn{background:#fff4e3;border-color:#f0d7b2}footer{font-size:14px;color:#486179}a{color:#1656aa}code{font-size:.94em;overflow-wrap:anywhere}@media print{section{break-inside:avoid}body{font-size:14px;background:#fff}}label{font-weight:600;display:block;margin-top:12px}textarea{width:100%;font-size:16px;margin:6px auto 10px;min-height:105px;border-radius:8px;border:1px solid #a7bad0;padding:10px;font-family:inherit;resize:vertical}button{font:inherit;font-size:15px;font-weight:600;padding:8px 12px;border:0;border-radius:9px;background:#e9eff5;color:#143556;cursor:pointer;min-height:44px}button:hover{background:#dce7fa}#run{background:#1458c9;color:white}.actions{display:flex;flex-wrap:wrap;gap:6px}#result{padding:12px;background:#f2f6fa;border-radius:12px;margin-top:12px}#result h3{font-size:17px;margin:5px 0}#marker{color:#075e53;font-weight:600}#counts{white-space:pre-line;font-size:14px;line-height:1.65;color:#35587d}#next{font-size:15px}button:focus-visible,textarea:focus-visible{outline:2px solid #095fe5;outline-offset:3px}@media(max-width:360px){.actions button{flex:1;white-space:nowrap;padding:8px 4px;font-size:14px}}
 </style></head>
-<body><main><header><small>CubeBridge Mobile · beta.26</small>
+<body><main><header><small>CubeBridge Mobile · beta.27</small>
 <h1>连上魔方星球却没跟转？</h1>三阶魔域或奇艺转魔方星球。打开中转手机的「面转核对」，准备好另一台设备的原版练习页。</header>
+<section><h2>先看本次型号</h2><p>魔域三阶转 iCarry 在「全面版」选择「开发板顺序」，不需要开发板，停手不自动补图。对照旧版可在停止转译后换「兼容补图」。原版设备平时只打开魔方星球。</p></section>
+
 <section><h2>先停手，再拧四步</h2><p>核对这次选中的设备和起始图案，记下四项计数。静置 5 秒，只整体转向再回正，步数应不变。点「在练习页核对四步」。</p><div class="steps"><b>R</b><b>U</b><b>U′</b><b>R′</b></div>
 <p>每步停一秒。看右面、顶面、顶面反向、右面反向。最后恢复起始图案，<strong>每一步都要看</strong>。</p></section>
 <section class="warn"><h2>看到「写入未识别」时</h2><p>先保存摘要。若练习页不跟转，停手退出练习，点「换方式直连」一次，用原版重新选设备。仍未识别时再重开并核对广播。</p><p>正常查询稍后到达会撤下提示。只有查询为零、没出现异常写入时，可以继续看四步。</p></section>
 <section><h2>同一次订阅，比较前后</h2><dl><dt>面转应增加 4</dt><dd>最后一步为 R′。这是手机收到的发送回调，原版是否显示仍要自己确认。</dd><dt>姿态应为 0</dt><dd>本版二阶、三阶都不转发姿态。单独转动整颗魔方不应计步。</dd><dt>图案和电量可按查询增加</dt><dd>注意区分电量通知次数和百分比。若百分比跳变，记下两端当时的数值。</dd></dl></section>
 <section class="warn"><h2>原版没动，先保存摘要</h2><p>选「没有跟转」，记录最早出错的一步，保持连接并打开「查看连接摘要」。原版退出练习，停手后再按提示「重开并核对广播」。请遮住账号、完整地址和配对码。</p><p>若实体步数也不动，先查实物连接。不要用「复原同步」试探。</p></section>
 <section><h2>型号与通道</h2><p>iCarry 和普通 i3 的通知简称为 <code>28BE4CB6</code>，面转、图案、电量共用一条通知通道，靠帧类型区分。i4 的通知简称为 <code>FFF6</code>。请核对本次广播名和原版实际选中的型号。</p></section>
+<section><h2>中转已停，原版还连着？</h2><p>等约两秒，点首页「查看摘要」。系统已报告断开时，先刷新原版设备页，核对当前连接。若系统仍显示连接或回调超时，先在原版主动断开。可在下方粘贴停止后的摘要，同时核对面转和断开结果。</p></section>
+
 <section id="report"><h2>读懂一份连接摘要</h2>
 <p>可选。粘贴三阶转魔方星球时的「查看连接摘要」。也能看旧版完整摘要中未识别的开场写入。只在当前页面读取计数，页面不联网、不保存原文。</p>
 <label for="source">本次连接摘要</label><textarea autocomplete="off" autocapitalize="off" spellcheck="false" id="source" maxlength="45000" placeholder="在这里粘贴文本，或先试试示例"></textarea>
 <div class="actions"><button id="run" type="button">查看结果</button><button type="button" id="demo">试用示例</button><button type="button" id="clear">清空</button></div>
-<div id="result" role="status" aria-live="polite" hidden><small id="marker"></small><h3 id="summaryTitle"></h3><div id="counts"></div><p id="next"></p></div>
+<div id="result" role="status" aria-live="polite" hidden><small id="marker"></small><h3 id="summaryTitle"></h3><div id="counts"></div><p id="next"></p><p id="finish" hidden></p></div>
 </section>
-<footer>制作者 z的三次方 · 二阶 G2M Bridge V1.1 原作者 hjleva<br>本页可离线阅读。<a href="https://github.com/zzz-cuber/CubeBridge-Mobile/blob/v0.2.0-beta.26/docs/gan26.md">联网查看图解和技术资料</a></footer></main><script>
+<footer>制作者 z的三次方 · 二阶 G2M Bridge V1.1 原作者 hjleva<br>本页可离线阅读。<a href="https://github.com/zzz-cuber/CubeBridge-Mobile/blob/v0.2.0-beta.27/docs/gan27.md">联网查看图解和技术资料</a></footer></main><script>
 'use strict';
 const by=id=>document.getElementById(id),source=by('source');
 function decodeSummary(value){
@@ -54,7 +58,7 @@ function decodeSummary(value){
     const sent=line(/^最近一次订阅，转动通知发送成功/).match(/发送成功\s+(\d{1,9})\s+次/);
     if(model&&oldPose&&sent)return opening(model[1]+' · 无分类行\n面转回执 '+sent[1]+' · 已发姿态 '+oldPose[1]);
   }
-  if(!cards.length)return msg('没有本轮 GAN 分类行','确认正在使用 beta.26，已在三阶转魔方星球的路线建立订阅。请复制完整摘要。');
+  if(!cards.length)return msg('没有本轮 GAN 分类行','确认正在使用 beta.27，已在三阶转魔方星球的路线建立订阅。请复制完整摘要。');
   const m=cards[0].match(/^GAN 通知\s+(iCarry|i3|i4)\s*·\s*(28BE4CB6|FFF6)\s+回执\s+面转\s+(\d{1,9})\s+图案\s+(\d{1,9})\s+电量\s+(\d{1,9})\s+姿态\s+(\d{1,9})\s+资料\s+\d{1,9}\s+历史\s+\d{1,9}\s+拦截\s+(\d{1,9})\s+电量查询\s+\d{1,9}\s*$/);
   if(!m)return msg('分类行不完整','请从「GAN 通知」复制到「电量查询」后的数字。保留原始的分行格式。');
   const [_,model,port,turn,pic,power,pose,reject]=m;
@@ -74,12 +78,24 @@ function render(example=false){
  by('result').hidden=false;
  by('marker').textContent=example?'模拟示例 · 仅演示':'本页本地读取';
  by('summaryTitle').textContent=r.title;
- by('counts').textContent=r.counts;by('next').textContent=r.next;
+ const end=source.value.split(/\r?\n/).filter(a=>/^停止结果\s/.test(a));
+  const finish=by('finish');finish.hidden=true;finish.textContent='';
+  if(end.length===1){
+    const z=end[0];
+    let t=/PROFILE_LINK\b/.test(z)?'系统仍显示同设备有连接，请在原版主动断开并刷新。':
+          /ACK_\d+_\d+/.test(z)?'已有目标断开回调。若原版仍显示连接，请刷新设备页并核对当前设备。':
+          /TIMEOUT_|REQUEST_ERROR_|未确认/.test(z)?'未确认断开。请在原版断开并检查中转蓝牙权限。':
+          /NO_ACCESS|NO_LINK/.test(z)?'停止时没有已确认的目标连接，请先检查订阅。':
+          /等待安卓/.test(z)?'还在等待系统回调，稍后请重新复制摘要。':'';
+    if(z.includes('CLEANUP_ERROR'))t+=' 请核对本机服务和临时蓝牙名。';
+    if(t){finish.textContent='停止检查　'+t;finish.hidden=false}
+  }
+  by('counts').textContent=r.counts;by('next').textContent=r.next;
 }
 const demo='3×3  moyu → gan   B\n收取步数 4  通知次数 9  曾订阅 是\n四步核对  使用者反馈练习页未跟转\nGAN 有效指令 3  未识别指令 0\nGAN 通知 iCarry · 28BE4CB6  回执  面转 4  图案 2  电量 2  姿态 0  资料 1  历史 0  拦截 0  电量查询 1\nGAN 订阅 1 次  长度异常 0 次  最近订阅收到图案查询 是  控制帧 0  广播标识 默认  初始图案回执 有  手动补发请求 0 次';
 by('run').onclick=()=>render(source.value===demo);
 by('demo').onclick=()=>{source.value=demo;render(true)};
-function reset(){source.value='';by('result').hidden=true;by('demo').disabled=false}
+function reset(){source.value='';by('result').hidden=true;by('finish').textContent='';by('demo').disabled=false}
 by('clear').onclick=()=>{reset();source.focus()};
 source.addEventListener('input',()=>{by('result').hidden=true;by('demo').disabled=!!source.value.trim()&&source.value!==demo});
 window.addEventListener('pagehide',reset);

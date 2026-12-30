@@ -145,6 +145,26 @@ public class NativePanelTest {
         v.put("approval",true).put("ticket",47);paint();ShadowAlertDialog.getLatestAlertDialog().cancel();waitFor(30);
         assertEquals(Collections.singletonList("reject=47"),events);
     }
+    @Test public void carrySelectionAndDisconnect()throws Exception{
+        v.put("brand","moyu").put("app","gan").put("carryRoute",true).put("carryBoard",true);
+        paint();
+        click("兼容补图","carryStyle=compat");
+        v.put("carryBoard",false);paint();assertNotNull(find(panel,"2.5 秒"));
+        click("开发板顺序","carryStyle=board");
+        v.put("carryBoard",true).put("carryStyle","开发板顺序").put("ganPort","iCarry · 28BE4CB6");
+        active();
+        assertNull(find(panel,"兼容补图",true));
+        assertNotNull(find(panel,"开发板顺序"));
+        click("停止转译","stop=");
+        v.put("running",false).put("ready",false).put("stage","OFF").put("phase","IDLE")
+            .put("lastTest",true).put("note","转译已停，等待安卓报告目标设备断开。");paint();
+        assertNotNull(find(panel,"等待安卓"));
+        v.put("note","转译已停，目标断开未确认。请在原版 App 断开并刷新设备页。");paint();
+        assertNotNull(find(panel,"未确认"));assertNull(find(panel,"等待安卓"));
+        click("查看连接摘要","report=");
+        v.put("carryRoute",false).put("scFour",true).put("note","");paint();
+        assertNull(find(panel,"兼容补图",true));
+    }
     @Test public void feedbackRecovery()throws Exception{
         v.put("lastTest",true).put("hasDrop",true).put("restorable",true);paint();
         click("恢复原蓝牙名","restoreName=");click("查看上次断连","viewDrop=");click("查看连接摘要","report=");

@@ -16,6 +16,8 @@ interface OutputPort {
         default int previousLayouts(){return 0;}
         default boolean qiyiHistory(){return false;}
         default boolean fastMode(){return false;}
+        default boolean carryBoard(){return false;}
+        default long carryOriginMs(){return 0;}
         default void onAddressWindow(long ticket){}
         // Internal only. Neither goes to the WebView, logs or the diagnostic report.
         default byte[] savedBroadcast(){return null;}
@@ -33,6 +35,10 @@ interface OutputPort {
     String suggestedName(String app,String profile);
     void start(String app,String profile,Cube initial,int battery);
     void stop();
+    /** One terminal result, independent of the normal listener which is silenced on stop. */
+    default void stopWithResult(java.util.function.Consumer<String> done){
+        stop();done.accept("LOCAL");
+    }
     default void sourceMotion(boolean enabled){}
     void pose(Attitude value);
     default void pose(Attitude value,long queuedMs){pose(value);}

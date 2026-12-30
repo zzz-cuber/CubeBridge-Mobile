@@ -152,7 +152,8 @@ add("android.app.Service","""import android.content.*; public class Service exte
     public void onCreate(){} public void onDestroy(){}
     public android.os.IBinder onBind(Intent i){return null;}
     public int onStartCommand(Intent i,int flags,int id){return 0;}
-    public void stopSelf(int... id){} public void startForegroundService(Intent i){}
+    public int stopCount;
+    public void stopSelf(int... id){++stopCount;} public void startForegroundService(Intent i){}
     public void startForeground(int id,Notification n,int... type){}
     public void stopForeground(int flags){}
 }""")
@@ -263,10 +264,14 @@ stubs[settings] = stubs[settings].replace('int mode;', 'int mode,timeout;public 
     'setTimeout(int ms){', 'setTimeout(int ms){timeout=ms;').replace(
     'settings.mode=mode;', 'settings.mode=mode;settings.connection=connection;settings.timeout=timeout;')
 
+# Simulate the normal case. StopFlow overrides the delay per connection to
+# test silent, late and rejected requests independent of the app's timeout.
+server = 'android.bluetooth.BluetoothGattServer'
+stubs[server] = stubs[server].replace('disconnectDelay=-1;', 'disconnectDelay=30;')
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
          ('MainActivity','G2mHost','BroadcastDialog','SelfCheck','BuddySetup')]
-files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','ControlFlow','TurnCheckFlow','QiyiTiming','BuddyFlow','DirectFlow')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','ControlFlow','TurnCheckFlow','QiyiTiming','BuddyFlow','DirectFlow','StopFlow')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():

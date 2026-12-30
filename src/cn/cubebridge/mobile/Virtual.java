@@ -127,6 +127,13 @@ final class Virtual implements OutputPort {
         if (old!=null) old.release();
     }
 
+    @Override public void stopWithResult(java.util.function.Consumer<String> done){
+        Session old=active;
+        active=null;
+        if(old==null){done.accept("NO_LINK");return;}
+        old.retire(done);
+    }
+
     // Older in-process callers cannot inject orientation into a live link.
     public void pose(Attitude ignored){}
 
@@ -154,7 +161,7 @@ final class Virtual implements OutputPort {
                     if (s.fast && (i+1<frames.size() || s.out.solved())) s.queue.barrier();
                 }
                 s.out.movePublished(now());
-                if (s.gan) s.settle();
+                if (s.gan && !s.boardMode) s.settle();
             }
         });
     }
@@ -247,7 +254,7 @@ final class Virtual implements OutputPort {
             if(s.handshake.hasStartup())s.startGan();
             if (!s.out.setBattery(level) || !s.streaming() || s.qiyiTiming) return;
             s.queue.barrier();
-            if (s.moving()) {
+            if (!s.boardMode && s.moving()) {
                 s.deferPower=true;
                 s.deferExtras();
             } else {
@@ -305,7 +312,7 @@ final class Virtual implements OutputPort {
         boolean waitingToResume;
         final byte[] id;
         final String suggested;
-        final boolean carry;
+        final boolean carry,boardMode;
         private int sentSerial=-1;
         private GanBridge.Notification checkedFlight;
         final InputProfile layout;
@@ -350,6 +357,7 @@ final class Virtual implements OutputPort {
             gan="gan".equals(app);
             gan4=gan && "G4".equals(profile);
             carry=gan && !gan4 && !GanBridge.I3.equals(profile);
+            boardMode=carry && listener.carryBoard();
             qiyi="qiyi".equals(app);
             qiyiTiming=qiyi && !listener.qiyiHistory();
             compact=!(gan || qiyi || "A".equals(profile));
@@ -360,6 +368,7 @@ final class Virtual implements OutputPort {
             emitted=id;
             lease=new BroadcastLease(gan?listener.savedBroadcast():null);
             out=Frames.output(app,profile,id,initial,battery,qiyi && !qiyiTiming);
+            if(boardMode)((GanTwo)out).carryClock(listener.carryOriginMs());
             InputProfile[] options=InputProfile.profiles(app);
             layout=gan?InputProfile.ganOutput(gan4):options[options.length-1];
             configure();
@@ -735,13 +744,73 @@ final class Virtual implements OutputPort {
             if(cb!=null)radio.stopAdvertisingSet(cb);
             else if (previous!=null) radio.stopAdvertising(previous);
         }
+        // Keep only our GATT server and its confirmed owner until the stack reports
+        // DISCONNECTED. Observing a system-wide connection alone never grants ownership.
+        private BluetoothDevice retiring;
+        private java.util.function.Consumer<String> retired;
+        private boolean stopError,requestError;
+        private int stopAttempts;
+        private final Runnable retryCancel=()->{if(retiring!=null)cancelOwner();};
+        private final Runnable limitCancel=()->finishRetirement(requestError?"REQUEST_ERROR":"TIMEOUT");
+
+        void retire(java.util.function.Consumer<String> done){
+            retired=done;
+            boolean observed=prospective!=null;
+            retiring=peer;
+            try{stopAdvert();}catch(RuntimeException failure){stopError=true;}
+            resetLink(true);mtus.clear();
+            if(server==null || retiring==null){
+                finishRetirement(observed?"NO_ACCESS":"NO_LINK");
+                return;
+            }
+            // Every new callback except this owner's disconnect is now inert.
+            dispatch.postDelayed(retryCancel,600);
+            dispatch.postDelayed(limitCancel,1800);
+            cancelOwner();
+        }
+        private void cancelOwner(){
+            if(retiring==null || retired==null || server==null)return;
+            ++stopAttempts;
+            try{server.cancelConnection(retiring);requestError=false;}
+            catch(RuntimeException error){requestError=true;}
+        }
+        // Android's profile state may include another app on the same device.
+        // Query only the owner, once. An empty result cannot replace a callback.
+        private String ownerProfile(BluetoothDevice owner){
+            if(owner==null)return "";
+            try{
+                BluetoothManager m=context.getSystemService(BluetoothManager.class);
+                if(m!=null){
+                    int s=m.getConnectionState(owner,BluetoothProfile.GATT_SERVER);
+                    if(s==BluetoothProfile.STATE_CONNECTED)return "_PROFILE_LINK";
+                    if(s==BluetoothProfile.STATE_DISCONNECTED)return "_PROFILE_CLEAR";
+                    if(s==BluetoothProfile.STATE_CONNECTING || s==BluetoothProfile.STATE_DISCONNECTING)
+                        return "_PROFILE_BUSY";
+                }
+            }catch(RuntimeException unavailable){ /* permission or Bluetooth changed */ }
+            return "_PROFILE_NA";
+        }
+        private void finishRetirement(String result){
+            java.util.function.Consumer<String> done=retired;
+            if(done==null)return;
+            BluetoothDevice owner=retiring;
+            retired=null;retiring=null;
+            dispatch.removeCallbacks(retryCancel);
+            dispatch.removeCallbacks(limitCancel);
+            String profile=ownerProfile(owner);
+            closeServer();
+            done.accept(result+"_"+stopAttempts+(stopError?"_CLEANUP_ERROR":"")+profile);
+        }
+        private void closeServer(){
+            BluetoothGattServer old=server;server=null;
+            if(old==null)return;
+            try{old.clearServices();}catch(RuntimeException ex){stopError=true;}
+            try{old.close();}catch(RuntimeException ex){stopError=true;}
+        }
         void release() {
             try { stopAdvert(); } catch (RuntimeException ignored) {}
-            if (server!=null) {
-                try { if (peer!=null) server.cancelConnection(peer); } catch (RuntimeException ignored) {}
-                try { server.clearServices(); } catch (RuntimeException ignored) {}
-                try { server.close(); } catch (RuntimeException ignored) {}
-            }
+            try { if (server!=null && peer!=null) server.cancelConnection(peer); } catch (RuntimeException ignored) {}
+            closeServer();
             resetLink(true);
             mtus.clear();
         }
@@ -761,7 +830,8 @@ final class Virtual implements OutputPort {
             staged=retrying=mtuBlocked=null;
             discardQueue();
             beforeSubscribe.clear();
-            out.newSession();
+            if(boardMode && !disconnect)((GanTwo)out).pauseCarryNotifications();
+            else out.newSession();
             if (disconnect) {
                 peer=prospective=null;
                 mtu=23;
@@ -805,7 +875,18 @@ final class Virtual implements OutputPort {
         }
 
         @Override public void onConnectionStateChange(BluetoothDevice device,int status,int newState) {
-            post(() -> {
+            dispatch.post(()->{
+                // Inspect retirement on the same looper as stop, even if this event
+                // was posted just before stop. Do not restart the old advertisement.
+                if(retired!=null){
+                    if(newState==BluetoothProfile.STATE_DISCONNECTED && device!=null && device.equals(retiring))
+                        finishRetirement("ACK_"+(status&65535));
+                    return;
+                }
+                run(() -> connectionChanged(device,status,newState));
+            });
+        }
+        void connectionChanged(BluetoothDevice device,int status,int newState){
                 if (newState==BluetoothProfile.STATE_CONNECTED && status==GATT_SUCCESS &&
                         advert!=null && peer==null && prospective==null && setState!=PARKED && setState!=DISABLING) {
                     // Log the link even if the client times out before its first
@@ -835,7 +916,6 @@ final class Virtual implements OutputPort {
                     if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
                     afterDisconnect();
                 }
-            });
         }
         @Override public void onMtuChanged(BluetoothDevice device,int value) {
             post(() -> {
@@ -864,8 +944,12 @@ final class Virtual implements OutputPort {
         @Override public void onCharacteristicReadRequest(BluetoothDevice d,int req,int off,BluetoothGattCharacteristic c) {
             post(() -> {
                 UUID u=c.getUuid();
-                byte[] data=(gan || compact) && u.equals(layout.notify) ?
-                        (hold ? null : out.snapshot()) : readValues.get(u);
+                boolean mainRead=(gan || compact) && u.equals(layout.notify);
+                // ATT reads and subscribed notifications have different semantics.
+                // The reference board returns 20 zero bytes on a direct value read.
+                byte[] data=mainRead && !boardMode ? (hold ? null : out.snapshot()) : readValues.get(u);
+                if(gan && data!=null && off==0 && (d.equals(peer) || claim(d)))
+                    listener.onEvent(mainRead?"GAN_VALUE_READ":"GAN_DIS_READ");
                 if (data!=null && d.equals(peer)) queue.barrier();
                 read(d,req,off,data);
             });
@@ -961,6 +1045,7 @@ final class Virtual implements OutputPort {
             listener.onEvent(qiyi && mtu<99 ? "MTU_SMALL" : "MTU_OK");
             listener.onPhase("SUBSCRIBED","平板已订阅，MTU "+mtu);
             if (gan) {
+                if(boardMode){startGan();return;}
                 // Wake on a query or a turn. The timer only serves passive clients.
                 if (!beforeSubscribe.isEmpty()) openGan();
                 laterEpoch(ThreeHandshake.GAN_GRACE_MS,this::startGan);
@@ -989,6 +1074,15 @@ final class Virtual implements OutputPort {
         // This also deduplicates a burst AFTER the CCCD write, even on a busy
         // GATT channel where the first response is still in flight.
         void startGan() {
+            if(boardMode && handshake.warming && subscribed && !closing && !hold){
+                // CubeBridge3 serves earlier queued queries and then the three
+                // initial frames. Later writes get their own replies. No dedup.
+                handshake.beginGan(out,now());
+                List<byte[]> initial=handshake.remaining();
+                drainEarly();
+                if(!closing)emit(initial);
+                return;
+            }
             openGan();
             if(!subscribed || closing || hold)return;
             List<byte[]> remaining=handshake.remaining();
@@ -1263,7 +1357,8 @@ final class Virtual implements OutputPort {
                 return;
             }
             retrying=null;
-            if (gan) sendAfter=now()+(size>0 && fast ? 8 : 20);
+            // Android stays one notification in flight, even in board mode.
+            if (gan && !boardMode) sendAfter=now()+(size>0 && fast ? 8 : 20);
             queue.commit(submission);
             checkedFlight=checked;
             if(checked!=null && checked.serial>=0)sentSerial=checked.serial;

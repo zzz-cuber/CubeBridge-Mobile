@@ -10,8 +10,20 @@ public class BluetoothGattServer {public List<Long> times=new ArrayList<>();
  public boolean addService(BluetoothGattService s){if(closed||svc.put(s.id,s)!=null)throw new AssertionError();if(!paused)cb.onServiceAdded(0,s);return true;}
  public boolean sendResponse(BluetoothDevice d,int r,int status,int off,byte[] data){this.response=status;this.data=data;return !closed;}
  public void clearServices(){svc.clear();}
- public void cancelConnection(BluetoothDevice d){cancel=true;}
- public void close(){closed=true;}
+ public int cancelCalls,closeCalls,failRequests;
+ public long disconnectDelay=-1;
+ public boolean failClose;
+ public BluetoothDevice cancelled;
+ public void cancelConnection(BluetoothDevice d){
+  cancel=true;++cancelCalls;cancelled=d;
+  if(cancelCalls<=failRequests)throw new SecurityException("simulated disconnect failure");
+  if(disconnectDelay>=0)new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+    ()->cb.onConnectionStateChange(d,0,0),disconnectDelay);
+ }
+ public void close(){
+  ++closeCalls;closed=true;
+  if(failClose)throw new IllegalStateException("simulated close failure");
+ }
  public int notifyCharacteristicChanged(BluetoothDevice d,BluetoothGattCharacteristic c,boolean confirm,byte[] value){
  if(closed||pending||d==null||confirm||(c.properties&16)==0)throw new AssertionError("notification overlap or invalid context");
  long now=android.os.SystemClock.elapsedRealtime();

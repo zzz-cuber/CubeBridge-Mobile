@@ -107,7 +107,7 @@ final class NativePanel extends ScrollView {
     private static final String[] KEYS=("brand app order profile session phase running stage alias namedAdv "+
         "solo cap permissionHint ready writing approval recovering match suggestion restorable leased naming "+
         "ganIssue ganOpenTitle ganOpenHelp canMini ganTicket directTicket directModelTicket rescueTicket wcuTicket forgetTicket "+
-        "fourPhase fourKey fourCount fourHint health hasDrop lastTest poseModel scAuto scFour scI3 "+
+        "fourPhase fourKey fourCount fourHint health hasDrop lastTest poseModel scAuto scFour scI3 carryRoute carryBoard carryStyle "+
         "checkingOffline nameStatus buddyRole buddyWaiting canReset").split(" ");
     void render(JSONObject v){
         current=v;
@@ -123,7 +123,7 @@ final class NativePanel extends ScrollView {
         display(note,v.optString("note"));
         display(detail,v.optString("detail"));
         String port=v.optString("ganPort");
-        display(secondary,v.optString("outDetail")+(port.isEmpty()?"":"\n"+port+" · 手机发送回执\n面转 "+
+        display(secondary,v.optString("outDetail")+(port.isEmpty()?"":"\n"+port+(v.optString("carryStyle").isEmpty()?"":" · "+v.optString("carryStyle"))+" · 手机发送回执\n面转 "+
             v.optInt("ganTurns")+"　图案 "+v.optInt("ganPictures")+"　电量 "+v.optInt("ganLevels")+
             "　姿态 "+v.optInt("ganPoses")+"\n"+v.optString("ganLast")+"\n"+v.optString("ganTrace")));
         display(opening,v.optString("ganOpenCounts")+"\n"+v.optString("ganOpenHelp"));
@@ -146,7 +146,7 @@ final class NativePanel extends ScrollView {
         label(title,"CubeBridge",20,INK,true,4);
         String bt="ON".equals(cap)?"蓝牙已开":"OFF".equals(cap)?"开启蓝牙":"SCAN_ONLY".equals(cap)?"仅支持扫描":"检查权限";
         button(title,bt,false,"OFF".equals(cap)?"settings":"permissions","");
-        label(box,"原生简易界面   /   "+(two?"二阶":"三阶")+"   ·   beta.26",12,GRAY,false,2);
+        label(box,"原生简易界面   /   "+(two?"二阶":"三阶")+"   ·   beta.27",12,GRAY,false,2);
         String to=solo?"本机跟转":b.equals(a)?"同品牌直连":target(a);
         LinearLayout hero=new LinearLayout(activity);hero.setOrientation(LinearLayout.VERTICAL);
         hero.setBackground(round(INK,16));hero.setPadding(dp(14),dp(11),dp(14),dp(11));add(box,hero,-2,11);
@@ -192,6 +192,13 @@ final class NativePanel extends ScrollView {
                 button(options,"iCarry",!auto&&!v.optBoolean("scFour")&&!v.optBoolean("scI3"),"scMode","gen2");
                 button(options,"i3",!auto&&v.optBoolean("scI3"),"scMode","i3");
                 button(options,"i4",!auto&&v.optBoolean("scFour"),"scMode","gen4");
+                if(v.optBoolean("carryRoute")){
+                    h("iCarry 发送方式");
+                    LinearLayout style=row();
+                    button(style,"开发板顺序",v.optBoolean("carryBoard"),"carryStyle","board");
+                    button(style,"兼容补图",!v.optBoolean("carryBoard"),"carryStyle","compat");
+                    hint(v.optBoolean("carryBoard")?"按开发板顺序发送，不自动补图。无需开发板。":"沿用上版，停手 2.5 秒后按需补图。");
+                }
                 option("忘记上次广播核对","forgetGan","forgetTicket");
             }
         }else{
@@ -251,7 +258,7 @@ final class NativePanel extends ScrollView {
             hint(v.optString("health"));action("恢复常规界面","viewRegular","");
         }
         action("关于、来源与许可","about","");
-        label(box,"制作者：z的三次方  ·  0.2.0-beta.26",12,GRAY,false,14).setGravity(Gravity.CENTER);
+        label(box,"制作者：z的三次方  ·  0.2.0-beta.27",12,GRAY,false,14).setGravity(Gravity.CENTER);
     }
     private void devices(JSONObject v,int size,String brand){
         JSONArray list=v.optJSONArray("devices");

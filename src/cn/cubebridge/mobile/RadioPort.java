@@ -21,6 +21,8 @@ final class RadioPort implements OutputPort {
         this.radio=radio;this.ui=ui;this.owner=owner;
         boolean fast=owner.fastMode(), history=owner.qiyiHistory(), primaryService=owner.serviceFirst();
         int advertised=owner.previousLayouts();
+        boolean board=owner.carryBoard();
+        long origin=owner.carryOriginMs();
         byte[] saved=owner.savedBroadcast();
         final byte[] snapshot=saved==null?null:saved.clone();
         refreshPermission();
@@ -40,6 +42,8 @@ final class RadioPort implements OutputPort {
             public boolean serviceFirst(){return primaryService;}
             public int previousLayouts(){return advertised;}
             public boolean fastMode(){return fast;}
+            public boolean carryBoard(){return board;}
+            public long carryOriginMs(){return origin;}
             public boolean qiyiHistory(){return history;}
             public boolean allowPocketStatus(){return !closed && allowStatus;}
             public void onTraffic(int pending,int batch,long wait,long callback){
@@ -78,6 +82,17 @@ final class RadioPort implements OutputPort {
         if(closed)return;
         closed=true;
         radio.accept(this::release);
+    }
+    public void stopWithResult(Consumer<String> done){
+        if(closed){done.accept("ALREADY");return;}
+        // Drop queued work at the UI boundary. Only the terminal result can cross it.
+        closed=true;
+        radio.accept(()->{
+            java.util.concurrent.atomic.AtomicBoolean once=new java.util.concurrent.atomic.AtomicBoolean();
+            Consumer<String> finish=r->{if(once.compareAndSet(false,true))ui.accept(()->done.accept(r));};
+            try{target.stopWithResult(finish);}
+            catch(RuntimeException ex){release();finish.accept("ERROR");}
+        });
     }
     public void setBroadcastIdentity(long ticket,byte[] address){
         setBroadcastIdentity(ticket,address,false);

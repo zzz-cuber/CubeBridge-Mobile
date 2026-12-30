@@ -1,8 +1,8 @@
 # 奇艺或魔域三阶转魔方星球 · 下次先直连
 
-**CubeBridge Mobile 0.2.0-beta.26 · 构建 31 · 制作者 z的三次方**
+**CubeBridge Mobile 0.2.0-beta.27 · 构建 32 · 制作者 z的三次方**
 
-> 这是第 22 版广播记忆和常用协助的历史说明。第 23 版优先尝试首次直连，按钮和操作见[新版图解](direct23.md)。[下载新版 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.26/CubeBridge-Mobile-0.2.0-beta.26.apk)　·　[安装教程](install.md)　·　[现行核对流程](sc-gan.txt)
+> 这是第 22 版广播记忆和常用协助的历史说明。第 23 版优先尝试首次直连，按钮和操作见[新版图解](direct23.md)。[下载新版 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.27/CubeBridge-Mobile-0.2.0-beta.27.apk)　·　[安装教程](install.md)　·　[现行核对流程](sc-gan.txt)
 
 ## 先看需要几台设备
 

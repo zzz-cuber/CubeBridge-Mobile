@@ -308,7 +308,16 @@ header>svg{flex:none}
 
 /* The counters belong to the current subscription only. */
 #ganCheck { margin:12px 0 8px; padding:12px; border-radius:14px; background:#eff7f5; color:#193d39 }
-#ganCheck h3 { font-size:14px; margin:0 }
+#ganCheck h3 { font-size:14px; margin:0; flex-shrink:0 }
+#ganCheck>.row { flex-wrap:wrap; gap:6px }
+#ganPort { text-align:right; overflow-wrap:anywhere }
+#carryOptions { margin-top:12px; padding-top:10px; border-top:1px solid var(--line) }
+#carryOptions .toggle { margin-top:6px }
+#stopResult { margin-bottom:12px; padding:9px 13px; gap:10px; border-radius:12px; background:#e6efff; color:#244874; font-size:14px }
+#stopResult[data-result=ack] { background:#def4ea; color:#115747 }
+#stopResult[data-result=warning] { background:#fff0d9; color:#813f0a }
+#stopText { flex:1 1 auto }
+#stopReport { flex:none; font-size:13px; min-height:42px; color:inherit; font-weight:650 }
 #ganPort { color:#15665a; font:600 12px/1.4 monospace; letter-spacing:.02em }
 .ganCounts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; text-align:center; margin:11px 0 6px }
 .ganCounts span { font-size:12px; color:#456863; min-width:0 }

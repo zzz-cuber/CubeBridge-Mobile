@@ -339,10 +339,14 @@ public final class RelayService extends Service {
     @Override public IBinder onBind(Intent i){return binder;}
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i!=null && STOP.equals(i.getAction())) {stop();return START_NOT_STICKY;}
-        if(!running)stopSelf(id);
+        if(!running && pendingStops==0)stopSelf(id);
         return START_NOT_STICKY;
     }
-    @Override public void onDestroy(){observer=null;end();ui.removeCallbacks(update);if(radioThread!=null)radioThread.quitSafely();super.onDestroy();}
+    @Override public void onDestroy(){
+        destroying=true;observer=null;end();ui.removeCallbacks(update);
+        if(pendingStops==0 && radioThread!=null)radioThread.quitSafely();
+        super.onDestroy();
+    }
     void observe(Runnable callback){observer=callback;}
     void unobserve(Runnable callback){if(observer==callback)observer=null;}
     private void prepareTemporaryName(){
@@ -641,13 +645,56 @@ public final class RelayService extends Service {
     }
     private void prepareMode(boolean local) {
         liveModel=null;
+        lastClose=stopWarning=carryStyle=closeState="";my3Clock=0;
         qyHistoryUsed=qyHistoryChoice;
         solo=local;fast=order==3 && !local && speedChoice && !scFour();
         verifier=order==3 && local && !brand.equals(app)?new LocalCheck(app,outputProfile()):null;
         reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":app.equals("gan")&&!brand.equals(app)?
                 (scFour()?"GAN Gen4 (i4)":scI3()?"GAN Gen2 (i3)":"GAN Gen2 (iCarry)"):local||!app.equals("moyu")?"":profile;
     }
-    private int pendingStops;
+    private int pendingStops,waitingOutput=-1;
+    private boolean destroying,manualStop;
+    private String lastClose="",stopWarning="",carryStyle="",closeState="";
+    private long my3Clock;
+    private boolean carryRoute(){
+        return scTarget() && "moyu".equals(brand) && !scFour() && !scI3();
+    }
+    private boolean boardChoice(){return prefs.getBoolean("my3.carry.board27",true);}
+    void carryStyle(String value){
+        if(running || !carryRoute() || (!"board".equals(value) && !"compat".equals(value)))return;
+        prefs.edit().putBoolean("my3.carry.board27","board".equals(value)).apply();
+        changedNow();
+    }
+    private void releaseFinished(){
+        if(pendingStops>0)--pendingStops;
+        if(pendingStops!=0)return;
+        if(destroying){if(radioThread!=null)radioThread.quitSafely();return;}
+        if(!running){stopSelf();return;}
+        int token=waitingOutput;
+        waitingOutput=-1;
+        if(token==revision)openOutput();
+    }
+    private String stopResult(String code){
+        String result;
+        if(code.startsWith("ACK_"))result="转译已停，安卓已报告目标设备断开。";
+        else if(code.startsWith("NO_ACCESS"))result="转译已停。只看到蓝牙连接，没有确认对端访问本服务。";
+        else if(code.startsWith("NO_LINK"))result="转译已停。停止时没有正在使用本服务的目标设备。";
+        else if(code.startsWith("TIMEOUT"))result="转译已停，目标断开未确认。请在原版 App 断开并刷新设备页。";
+        else result="转译已停，目标断开未确认。请检查蓝牙权限和原版设备页。";
+        if(code.endsWith("_PROFILE_LINK")){
+            result=code.startsWith("ACK_")?"转译已停，安卓已报告断开，但系统仍显示该设备有连接。":
+                    "转译已停，目标断开未确认，系统仍显示该设备有连接。";
+            result+="请在原版 App 断开并刷新。";
+        }
+        if(code.contains("_CLEANUP_ERROR"))result+=" 本机清理异常，请核对蓝牙。";
+        return result;
+    }
+    private String profileResult(String code){
+        if(!code.contains("_PROFILE_"))return "";
+        String detail=code.endsWith("_LINK")?"仍有连接":code.endsWith("_CLEAR")?"未见连接":
+                code.endsWith("_BUSY")?"状态切换中":"读取失败";
+        return "\n清理前系统 GATT 服务端  "+detail+"（同一设备，可能涉及其他应用）";
+    }
     private G2mSession g2m;
     private final ArrayDeque<String> g2mLog=new ArrayDeque<>();
     private void logTwo(String line) {
@@ -830,7 +877,7 @@ public final class RelayService extends Service {
                             endInputReport();
                             if(recovering) notice="";
                             recovering=false;
-                            ready=false;closeOutput();cube=rawCube=null;level=-1;
+                            ready=false;closeOutput();cube=rawCube=null;level=-1;my3Clock=0;
                             if(baseline!=null) resetMessage="上次校准已结束，重连后请重新核对。";
                             else if("实体回读已确认复原。".equals(resetMessage)) resetMessage="";
                             baseline=null;
@@ -879,6 +926,7 @@ public final class RelayService extends Service {
                     history.addLast("URFDLB".substring(face,face+1)+(turn==1?"2":turn==2?"′":""));
                     if(verifier!=null)verifier.verify(face,turn,ms,cube);
                     if(output!=null)output.move(face,turn,ms);
+                    if("moyu".equals(brand))my3Clock=Math.max(0,ms);
                     changed();
                 }
                 @Override public void onBattery(int n){
@@ -979,6 +1027,10 @@ public final class RelayService extends Service {
     private void prepareOutput(){openOutput();}
     private void openOutput(){
         if(order!=3||solo||!ready||!running||recovering||output!=null)return;
+        if(pendingStops>0){
+            waitingOutput=revision;stage="STARTING";outDetail="正在结束上一次连接…";changed();return;
+        }
+        waitingOutput=-1;
         if(liveModel==null){
             liveModel=MotionRoute.choose(app,profile,ganMode(),false);
             if(scTarget() && "auto".equals(ganMode())){
@@ -1007,7 +1059,12 @@ public final class RelayService extends Service {
         final int token=++revision;
         stage="STARTING";outDetail="正在建立平板端服务…";
         try {
+            final boolean board=carryRoute() && boardChoice();
+            carryStyle=carryRoute()?(board?"开发板顺序":"兼容补图"):"";
+            if(!carryStyle.isEmpty())trace(board?"CARRY_BOARD":"CARRY_COMPAT");
             output=livePort(new OutputPort.Listener(){
+                @Override public boolean carryBoard(){return board;}
+                @Override public long carryOriginMs(){return my3Clock;}
                 private boolean closeStuck;
                 private boolean live(){return token==revision&&running&&ready;}
                 @Override public byte[] savedBroadcast(){
@@ -1297,15 +1354,27 @@ public final class RelayService extends Service {
                 linkReport.failedGanStart(ganCommands,ganControls,ganInvalid,ganBadLength)){
             clearSaved();ganStale=true;trace("OUT_GAN_EXPIRED");
         }
-        revision++;OutputPort old=output;output=null;
+        revision++;waitingOutput=-1;OutputPort old=output;output=null;
         if(old!=null){
-            try{old.stop();}catch(RuntimeException ignored){}
-            // RadioPort.stop() is asynchronous. Do not hand the radio to G2M
-            // before the worker has actually released the previous output.
-            if(radio!=null){
-                pendingStops++;
-                if(!radio.post(()->ui.post(()->pendingStops--)))pendingStops--;
-            }
+            final boolean reportStop=manualStop;
+            final int token=revision,session=generation;
+            final long began=SystemClock.elapsedRealtime();
+            pendingStops++;
+            java.util.function.Consumer<String> result=code->{
+                if(reportStop && token==revision && session==generation && !running && !destroying){
+                    long elapsed=Math.max(0,SystemClock.elapsedRealtime()-began);
+                    trace("OUT_STOP_"+code);
+                    notice=stopResult(code)+stopWarning;
+                    lastClose=notice+"  "+elapsed+" ms · "+code+profileResult(code);
+                    closeState=code.contains("_CLEANUP_ERROR")||code.endsWith("_PROFILE_LINK")?"warning":
+                            code.startsWith("ACK_")?"ack":code.startsWith("NO_")?"idle":"warning";
+                    if(observer==null)try{android.widget.Toast.makeText(this,notice,android.widget.Toast.LENGTH_LONG).show();}
+                    catch(RuntimeException ignored){}
+                    changedNow();
+                }
+                releaseFinished();
+            };
+            try{old.stopWithResult(result);}catch(RuntimeException error){result.accept("ERROR");}
         }
         stage="OFF";outDetail="";
     }
@@ -1317,7 +1386,7 @@ public final class RelayService extends Service {
             G2mSession old=g2m;g2m=null;
             old.stop();
             pendingStops++;
-            if(!radio.post(()->ui.post(()->pendingStops--)))pendingStops--;
+            if(!radio.post(()->ui.post(this::releaseFinished)))releaseFinished();
         }
         closeOutput();liveModel=null;Physical previous=input;input=null;
         if(previous!=null)try{previous.stop();}catch(RuntimeException ignored){}
@@ -1326,15 +1395,20 @@ public final class RelayService extends Service {
         stopForeground(STOP_FOREGROUND_REMOVE);
     }
     void stop(){
-        if(!running){stopSelf();return;}
+        if(!running){if(pendingStops==0)stopSelf();return;}
         boolean interrupted=writing;
         if(interrupted)trace("RESET_UNCONFIRMED");
         trace("STOP");
-        end();phase="IDLE";detail="";
-        notice=interrupted?"已断开，复原写回结果未确认。请重新连接并核对实物。":"已停止并释放蓝牙连接。";
+        manualStop=output!=null && order==3 && !solo;
+        stopWarning=interrupted?" 复原写回结果未确认，请核对实物。":"";
+        lastClose=manualStop?"转译已停，等待安卓报告目标设备断开。":"";
+        closeState=manualStop?"waiting":"";
+        notice=(manualStop?lastClose:"本机已停止。")+stopWarning;
+        end();manualStop=false;phase="IDLE";detail="";
         // Stop can come from the notification while the activity is closed.
         if(interrupted)android.widget.Toast.makeText(this,notice,android.widget.Toast.LENGTH_LONG).show();
-        stopSelf();changedNow();
+        if(pendingStops==0)stopSelf();
+        changedNow();
     }
     private void fail(String msg){
         trace("END_ERROR");end();phase="ERROR";detail=msg;
@@ -1367,7 +1441,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.26 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.27 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -1385,6 +1459,12 @@ public final class RelayService extends Service {
             for(Map.Entry<String,Integer> e:counts.entrySet())s.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
             return s.toString();
         }
+        if(!carryStyle.isEmpty())s.append("iCarry 发送方式  ").append(carryStyle).append('\n');
+        if("gan".equals(targetOfReport)){
+            s.append("主动读取  通知特征 ").append(counts.getOrDefault("OUT_GAN_VALUE_READ",0))
+             .append(" 次，设备资料 ").append(counts.getOrDefault("OUT_GAN_DIS_READ",0)).append(" 次（本轮累计）\n");
+        }
+        if(!lastClose.isEmpty())s.append("停止结果  ").append(lastClose).append('\n');
         if(running&&!solo)s.append("四步核对  ").append(four.summary()).append("\n");
         s.append(meter.report(fast,targetOfReport.startsWith("local"),SystemClock.elapsedRealtime()));
         if(!targetOfReport.startsWith("local")){
@@ -1463,6 +1543,8 @@ public final class RelayService extends Service {
         JSONObject data=new JSONObject();
         try{
             data.put("g2mLog",order==2 && brand.equals(sourceOfReport)?String.join("\n",g2mLog):"");
+            data.put("closeState",!running&&!notice.isEmpty()?closeState:"");
+            data.put("carryBoard",boardChoice()).put("carryRoute",carryRoute()).put("carryStyle",running?carryStyle:"");
             data.put("scAuto",scTarget() && "auto".equals(ganMode()))
                 .put("poseModel",liveModel==null?"":MotionRoute.label(app,liveModel));
             if(scTarget() && !solo && "SUBSCRIBED".equals(stage)){

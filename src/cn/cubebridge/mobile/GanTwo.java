@@ -29,6 +29,13 @@ final class GanTwo extends LiveFrames {
     private int level, serial, available;
     private boolean ready,realMotion;
     private long last;
+    // Only the MY3 source supplies an accumulated interval from the start of
+    // this physical session. Keep that clock distinct from per-host history.
+    private boolean carryClock;
+    void carryClock(long origin){
+        if(i3 || ready || origin<0)throw new IllegalArgumentException("iCarry source clock");
+        carryClock=true;last=origin;
+    }
     // 32 divides 256: the same mask indexes the eight-bit serial at wrap.
     // Bits 0..4 are the move and 5..20 the elapsed milliseconds.
     private final int[] ring = new int[32];
@@ -51,6 +58,7 @@ final class GanTwo extends LiveFrames {
     GanTwo withIdentity(byte[] address) {
         GanTwo next=new GanTwo(address,cube,level,i3);
         next.realMotion=realMotion;
+        if(carryClock)next.carryClock(last);
         return next;
     }
 
@@ -63,9 +71,16 @@ final class GanTwo extends LiveFrames {
         forgetHistory();
     }
 
+    // A CCCD toggle by the same owner does not start a new physical stream.
+    // A disconnect still calls newSession(), so the next owner gets no old turns.
+    void pauseCarryNotifications(){
+        if(!carryClock)throw new IllegalStateException("not a board-style session");
+        ready=false;
+    }
+
     void forgetHistory() {
         available = 0;
-        last = 0;
+        if(!carryClock)last = 0;
     }
 
     boolean ready() { return ready; }
@@ -120,8 +135,9 @@ final class GanTwo extends LiveFrames {
     public List<byte[]> initial(long now) {
         List<byte[]> packets = new ArrayList<>(3);
         if (!ready) {
-            // Pre-subscription turns affect the baseline, never the new history.
-            forgetHistory();
+            // The board retains the current owner's history even while the
+            // CCCD is off. Receivers with a fresh baseline start at its serial.
+            if(!carryClock)forgetHistory();
             packets.add(info());
             packets.add(snapshot());
             packets.add(power());
@@ -144,7 +160,9 @@ final class GanTwo extends LiveFrames {
 
     private byte[] quarter(int face, int direction, long ms) {
         cube.move(face, direction * 2);
-        int elapsed = available == 0 || ms <= last ? 1 : (int)Math.min(65535L, ms - last);
+        int elapsed = carryClock
+                ? (int)Math.min(65535L,ms<last?0:ms-last)
+                : available==0 || ms<=last ? 1 : (int)Math.min(65535L,ms-last);
         last = ms;
         serial = (serial + 1) & 255;
         ring[serial & 31] = (elapsed << 5) | (face << 1) | direction;

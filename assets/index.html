@@ -18,6 +18,10 @@
   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h3m4 0h7M3 14h7m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>全面版
  </button>
 </div>
+<div class="row" id="stopResult" role="status" hidden>
+ <span id="stopText"></span>
+ <button class="link" id="stopReport" data-cmd="report">查看摘要</button>
+</div>
 <section class="hero">
  <div id="drawing"></div><div id="mode">手机转译</div>
  <h1><span id="left">魔域</span><span id="arrow">→</span><span id="right">魔方星球</span></h1>
@@ -51,6 +55,14 @@
   </div>
  </div>
  <p id="scHint"></p>
+ <div id="carryOptions" hidden>
+  <div class="row"><h3>iCarry 发送方式</h3></div>
+  <div class="toggle" role="group" aria-label="iCarry 发送方式" aria-describedby="carryHint">
+   <button id="carryBoard" aria-pressed="true" disabled>开发板顺序</button>
+   <button id="carryCompat" aria-pressed="false" disabled>兼容补图</button>
+  </div>
+  <p id="carryHint"></p>
+ </div>
 </section>
 <section id="speedChoice" class="box" hidden>
 <div class="row"><h3>转译模式</h3>
@@ -238,8 +250,8 @@
  <p class="simpleOnly">点顶部「全面版」可查看详细设置、运行自检和转译数据。切换界面会保留当前连接。</p>
  <div id="helpThree">
   <p><b>两台设备都要安装吗？</b> 先只在中转手机安装 CubeBridge。奇艺或魔域转魔方星球时，连接实物，按提示允许临时改名。等手机显示广播已开启，再在安卓或 iPad 的魔方星球里选同名设备。练习页慢拧 R、U、U′、R′，四步都跟转就无需核对。</p>
- <p><b>搜不到或不跟转？</b> 先看手机步数是否增加。在魔方星球刷新列表。iCarry 停手 2.5 秒后会按需补发图案。画面仍有差异时，可点「补发当前图案」。若提示「指令未识别」，退出练习，点「换方式直连」，保留实体连接再试。未识别就断开时，手机也会尝试一次备用广播。已识别的连接不会自动切换。</p>
- <p>简洁版在「搜不到或不跟转？」里可换方式直连。两种方式都试过后，自动模式还可换一个 GAN 型号再试。按提示确认新名称，刷新设备列表。仍不跟转时请保存摘要。部分设备需要另一台安卓设备安装同版 CubeBridge 协助。保持中转端带名称广播，在魔方星球里断开并退出设备列表，点「核对本次广播」。iPad 不用安装。勾选自动临时改名后，下次相同路线和型号会尝试自动改名。</p>
+ <p><b>搜不到或不跟转？</b> 先看手机步数是否增加。在魔方星球刷新列表。魔域三阶转 iCarry 默认按开发板顺序发送，停手后不自动补图。选择「兼容补图」可恢复上版的补图方式。画面仍有差异时，可点「补发当前图案」。若提示「指令未识别」，退出练习，点「换方式直连」，保留实体连接再试。未识别就断开时，手机也会尝试一次备用广播。已识别的连接不会自动切换。</p>
+ <p>简洁版在「搜不到或不跟转？」里可换方式直连。两种方式都试过后，自动模式还可换一个 GAN 型号再试。按提示确认新名称，刷新设备列表。仍不跟转时请保存摘要。日常转译只在中转手机安装 CubeBridge，另一台只开原版 App。只有选择「核对本次广播」的内置回传时，才需另一台安卓设备临时协助。保持中转端带名称广播，在魔方星球里断开并退出设备列表，点「核对本次广播」。iPad 不用安装。勾选自动临时改名后，下次相同路线和型号会尝试自动改名。</p>
   <p>另一台安卓设备选三阶，不搜索魔方。在首页点「协助手机核对广播」，核对名称和六位核对码后回传。中转端核对尾号并确认。回传结束后协助端会自动复查。手动填写时，等中转端显示已更新，在协助端点「手机已更新，复查广播」。关闭核对页，回到魔方星球刷新并重连。请在练习页逐步观察是否跟转。</p>
   <p><b>下次能直接连吗？</b> 直连收到图案查询、图案和转动都有系统回执后，手机会记住广播方式。若使用安卓协助，可在中转端勾选「记住成功的广播」，本次订阅收到可识别的查询、初始图案有系统回执后，按路线和模拟型号保存在本机。下次选相同组合并使用建议名，直接连魔方星球。地址可能变化，若提示指令未识别，请点「重开并核对广播」。停止后可在相同路线的三阶首页清除记忆。</p>
   <p><b>经常需要核对？</b> 两台安卓设备都在三阶首页点「设置常用协助设备」，分别选「本机做中转」和「本机协助」，只在自己的两台设备间输入一次配对码。以后等中转端带名称广播，再打开协助端三阶首页，保持亮屏，等复查通过后回到魔方星球。超时可点「再试一次」，不支持时仍可手动核对。配对码请勿分享，停用时请在两端各自解除。</p>
@@ -259,7 +271,7 @@
  </div>
  <p><b>需要买开发板吗？</b> 不需要。用一台已有的安卓设备做中转，平时登录的手机或平板继续打开原版 App。两台设备靠近并保持连接。</p>
  <p><b>怎么核对？</b> 等原版 App 订阅，在练习页面看好起始图案，点「在练习页核对四步」。白顶绿前，跟着提示慢拧 R、U、U′、R′。蓝牙发送回调只说明手机发出了通知。请自己核对四步和复原图案。进入比赛前另行确认规则。</p>
- <p><b>切到后台</b> 连接后点「小窗看转动」，或直接按主页键。保持通知，结束时点「停止并释放蓝牙」。关闭小窗不一定结束服务。省电策略和系统回收仍可能中断连接。</p>
+ <p><b>切到后台</b> 连接后点「小窗看转动」，或直接按主页键。保持通知，结束时点「停止并释放蓝牙」。三阶转译停止后，请看首页断开结果。若约两秒后仍提示未确认，请在原版 App 主动断开并刷新设备页。关闭小窗不一定结束服务。省电策略和系统回收仍可能中断连接。</p>
  <p><b>二阶和三阶如何复原同步？</b> 先把实物六面复原，停手两秒。在目标 App 点复原后，若手机弹出确认，请在 15 秒内核对实物并确认写回。若手机没收到请求，可直接点手机的「复原同步」。看到「实体回读已确认复原」后再转动。</p>
  <p>有些按钮只改变目标 App 的画面。刷新图案、设置朝向和复原同步是不同操作。复原同步会更新魔方芯片记录，请勿在打乱或计时中使用。</p>
  <p>换魔方时点「断开并换一只」，再从列表选择。点「切换组合」后，请核对新的组合，再点连接。换好后，另一台设备也要重新连接。</p>
@@ -270,7 +282,7 @@
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
 <button type="button" class="light" id="viewSimple" data-cmd="viewSimple">切换至原生简易界面</button>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.26　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.27　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <dialog id="qiPolicy" aria-modal="true" aria-labelledby="qiTitle" aria-describedby="qiExplain">
  <span class="qiTag">奇艺 · Smart Player Pro</span>

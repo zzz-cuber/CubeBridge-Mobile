@@ -116,6 +116,30 @@ async function run(){
   await tap('assistGan',['assistGan','']);
   await tap('start',['start','']);await tap('solo',['solo','']);
   await change('full');assert(await shown('scMode')&&await shown('aliasCard'));
+  await paint({carryRoute:true,carryBoard:true});
+  assert(await shown('carryOptions') && await loc('carryBoard').getAttribute('aria-pressed')==='true');
+  assert.match(await loc('speedHint').innerText(),/等待安卓回调/);
+  await snap('carry-default');
+  await tap('carryCompat',['carryStyle','compat']);
+  await paint({carryRoute:true,carryBoard:false});
+  assert.match(await loc('carryHint').innerText(),/2\.5/);
+  await tap('carryBoard',['carryStyle','board']);
+  await paint({scI3:true,scAuto:false,carryRoute:false});
+  assert(!await shown('carryOptions') && await loc('carryBoard').isDisabled());
+  await paint({...live,carryRoute:true,carryBoard:true,carryStyle:'开发板顺序'});
+  assert(!await shown('carryOptions') && await loc('carryCompat').isDisabled());
+  await paint({note:'转译已停，等待安卓报告目标设备断开。',closeState:'waiting',lastTest:true});
+  assert(await shown('stopResult') && await loc('stopText').isVisible());
+  await paint({carryRoute:true,carryBoard:true,scAuto:false,note:'转译已停，安卓已报告目标设备断开。',closeState:'ack',lastTest:true});
+  assert.equal(await loc('stopResult').getAttribute('data-result'),'ack');
+  assert.match(await loc('stopText').innerText(),/已报告/);
+  await snap('stop-ack');
+  await tap('stopReport',['report','']);
+  await paint({carryRoute:true,carryBoard:true,scAuto:false,note:'转译已停，目标断开未确认。请在原版 App 断开并刷新设备页。',closeState:'warning',lastTest:true});
+  assert.equal(await loc('stopResult').getAttribute('data-result'),'warning');
+  assert.match(await loc('stopText').innerText(),/未确认/);
+  await snap('stop-warning');
+  await paint({});assert(!await shown('stopResult'));
   await tap('fullPanel',null);
   // Load using the same native-injected preference, then return to the default layout.
   await load('full');
@@ -317,10 +341,11 @@ async function run(){
   await paint({...live,poseOnline:true,poseCount:8,forwardPose:true,motionSupported:true});
   assert(!await shown('motion')&&!await shown('poseOff'));
   const checked={...live,brand:'moyu',selected:{name:'WCU_MY32_2713',tail:'2713'},protocol:'魔域 MY3',
-    ganPort:'iCarry · 28BE4CB6',ganTurns:24,ganPictures:1,ganLevels:2,ganPoses:0,
+    carryRoute:true,carryBoard:true,carryStyle:'开发板顺序',ganPort:'iCarry · 28BE4CB6',ganTurns:24,ganPictures:1,ganLevels:2,ganPoses:0,
     ganLast:'上一步 R′ · 步号 24 · 最近发送电量 81%',ganTrace:'本次订阅的手机发送回执。已收到图案查询。请在练习页核对。'};
   await paint(checked);
   assert(await shown('ganCheck'));
+   assert.match(await loc('ganPort').innerText(),/28BE4CB6.*开发板顺序/);
   assert.deepEqual(await p.locator('.ganCounts b').allTextContents(),['24','1','2','0']);
   assert.match(await loc('ganLast').innerText(),/R′.*81%/);
   await snap('gan-frames');
@@ -351,7 +376,11 @@ async function run(){
   const fixtures=cubeApps.flatMap(brand=>cubeApps.map(app=>({brand,app}))).concat([
    g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,remembered,ready,waiting,help,expired,pending,fresh,alternate,failed,proof,other,{...broadcast,ganStale:true},{...invalid,ganReuse:true,buddyRole:1},
    {...live,approval:true,ticket:95},{...live,queued:10},{...scan,devices:[{...device,name:'QY-'+('x'.repeat(56))}]},
-   {brand:'qiyi',app:'gan',autoMotion:false,scAuto:false,scI3:true,fast:false},{...live,turns:20000,selected:{...device,name:'a'.repeat(44)}}]);
+   {brand:'qiyi',app:'gan',autoMotion:false,scAuto:false,scI3:true,fast:false},{carryRoute:true,carryBoard:true},{carryRoute:true,carryBoard:false,scAuto:false},checked,
+   {note:'转译已停，等待安卓报告目标设备断开。',closeState:'waiting',lastTest:true},
+   {note:'转译已停，安卓已报告目标设备断开。',closeState:'ack',lastTest:true},
+   {note:'转译已停，目标断开未确认，系统仍显示该设备有连接。请在原版 App 断开并刷新。',closeState:'warning',lastTest:true},
+   {...live,turns:20000,selected:{...device,name:'a'.repeat(44)}}]);
   const measures=[];
   for(const [width,height] of widths){
    await p.setViewportSize({width,height});

@@ -48,6 +48,7 @@ function savedOptions(v){
  if(!v.running&&v.order===3&&v.brand!==v.app){
    const gan=v.app==='gan';
    if(gan&&!v.scAuto)flags.push(v.scI3?'i3':v.scFour?'i4':'iCarry');
+   if(gan&&v.carryRoute&&!v.carryBoard)flags.push('兼容补图');
    if(v.app==='moyu'&&v.profile==='A')flags.push('方案 A');
    if(v.app==='qiyi'&&v.qyHistory)flags.push('附带历史步骤');
    if(!v.fast&&!(gan&&v.scFour))flags.push('标准模式');
@@ -127,6 +128,12 @@ for(const [id,value] of [['scAuto','auto'],['scDefault','gen2'],['scI3','i3'],['
  $(id).onclick=()=>{
   if(!current||current.order!==3||current.running||!['qiyi','moyu'].includes(current.brand)||current.app!=='gan'||$(id).disabled)return;
   send('scMode',value);
+ };
+}
+for(const [id,value] of [['carryBoard','board'],['carryCompat','compat']]){
+ $(id).onclick=()=>{
+  if(!current||!current.carryRoute||current.running||$(id).disabled)return;
+  send('carryStyle',value);
  };
 }
 for(const [id,value] of [['speedNormal','normal'],['speedFast','fast']]){
@@ -320,6 +327,12 @@ const sc=!two&&['qiyi','moyu'].includes(v.brand)&&v.app==='gan';
 const selectable=!two&&!v.running&&v.brand!==v.app&&!(sc&&v.scFour);
 const scOpen=sc&&!v.running;
 show('scMode',scOpen);
+const carryOpen=scOpen&&!!v.carryRoute;
+show('carryOptions',carryOpen);
+$('carryBoard').disabled=$('carryCompat').disabled=!carryOpen;
+$('carryBoard').setAttribute('aria-pressed',String(!!v.carryBoard));
+$('carryCompat').setAttribute('aria-pressed',String(!v.carryBoard));
+txt('carryHint',v.carryBoard?'按开发板顺序发送，不自动补图。无需开发板。':'沿用上版，停手 2.5 秒后按需补图。');
 show('qiChoice',!two&&!v.running&&v.app==='qiyi'&&v.brand!=='qiyi');
 $('scAuto').disabled=$('scDefault').disabled=$('scI3').disabled=$('scCompat').disabled=!scOpen;
 $('scAuto').setAttribute('aria-pressed',String(!!v.scAuto));
@@ -342,7 +355,8 @@ txt('qyPolicy',v.qyHistory?'附带历史':'仅当前步');
 txt('qyHistoryState',v.qyHistory?'开启':'关闭');
 txt('qyHistoryHint',v.qyHistory?'与 beta.18 一样，每步附带最多 11 步历史。若提示复原步骤不完整，请关闭后重试。':
  '默认每次只发当前一步。若练习时仍漏步，可打开此项对照。切换后会记住选择。');
-txt('speedHint',qi?'转到奇艺时，两种模式都逐步发送。极速会降低中转端的画面刷新频率，减轻手机负担。':v.app==='gan'?
+txt('speedHint',qi?'转到奇艺时，两种模式都逐步发送。极速会降低中转端的画面刷新频率，减轻手机负担。':v.carryRoute&&v.carryBoard?
+  '每 90° 发一步，两种模式都等待安卓回调后继续。极速会减少中转界面的刷新。':v.app==='gan'?
   '魔方星球每 90° 发一步，极速模式缩短连续步间隔。':fast?
   'WCU 排队时合发连续步，每包最多 3 步。'+advice:
 '标准逐步发送。快速连拧或对战可试极速。手机会记住选择。');
@@ -407,7 +421,7 @@ const qiSmall=!two&&third&&a==='qiyi'&&v.outputMtu>0&&v.outputMtu<99;
 const busy=!two&&third&&!direct&&!alone&&(v.queued||0)>=4;
 const invalid=scInvalid||(!two&&third&&!!v.ganInvalid&&
   ((a==='qiyi'&&!v.qyHello&&!v.qyQueries&&!v.qyAcks&&!v.qyOther)||(a==='moyu'&&!v.myCommands)));
-const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,busy,fast,!!v.qyHistory,!!v.scFour,!!v.scI3,!!v.scAuto].join('|');
+const route=[c,a,v.order,v.profile,r,alone,first,second,third,invalid,qiSmall,busy,fast,!!v.qyHistory,!!v.scFour,!!v.scI3,!!v.scAuto,!!v.carryRoute,!!v.carryBoard].join('|');
 if(route!==lastRoute){
 lastRoute=route;
 speedControls(v,fast,two);
@@ -717,7 +731,7 @@ const inSession=r&&first&&!v.approval&&!v.writing&&!v.recovering;
  const ganCheck=!!(sc && third && v.ganPort);
  show('ganCheck',ganCheck);
  if(ganCheck){
-  txt('ganPort',v.ganPort);
+  txt('ganPort',[v.ganPort,v.carryStyle].filter(Boolean).join(' · '));
   txt('ganTurns',String(v.ganTurns||0));
   txt('ganPictures',String(v.ganPictures||0));
   txt('ganLevels',String(v.ganLevels||0));
@@ -728,7 +742,12 @@ const inSession=r&&first&&!v.approval&&!v.writing&&!v.recovering;
  show('nameMessage',!embeddedName&&(!!v.nameStatus||!!v.restorable));
  txt('nameStatus',v.nameStatus||'请检查系统蓝牙名称。');
  show('restoreName',!!v.restorable);
- const notice=[v.note,v.permissionHint].filter(Boolean).join(' ');
+ const stopped=!!(!r&&v.closeState&&v.note);
+ show('stopResult',stopped);
+ $('stopResult').dataset.result=stopped?v.closeState:'';
+ txt('stopText',stopped?v.note:'');
+ $('stopReport').disabled=!stopped||!v.lastTest;
+ const notice=[stopped?'':v.note,v.permissionHint].filter(Boolean).join(' ');
  txt('msg',v.phase==='ERROR'&&v.detail&&!r?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机跟转。':''));
  show('savedDrop',!!v.hasDrop);
  $('feedbackRow').classList.toggle('empty',!v.lastTest&&!v.health);

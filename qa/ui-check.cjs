@@ -43,7 +43,7 @@ async function run(){
   await noSensors();
   await page.locator('#scAuto').tap();assert.deepEqual(await lastCommand(),['scMode','auto']);
   await paint({});
-  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.26/);
+  assert.match(await page.locator('footer').innerText(),/0\.2\.0-beta\.27/);
   const gyro=page.locator('#gyroSwitch');
   const g2mBlocked=async()=>{
    await noSensors();

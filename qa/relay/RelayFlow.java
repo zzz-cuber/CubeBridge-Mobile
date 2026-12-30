@@ -501,6 +501,10 @@ final class RelayFlow {
         idle.app.onDestroy();Handler.clear();
     }
     public static void main(String[] args){
+        if(args.length==0 || args[0].equals("stop")){
+            StopFlow.verify();
+            if(args.length>0)return;
+        }
         if(args.length==0 || args[0].equals("steps")){
             TurnCheckFlow.verify();
             if(args.length>0)return;
