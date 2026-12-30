@@ -16,6 +16,7 @@ interface OutputPort {
         default int previousLayouts(){return 0;}
         default boolean qiyiHistory(){return false;}
         default boolean fastMode(){return false;}
+        default PacketTrace packetTrace(){return null;}
         default boolean carryBoard(){return false;}
         default long carryOriginMs(){return 0;}
         default void onAddressWindow(long ticket){}

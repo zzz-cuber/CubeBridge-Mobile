@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'none';style-src 'unsafe-inline';script-src 'sha256-dAwIWKiOmYq1nJkzKyzg3f2npp28BUsKqWRfFL0OnWQ=';base-uri 'none';form-action 'none'">
+<title>CubeBridge · 逐包日志查看器</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f7;color:#16344a;font:15px/1.62 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+header{color:white;background:#13334b}header>div,main{width:min(1080px,92%);margin:auto}header>div{padding:29px 0 34px}main{margin:-13px auto 40px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.02em;margin-top:4px}h2{font-size:19px;line-height:1.5}p{margin-top:7px}header p{max-width:800px;color:#d3e8ef}
+small{font-size:13px;font-weight:650;letter-spacing:.035em}header small{color:#a2ded3}
+section,.box{padding:19px 21px;border-radius:15px;border:1px solid #d7e1e8;background:white;margin-bottom:14px}
+.row{display:flex;align-items:center;gap:9px 12px;flex-wrap:wrap}.wrap{justify-content:space-between}
+button,label.pick,select{font:inherit;font-weight:600;min-height:44px;padding:8px 14px;line-height:1.5;cursor:pointer;border:1px solid #bfd0db;border-radius:9px;color:#173c53;background:white;max-width:100%}
+label.pick{display:inline-flex;align-items:center;background:#086a5b;color:white;border-color:#086a5b;position:relative}label.pick input{position:absolute;width:100%;height:100%;opacity:0;inset:0;cursor:pointer}
+label.pick:focus-within,summary:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #e7a358;outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}.sub,#meta,footer{color:#506c7e;font-size:13px}
+#message:not(:empty){margin-top:12px;color:#7c341c;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:13px 0}.box{margin:0;padding:12px;background:#f3f8fa;border:0}
+.box strong{display:block;color:#075e54;font-size:25px;line-height:1.45;font-variant-numeric:tabular-nums}.box span{display:block;font-size:13px}
+.note{background:#e5f5ee;color:#115345;padding:14px;border-radius:10px;margin:12px 0}
+.warn{background:#fff2df;color:#75420b}h3{font-size:16px;margin:17px 0 7px}li+li{margin-top:6px}ul{padding-left:1.35em}
+details{padding:10px 1px;border-top:1px solid #dce5ea}summary{cursor:pointer;font-weight:560}
+details+details{margin-top:1px}#rows>details>summary{display:grid;grid-template-columns:65px 105px minmax(120px,1fr) minmax(105px,.88fr) 30px;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+#rows>details>summary::after{content:'＋';text-align:center;color:#075e54}#rows>details[open]>summary::after{content:'−'}
+code{background:#eff3f7;padding:8px;display:block;font:14px/1.5 Consolas,monospace;border-radius:8px;word-break:break-all;margin-top:6px}#rows details[open]{background:#f7fafb}
+.bad{color:#953f12}.good{color:#006856}#nav{margin-top:13px}#rows{margin-top:9px}select{min-width:0}footer{text-align:center}
+@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}section{padding:13px}
+#rows>details>summary{grid-template-columns:55px 1fr 25px;gap:2px 5px;font-size:14px}#rows>details>summary span:nth-child(3){grid-row:2;grid-column:1/3}#rows>details>summary span:nth-child(4){grid-row:3;grid-column:1/3}#rows>details>summary::after{grid-row:1;grid-column:3}
+button,select,label.pick{font-size:14px;padding:8px 10px}.sub{line-height:1.6}}
+.sequence{padding:12px 13px;margin:9px 0 12px;background:#f0f6fa;border-radius:12px;overflow-wrap:anywhere}.sequence p{margin:5px 0 0;font-size:14px;line-height:1.6}</style>
+</head>
+<body><header><div><small>CUBEBRIDGE　/　BETA.28　/　离线工具</small>
+<h1>逐包日志查看器</h1><p>查看中继手机在一次转译中收到的写入、提交的通知和安卓回调。文件只在本页读取，不会上传。原始字节可能包含设备标识，请私下保管。</p></div></header>
+<main><section>
+<div class="row"><label class="pick">打开逐包 TXT<input id="file" type="file" accept=".txt,text/plain" aria-label="选择 CubeBridge 逐包日志"></label>
+<button id="clear">清空页面</button><span class="sub">支持 CubeBridge-GATT/1</span></div>
+<p id="message" role="alert"></p>
+<div id="help"><h3>怎样获取 TXT</h3><p>在中继手机选三阶转魔方星球。点「逐包日志」并选择「仅下一轮」，再点「双机转译」。测试后停止转译，等约两秒，点「保存逐包日志」和「保存 TXT」。</p>
+<p class="sub">普通连接摘要没有原始字节。关闭或刷新本页会清空这里的内容，文件仍保留在原位置。</p></div></section>
+<div id="body" hidden><section><div class="row wrap"><h2>这一轮发生了什么</h2><small id="meta"></small></div>
+<div class="grid" id="counts"></div><div id="finding" class="note" role="status"></div>
+<ul id="evidence"></ul><details><summary>如何理解这些记录</summary>
+<p>「标记连接尝试」只是一枚手动标记。链路回调可能与尝试无关，只有对方访问服务后，才能看到本服务的读写。一次链路可能多次订阅。</p>
+<p>主动发图案和对图案查询的回复分开统计。通知先提交给安卓，再看系统有无受理、是否回调成功。系统回调无法确认无线送达、目标 App 解析或虚拟魔方画面。</p>
+<p>行号按处理顺序排列。相对毫秒包含到达回调的时刻，不同线程可能出现少量时间倒序。只核对 GATT 应用数据，不含扫描结果、完整广播或空中包。</p></details></section>
+<section><h2>按连接查看</h2><p class="sub">点击一行展开原始值和关联记录。默认收起原始字节。可按链路查重连，按订阅查转动。</p>
+<div class="row" style="margin:12px 0"><select id="scope" aria-label="链路或订阅"></select>
+<select id="filter" aria-label="事件类别"><option value="focus">开场、请求及异常</option><option value="write">所有写入与判读</option><option value="unknown">未识别写入</option><option value="state">图案请求与通知</option><option value="turn">实体步与面转通知</option><option value="tx">提交、受理及回调</option><option value="all">全部事件</option></select></div>
+<div id="perSub"></div><p class="sub">订阅内的实体步按时间顺序归入，仅供对照。步号相邻仍需在原版练习页看画面。事件类别筛选只影响下方列表。</p><div class="row wrap"><b id="result"></b><span id="page" class="sub"></span></div>
+<div id="rows"></div><nav class="row" id="nav"><button id="prev">上一页</button><button id="next">下一页</button><button id="top">回到筛选</button></nav>
+</section></div>
+<footer>CubeBridge Mobile · 制作者 z的三次方 · 本地读取</footer></main>
+<script>'use strict';
+const $=id=>document.getElementById(id);
+function el(tag,text,cls){
+ const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;
+}
+const label={BEGIN:'开始',SERVER:'开启 GATT 服务',SERVICE_ADDED:'服务注册回调',ADV_REQUEST:'申请广播',ADV_OK:'广播已开启',ADV_FAIL:'广播失败',ADV_ERROR:'广播异常',ADV_RETRY:'广播重试',ADV_TIMEOUT:'广播超时',LINK:'系统报告链路',OWNER:'已访问本服务',UNCLAIMED_STATUS:'无归属的系统状态',DOWN:'链路断开',MTU:'协商 MTU',CCCD:'通知开关写入',SUBSCRIBE:'已订阅',UNSUBSCRIBE:'取消订阅',READ:'特征读取',DESC_READ:'描述符读取',WRITE:'对端写入',EXECUTE:'处理分段写入',UNKNOWN:'未识别指令',ATT_REPLY:'GATT 读写应答',ATT_ACCEPT:'应答已受理',ATT_REJECT:'应答被拒',ASK_STATE:'查询图案',ASK_INFO:'查询资料',ASK_POWER:'查询电量',ASK_HISTORY:'查询历史',ASK_RESET:'请求复原',ASK_CLOSE:'请求关闭',CONTROL:'控制消息',INPUT_READY:'实体输入就绪',INPUT_MOVE:'实体转动',NOTIFY:'尝试通知',ACCEPT:'系统受理',REJECT:'系统拒绝',VALUE_REJECT:'本地设置失败',NOTIFY_ERROR:'提交异常',CALLBACK_STALE:'上一轮回调',CALLBACK_OK:'系统回调成功',CALLBACK_ERROR:'系统回调报错',SCREEN:'手动反馈',USER_ATTEMPT:'手动标记尝试',STOP:'点击停止或会话结束',RETIRE:'开始清理',CANCEL:'请求断开',RELEASE:'清理结果',ROUTE_CHANGE:'切换路线',END:'记录结束'};
+const kinds={TURN:'面转',STATE:'图案',POWER:'电量',INFO:'设备资料',HISTORY:'历史',CONTROL:'控制',POSE:'姿态'};
+let trace,filtered=[],page=0,version=0;
+function requireValid(ok){if(!ok)throw Error('记录格式不符或文件不完整。请使用「保存 TXT」导出的完整逐包日志。');}
+function fields(t){
+ const o=Object.create(null);
+ for(const part of t.split(' ')){
+  const pos=part.indexOf('=');if(pos>0)o[part.slice(0,pos)]=part.slice(pos+1);
+ }
+ return o;
+}
+function parse(t){
+ const lines=t.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trimEnd().split('\n');
+ if(!lines[0].startsWith('# CubeBridge-GATT/1 '))throw Error('这不是逐包日志。普通连接摘要不含原始字节，请在中继手机上单独保存逐包 TXT。');
+ const hdr=fields(lines[0]),n=fields(lines[1]||''),last=fields(lines[lines.length-1]);
+ requireValid(lines.length<17000 && lines[0].startsWith('# CubeBridge-GATT/1 beta.28 ') && hdr.target==='gan' && /^(moyu|qiyi)$/.test(hdr.source) && /^\d+$/.test(hdr.AndroidAPI));
+ requireValid(lines[5]==='id\tms\tserver\tlink\tsub\tevent\tref\tfields\tn\thex' && /^# EOF rows=\d+$/.test(lines[lines.length-1]));
+ const rows=[],by=new Map();let previous=0,gaps=0,skipped=0;
+ for(const line of lines.slice(6,-1)){
+  if(line.startsWith('# GAP ')){
+   const g=fields(line);
+   requireValid(+g.first===previous+1 && +g.last>=+g.first && !gaps);
+   skipped=+g.last-previous;previous=+g.last;gaps++;continue;
+  }
+  requireValid(line.length<2500);
+  const r=line.split('\t');
+  requireValid(r.length===10 && [0,1,2,3,4,6].every(j=>/^\d{1,14}$/.test(r[j])) &&
+    /^[A-Z][A-Z0-9_]{0,40}$/.test(r[5]) && /^[-a-zA-Z0-9=_. ]{1,550}$/.test(r[7]) && /^(-1|[0-9]{1,3})$/.test(r[8]));
+  const [id,ms,s,l,u]=r.map(Number),key=r[5],ref=+r[6],f=fields(r[7]),bytes=+r[8],hex=r[9];
+  requireValid(id===previous+1 && ref<id && bytes<=512 && (bytes<=0?hex==='-':hex.length===bytes*2 && /^[A-F0-9]+$/.test(hex)));
+  const parent=by.get(ref);
+  if(ref>0)requireValid(parent?parent.s===s:gaps>0);
+  const item={id,ms,s,l,u,key,ref,f,bytes,hex,info:r[7],parent,child:[]};
+  if(parent)parent.child.push(item);
+  rows.push(item);by.set(id,item);previous=id;
+ }
+ requireValid(rows.length>0 && rows.length<=16384 && +last.rows===rows.length && +n.stored===rows.length &&
+  previous===+n.events && skipped===+n.dropped && rows[0].key==='BEGIN' && rows[rows.length-1].key==='END');
+ const type=k=>rows.filter(x=>x.key===k);
+ if(!skipped){
+  for(const [v,k] of Object.entries({write:'WRITE',accepted:'ACCEPT',callbackOK:'CALLBACK_OK',unknown:'UNKNOWN',stateQueries:'ASK_STATE',userMarks:'USER_ATTEMPT'}))requireValid(+n[v]===type(k).length);
+  const ok=type('CALLBACK_OK');
+  requireValid(ok.every(e=>e.parent?.key==='NOTIFY' && e.parent.f.kind===e.f.kind && e.parent.child.some(c=>c.key==='ACCEPT')));
+  requireValid(ok.filter(e=>e.f.kind==='TURN').length===+n.moveOK);
+  requireValid(ok.filter(e=>e.f.kind==='STATE'&&e.f.stateReply==='1'&&e.parent.parent?.child.some(c=>c.key==='ASK_STATE')).length===+n.stateReplyOK);
+ }
+ groupRows(rows);
+ return {hdr,n,rows,by,type};
+}
+function render(data){
+ trace=data;
+ const {type,hdr,n,rows}=trace,unknown=type('UNKNOWN'),marks=type('USER_ATTEMPT'),links=type('LINK'),subs=type('SUBSCRIBE');
+ const moves=type('INPUT_MOVE'),firstTx=type('NOTIFY').find(x=>x.f.kind==='TURN');
+ const incomplete=+n.dropped>0||+n.oversize>0;
+ $('meta').textContent='Android API '+hdr.AndroidAPI+'　·　'+(hdr.source==='moyu'?'魔域':'奇艺')+'三阶 → GAN　·　'+n.stored+' 条';
+ const info=[['标记 / 链路',marks.length+' / '+links.length],['访问 / 订阅',type('OWNER').length+' / '+subs.length],
+ ['写入 / 未识别',n.write+' / '+n.unknown],['图案查询 / 对应回调',n.stateQueries+' / '+n.stateReplyOK],
+ ['通知受理 / 成功回调',n.accepted+' / '+n.callbackOK],['面转成功回调',n.moveOK],
+ ['首订阅前的实体步',subs.length?moves.filter(e=>e.id<subs[0].id).reduce((a,e)=>a+(e.f.quarter==='2'?2:1),0):'—'],
+ ['提交拒绝 / 回调错误',rows.filter(e=>['REJECT','NOTIFY_ERROR','VALUE_REJECT'].includes(e.key)).length+' / '+type('CALLBACK_ERROR').length]];
+ $('counts').replaceChildren();
+ for(const [name,v] of info){
+  const item=el('div',null,'box');item.append(el('strong',incomplete?'约 '+v:v),el('span',name));$('counts').append(item);
+ }
+ let msg;
+ if(incomplete)msg='记录有省略。原文件标明中段省略 '+n.dropped+' 条，超长值省略 '+n.oversize+' 条。部分计数只包含留存的行。';
+ else if(!subs.length)msg=links.length?'安卓报告过链路，记录中没有成功订阅。检查连接状态、服务访问和通知开关写入。':'记录中没有确认的连接。标记时间不能证明请求到达了中继手机。';
+ else if(!+n.stateQueries && +n.unknown>0)msg='本轮有未识别写入，未见有效图案查询。先展开未识别记录核对写入时刻、长度与原始值。主动图案回调无法证明开场查询成功。';
+ else if(!+n.stateQueries)msg='已订阅，尚未识别到图案查询。部分接收端仅监听，请在原版练习页逐步核对。';
+ else if(!+n.stateReplyOK)msg='识别到图案查询，暂未见对应回复的成功回调。检查提交、重试、错误和断开时间。';
+ else if(!+n.moveOK)msg='图案查询和回复已有记录。查看实体输入及面转通知是否在同一次订阅中。';
+ else msg='整轮可见图案问答和面转成功回调。请按同一条链路与订阅核对，原版是否跟转仍需看实际画面。';
+ $('finding').textContent=msg;
+ $('finding').className='note'+(incomplete||!+n.stateReplyOK||+n.stateQueries!==+n.stateReplyOK||+n.unknown?' warn':'');
+ const list=$('evidence');list.replaceChildren();
+ function tip(s){list.append(el('li',s));}
+ const tx=type('NOTIFY'),watched=tx.filter(e=>e.f.kind==='STATE');
+ tip('主动图案通知尝试 '+watched.filter(e=>!e.ref).length+' 次，带写入关联的图案通知尝试 '+watched.filter(e=>e.ref).length+' 次。重试计入尝试。');
+ if(unknown.length){
+  const from=unknown.map(e=>e.parent).filter(Boolean),diff=new Set(from.filter(e=>e.bytes>0).map(e=>e.hex));
+  tip('首个面转通知尝试'+(firstTx?'前已判为未知 '+unknown.filter(e=>e.id<firstTx.id).length+' 条':'尚未出现')+'。可关联的未知原始值有 '+diff.size+' 种，内容相同也不能据此判断操作含义。');
+ }
+ if(marks.length)tip('标记与首次链路的时间可在下方对照。没有链路记录的尝试，无法从中继端推断失败原因。');
+ const pending=tx.filter(e=>e.child.some(c=>c.key==='ACCEPT')&&!e.child.some(c=>c.key.startsWith('CALLBACK_')));
+ if(pending.length)tip('有 '+pending.length+' 次通知受理后没有匹配回调。请查看临近的停止、取消订阅或断开事件。');
+ const release=type('RELEASE').slice(-1)[0];
+ if(release)tip('最后一次清理记录为 '+release.info+'。'+(release.info.includes('PROFILE_LINK')?'系统仍显示同一设备有连接。':release.info.startsWith('ACK_')?'安卓报告本次服务已断开。':'此行没有确认对端已断开。'));
+ const scope=$('scope');scope.replaceChildren(new Option('全部连接','*'));
+ for(const r of rows){
+  if(r.key==='SERVER')scope.add(new Option('服务 '+r.s+' · '+r.f.model,'s'+r.s));
+  if(r.key==='LINK')scope.add(new Option('链路 '+r.l+' · '+r.ms+' ms','l'+r.l));
+  if(r.key==='SUBSCRIBE')scope.add(new Option('订阅 '+r.u+' · 链路 '+r.l,'u'+r.u));
+ }
+ $('filter').value='focus';$('body').hidden=false;$('help').hidden=true;refresh();
+}
+const bad=/UNKNOWN|ERROR|REJECT|FAIL|STALE|TIMEOUT|UNCLAIMED/;
+function includes(r,mode){
+ const key=r.key;
+ switch(mode){
+ case 'write':return ['WRITE','EXECUTE','CCCD','CONTROL','UNKNOWN','ATT_REPLY'].includes(key)||key.startsWith('ASK_');
+ case 'unknown':return key==='UNKNOWN';
+ case 'state':return key==='ASK_STATE'||r.f.kind==='STATE'||r.parent?.f.kind==='STATE';
+ case 'turn':return key==='INPUT_MOVE'||r.f.kind==='TURN';
+ case 'tx':return ['NOTIFY','ACCEPT','REJECT','NOTIFY_ERROR','VALUE_REJECT'].includes(key)||key.startsWith('CALLBACK_');
+ case 'focus':return bad.test(key)||(!['INPUT_MOVE','ACCEPT','ATT_ACCEPT','CALLBACK_OK'].includes(key)&&r.f.kind!=='TURN');
+ default:return true;
+ }
+}
+function refresh(){
+ if(!trace)return;
+ const scope=$('scope').value,mode=$('filter').value;
+ perSub(scope);
+ filtered=trace.rows.filter(r=>(scope==='*'||(r.windowRow||r)[scope[0]]===+scope.slice(1))&&includes(r,mode));page=0;draw();
+}
+function title(row){
+ const k=row.key,f=row.f,kind=kinds[f.kind];
+ let s=label[k]||k;
+ if(k==='INPUT_MOVE')s+=' '+f.face+({'1':'','2':'2','3':'′'}[f.quarter]||'');
+ if(k==='NOTIFY' && f.kind==='TURN' && f.value>=0 && f.value<=11)s+=' '+'URFDLB'[Math.floor(f.value/2)]+(f.value%2?'′':'')+' · 步号 '+f.serial;
+ else if(kind && typeof kind==='string')s+=' · '+kind;
+ if(k==='NOTIFY' && f.kind==='STATE')s+=!row.ref?'（主动）':row.parent?.child.some(e=>e.key==='ASK_STATE')?'回复':row.parent?'（其他请求）':'（关联行已省略）';
+ if(k==='USER_ATTEMPT')s+=' '+f.n;
+ return s;
+}
+function payload(box,item){
+ box.append(el('p','#'+item.id+'　'+title(item)+'　'+item.ms+' ms'));
+ if(item.info!=='-')box.append(el('code',item.info));
+ if(item.bytes>=0)box.append(el('code',item.bytes+' 字节　'+(item.hex.match(/../g)||[]).join(' ')));
+}
+function draw(){
+ const size=40,end=Math.max(1,Math.ceil(filtered.length/size));
+ $('page').textContent='第 '+(page+1)+' / '+end+' 页';$('result').textContent=filtered.length+' 条';
+ $('prev').disabled=!page;$('next').disabled=page+1===end;$('rows').replaceChildren();
+ for(const item of filtered.slice(page*size,(page+1)*size)){
+  const d=el('details'),r=el('summary'),k=item.key;
+  r.append(el('span','#'+item.id,'sub'),el('span',item.ms+' ms','sub'),
+    el('span',title(item),bad.test(k)?'bad':k==='CALLBACK_OK'?'good':''),
+    el('span',item.windowRow?'按时序 · 订阅 '+item.windowRow.u:'服务 '+(item.s||'—')+' · 链路 '+(item.l||'—')+' · 订阅 '+(item.u||'—'),'sub'));
+  d.append(r);
+  d.ontoggle=()=>{
+   if(!d.open||d.children.length>1)return;
+   const box=el('div');
+   if(item.parent?.parent)payload(box,item.parent.parent);
+   if(item.parent)payload(box,item.parent);
+   else if(item.ref)box.append(el('p','原关联行 #'+item.ref+' 已被省略。','bad'));
+   payload(box,item);
+   for(const child of item.child)payload(box,child);
+   if(k==='UNKNOWN'&&item.parent?.bytes>0){
+    const ones=trace.type('UNKNOWN').filter(z=>z.parent?.hex===item.parent.hex);
+    box.append(el('p','相同原始值共出现 '+ones.length+' 次。重复内容不代表一定是重试。','sub'));
+   }
+   d.append(box);
+  };
+  $('rows').append(d);
+ }
+}
+function jump(){ $('scope').scrollIntoView({block:'start'}); }
+function clear(){
+ ++version;trace=null;filtered=[];page=0;
+ for(const id of ['counts','evidence','scope','rows','perSub','message','meta','finding','result','page'])$(id).replaceChildren();
+ $('file').value='';$('body').hidden=true;$('help').hidden=false;
+}
+$('file').onchange=async ev=>{
+ const file=ev.target.files[0];if(!file)return;
+ clear();const stamp=version;
+ try{
+  if(file.size>24*1024*1024)throw Error('文件超过 24 MB，请检查是否选错了文件。');
+  const raw=await file.text();
+  if(stamp===version)render(parse(raw));
+ }catch(e){
+  if(stamp!==version)return;
+  clear();$('message').textContent=/^(这不是逐包|记录格式|文件超过)/.test(e.message)?e.message:'未能读取日志，请选择中继手机保存的完整 TXT 文件。';
+ }
+};
+$('filter').onchange=refresh;$('scope').onchange=refresh;$('clear').onclick=clear;
+$('prev').onclick=()=>{if(page>0){--page;draw();jump()}};
+$('next').onclick=()=>{if((page+1)*40<filtered.length){++page;draw();jump()}};
+$('top').onclick=jump;
+window.addEventListener('pagehide',clear);
+
+// Attach a time window for physical events only. Never turn a manual
+// marker into a synthetic link, or rewrite the original event identifiers.
+function groupRows(rows){
+ let windowRow=null,last=0;
+ for(const r of rows){
+  if(r.id!==last+1 || ['SERVER','STOP','ROUTE_CHANGE'].includes(r.key))windowRow=null;
+  last=r.id;
+  if(r.key==='SUBSCRIBE')windowRow=r;
+  if(windowRow && windowRow.s===r.s && ['DOWN','RETIRE','UNSUBSCRIBE','RELEASE'].includes(r.key))windowRow=null;
+  if(r.key==='INPUT_MOVE' && windowRow)r.windowRow=windowRow;
+ }
+}
+function perSub(scope){
+ const {rows,n}=trace;
+ const target=$('perSub');
+ target.replaceChildren();
+ const match=r=>scope==='*'||(r.windowRow||r)[scope[0]]===+scope.slice(1);
+ const groups=new Map(),profiles=new Map();
+ for(const r of rows){
+  if(r.key==='SERVER')profiles.set(r.s,r.f.model);
+  if(!match(r))continue;
+  if(r.key==='SUBSCRIBE')groups.set(r.u,{sub:r,inSteps:0,ok:0,unknown:0,q:0,replies:0,baseline:null,first:null});
+  const g=groups.get((r.windowRow||r).u);if(!g)continue;
+  if(r.key==='INPUT_MOVE')g.inSteps+=r.f.quarter==='2'?2:1;
+  if(r.key==='UNKNOWN')++g.unknown;
+  if(r.key==='ASK_STATE')++g.q;
+  if(r.key==='CALLBACK_OK'&&r.f.kind==='STATE'){
+   if(r.f.stateReply==='1')++g.replies;
+   if(!g.first&&r.parent)g.baseline=r;
+  }
+  if(r.key==='CALLBACK_OK'&&r.f.kind==='TURN'&&r.parent){
+   ++g.ok;if(!g.first)g.first=r;
+  }
+ }
+ if(!groups.size){target.append(el('p','所选范围内没有留存订阅记录。','sub'));return}
+ if(groups.size>8)target.append(el('p','列出最近八次订阅，可用上方筛选框查看更早的订阅。','sub'));
+ for(const g of Array.from(groups.values()).slice(-8)){
+  const {sub,first,baseline}=g,model=profiles.get(sub.s);
+  const block=el('div',null,'sequence');
+  block.append(el('strong','订阅 '+sub.u+' · '+(model||'型号未知')+' · MTU '+sub.f.mtu));
+  block.append(el('p','图案查询 '+g.q+'，对应回调 '+g.replies+'，未识别 '+g.unknown+'。这段时间收到 '+g.inSteps+' 步，面转成功回调 '+g.ok+' 次。'));
+  let message='还没有面转成功回调。';
+  if(+n.dropped||+n.oversize)message='有记录省略，跳过步号判断。';
+  else if(first&&!baseline)message='首次面转成功回调前，未见同一订阅的图案成功回调。';
+  else if(first&&baseline){
+   const a=+baseline.parent.f.serial,b=+first.parent.f.serial;
+   const delta=first.parent.ms-baseline.ms;
+   const purpose=baseline.f.stateReply==='1'?'查询回复':baseline.parent.ref?'其他请求附带的图案':'主动图案';
+   message=purpose+' #'+baseline.parent.id+' 的步号 '+a+'，首条成功面转 #'+first.parent.id+' 的步号 '+b+'。';
+   if(model&&a>=0&&b>=0){
+    const matches=(a+1)%(model==='i4'?65536:256)===b;
+    message+=matches?'步号相邻。':'步号未相邻，需检查插入的同步、重试或历史记录。';
+   }
+   message+='从图案回调到首步提交'+(delta>=0?'间隔 '+delta+' ms。':'的时间顺序请展开核对。');
+  }
+  block.append(el('p',message,'sub'));target.append(block);
+ }
+}
+</script></body></html>

@@ -16,9 +16,10 @@ final class RelayOutbox {
     static final class Item {
         final byte[] data;
         final Kind kind;
-        final int group,action;
+        final int group,action,cause;
         final long at;
-        Item(byte[] data, Kind kind,int group,long at,int action) {
+        Item(byte[] data, Kind kind,int group,long at,int action,int cause) {
+            this.cause=cause;
             this.action=action;
             this.data=data;this.kind=kind;this.group=group;this.at=at;
         }
@@ -44,9 +45,10 @@ final class RelayOutbox {
         barrier();
     }
     boolean add(byte[] data,Kind kind,long time){return add(data,kind,time,-1);}
-    boolean add(byte[] data,Kind kind,long time,int action){
+    boolean add(byte[] data,Kind kind,long time,int action){return add(data,kind,time,action,0);}
+    boolean add(byte[] data,Kind kind,long time,int action,int cause){
         if(kind==Kind.TURN ? pending>=MAX_TURNS : size()-pending>=MAX_CONTROL)return false;
-        fifo.addLast(new Item(data,kind,group,time,action));
+        fifo.addLast(new Item(data,kind,group,time,action,cause));
         if(kind==Kind.TURN)pending++;
         else barrier();
         return true;

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none';script-src 'sha256-6mmMjvCIBL5eYVcmgYUExy8ecoe0JgO+52qgNtdxBLc='"><title>面转核对速查 · CubeBridge beta.27</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none';script-src 'sha256-2ot4C/onrGQ7y2A5v4jkE6FALV4yQ0yG50RiX/2QFSE='"><title>面转核对速查 · CubeBridge beta.28</title>
 <style>
 *{box-sizing:border-box}body{background:#f2f6fa;color:#122f51;margin:0;font:16px/1.7 system-ui,sans-serif}main{max-width:660px;margin:auto;padding:22px 16px}h1{font-size:26px;line-height:1.4;margin:.35em 0}h2{font-size:19px;margin:0 0 6px}header,footer{padding:0 4px}header small{color:#096b64;font-weight:700}section{padding:18px;margin:15px 0;background:white;border-radius:16px;border:1px solid #dfe7ed}section p{margin:.4em 0}strong{color:#075e53}.steps{display:flex;gap:6px;text-align:center;margin:14px 0}.steps b{flex:1;background:#e6f1ff;border-radius:12px;padding:8px 0;font-size:25px}dl{margin:0}dt{font-weight:700;margin-top:10px}dd{margin:0;color:#394f67}.warn{background:#fff4e3;border-color:#f0d7b2}footer{font-size:14px;color:#486179}a{color:#1656aa}code{font-size:.94em;overflow-wrap:anywhere}@media print{section{break-inside:avoid}body{font-size:14px;background:#fff}}label{font-weight:600;display:block;margin-top:12px}textarea{width:100%;font-size:16px;margin:6px auto 10px;min-height:105px;border-radius:8px;border:1px solid #a7bad0;padding:10px;font-family:inherit;resize:vertical}button{font:inherit;font-size:15px;font-weight:600;padding:8px 12px;border:0;border-radius:9px;background:#e9eff5;color:#143556;cursor:pointer;min-height:44px}button:hover{background:#dce7fa}#run{background:#1458c9;color:white}.actions{display:flex;flex-wrap:wrap;gap:6px}#result{padding:12px;background:#f2f6fa;border-radius:12px;margin-top:12px}#result h3{font-size:17px;margin:5px 0}#marker{color:#075e53;font-weight:600}#counts{white-space:pre-line;font-size:14px;line-height:1.65;color:#35587d}#next{font-size:15px}button:focus-visible,textarea:focus-visible{outline:2px solid #095fe5;outline-offset:3px}@media(max-width:360px){.actions button{flex:1;white-space:nowrap;padding:8px 4px;font-size:14px}}
 </style></head>
-<body><main><header><small>CubeBridge Mobile · beta.27</small>
+<body><main><header><small>CubeBridge Mobile · beta.28</small>
 <h1>连上魔方星球却没跟转？</h1>三阶魔域或奇艺转魔方星球。打开中转手机的「面转核对」，准备好另一台设备的原版练习页。</header>
 <section><h2>先看本次型号</h2><p>魔域三阶转 iCarry 在「全面版」选择「开发板顺序」，不需要开发板，停手不自动补图。对照旧版可在停止转译后换「兼容补图」。原版设备平时只打开魔方星球。</p></section>
 
@@ -21,7 +21,7 @@
 <div class="actions"><button id="run" type="button">查看结果</button><button type="button" id="demo">试用示例</button><button type="button" id="clear">清空</button></div>
 <div id="result" role="status" aria-live="polite" hidden><small id="marker"></small><h3 id="summaryTitle"></h3><div id="counts"></div><p id="next"></p><p id="finish" hidden></p></div>
 </section>
-<footer>制作者 z的三次方 · 二阶 G2M Bridge V1.1 原作者 hjleva<br>本页可离线阅读。<a href="https://github.com/zzz-cuber/CubeBridge-Mobile/blob/v0.2.0-beta.27/docs/gan27.md">联网查看图解和技术资料</a></footer></main><script>
+<footer>制作者 z的三次方 · 二阶 G2M Bridge V1.1 原作者 hjleva<br>本页可离线阅读。<a href="https://github.com/zzz-cuber/CubeBridge-Mobile/blob/v0.2.0-beta.28/docs/gan28.md">联网查看图解和技术资料</a></footer></main><script>
 'use strict';
 const by=id=>document.getElementById(id),source=by('source');
 function decodeSummary(value){
@@ -30,6 +30,7 @@ function decodeSummary(value){
   const cards=ln.filter(s=>s.startsWith('GAN 通知 '));
   const report=line(/^四步核对\s/);
   const msg=(title,next,counts='')=>({title,next,counts});
+  if(value.trimStart().startsWith('# CubeBridge-GATT/'))return msg('这是逐包日志','请在逐包日志查看器中打开 TXT。本页只读普通连接摘要。');
   if(!value.trim())return msg('请先粘贴一份连接摘要','打开 CubeBridge 的「测试与反馈」，选择「查看连接摘要」。请勿填写配对码和个人资料。');
   if(header.length>1||cards.length>1)return msg('检测到多份摘要','请只保留最近一次。重新订阅后分类计数会重新开始。');
   if(header.length&&!/^3×3\s+(?:moyu|qiyi)\s+→\s+gan(?:\s|$)/.test(header[0]))return msg('请使用三阶转魔方星球的记录','二阶、单机跟转及其他目标的通知分类不同。');
@@ -58,7 +59,7 @@ function decodeSummary(value){
     const sent=line(/^最近一次订阅，转动通知发送成功/).match(/发送成功\s+(\d{1,9})\s+次/);
     if(model&&oldPose&&sent)return opening(model[1]+' · 无分类行\n面转回执 '+sent[1]+' · 已发姿态 '+oldPose[1]);
   }
-  if(!cards.length)return msg('没有本轮 GAN 分类行','确认正在使用 beta.27，已在三阶转魔方星球的路线建立订阅。请复制完整摘要。');
+  if(!cards.length)return msg('没有本轮 GAN 分类行','确认正在使用 beta.28，已在三阶转魔方星球的路线建立订阅。请复制完整摘要。');
   const m=cards[0].match(/^GAN 通知\s+(iCarry|i3|i4)\s*·\s*(28BE4CB6|FFF6)\s+回执\s+面转\s+(\d{1,9})\s+图案\s+(\d{1,9})\s+电量\s+(\d{1,9})\s+姿态\s+(\d{1,9})\s+资料\s+\d{1,9}\s+历史\s+\d{1,9}\s+拦截\s+(\d{1,9})\s+电量查询\s+\d{1,9}\s*$/);
   if(!m)return msg('分类行不完整','请从「GAN 通知」复制到「电量查询」后的数字。保留原始的分行格式。');
   const [_,model,port,turn,pic,power,pose,reject]=m;
@@ -68,6 +69,8 @@ function decodeSummary(value){
   if(unknown)return opening(fields);
   if(cmd&&+cmd[1]===0&&+cmd[2]>0&&!ctrl)return msg('请补充订阅统计','请一起复制「GAN 订阅」和控制帧一行，单看未识别条数无法判断本次连接。',fields);
   if(!+pic||session.includes('初始图案回执 无'))return msg('先对好起始图案','等待开场图案回调，确认原版是否选择了本次设备。停手后可按提示补发当前图案。',fields);
+  const pair=line(/^图案问答\s/).match(/查询\s+(\d{1,9})\s*次，对应回复成功回调\s+(\d{1,9})\s*次/);
+  if(pair&&+pair[1]>0&&!+pair[2])return msg('查询回复尚无成功回调','初始图案可能来自主动通知。请查同一订阅的图案查询、对应回复及回调。',fields);
   if(!+turn)return msg('面转回调为 0','看实体步数是否增长。若不增长先查实物连接，若增长则查看订阅、排队和发送回调。',fields);
   if(missed)return msg('手机已回调，原版没跟转','保存摘要和第一处出错的动作。在练习外停手，若有「重开并核对广播」可按提示处理。已核对过的记录先保留。',fields);
   if(report.includes('使用者确认练习页四步一致'))return msg('你已确认练习页四步一致','若重连，请再核对一次。练习画面不能证明比赛房间或成绩已通过验证。',fields);

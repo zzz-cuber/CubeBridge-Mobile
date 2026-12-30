@@ -313,6 +313,11 @@ final class Virtual implements OutputPort {
         final byte[] id;
         final String suggested;
         final boolean carry,boardMode;
+        // The radio looper owns all per-connection indices. No address is logged.
+        final PacketTrace.Port log;
+        private int requestLine,flightLine;
+        private final java.util.IdentityHashMap<byte[],Integer> pendingWrites;
+        private static final int NO_CAUSE=0;
         private int sentSerial=-1;
         private GanBridge.Notification checkedFlight;
         final InputProfile layout;
@@ -358,6 +363,9 @@ final class Virtual implements OutputPort {
             gan4=gan && "G4".equals(profile);
             carry=gan && !gan4 && !GanBridge.I3.equals(profile);
             boardMode=carry && listener.carryBoard();
+            PacketTrace recording=gan?listener.packetTrace():null;
+            log=recording==null?null:recording.open(now(),gan4?"i4":carry?"iCarry":"i3",boardMode,fast);
+            pendingWrites=log==null?null:new java.util.IdentityHashMap<>();
             qiyi="qiyi".equals(app);
             qiyiTiming=qiyi && !listener.qiyiHistory();
             compact=!(gan || qiyi || "A".equals(profile));
@@ -456,6 +464,7 @@ final class Virtual implements OutputPort {
         @Override public void onServiceAdded(int status,BluetoothGattService service) {
             post(() -> {
                 if (services.isEmpty()) return;
+                if(log!=null)log.event(now(),"SERVICE_ADDED","status="+status+" pending="+services.size());
                 if (status!=GATT_SUCCESS || service==null || !services.peek().getUuid().equals(service.getUuid())) {
                     error("蓝牙服务注册失败");
                     return;
@@ -505,6 +514,8 @@ final class Virtual implements OutputPort {
                 if (gan || compact || !named) response.addServiceUuid(new ParcelUuid(layout.service));
                 if (!gan) response.setIncludeTxPowerLevel(true);
             }
+            if(log!=null)log.event(now(),"ADV_REQUEST","layout="+(!named?"UNNAMED":split?"SERVICE_FIRST":"NAME_FIRST")+
+                    " identity="+(bound?"CUSTOM":"DEFAULT")+" svc="+layout.service);
             final AdvertiseCallback pending=new AdvertiseCallback() {
                 @Override public void onStartSuccess(AdvertiseSettings actual) {
                     dispatch.post(() -> {
@@ -514,6 +525,7 @@ final class Virtual implements OutputPort {
                             return;
                         }
                         advStarted=true;
+                        if(log!=null)log.event(now(),"ADV_OK","named="+(named?1:0)+" split="+(split?1:0));
                         advRetries=0;
                         namedBroadcast=named;
                         if (gan) {
@@ -547,6 +559,7 @@ final class Virtual implements OutputPort {
                            code==ADVERTISE_FAILED_ALREADY_STARTED || code==ADVERTISE_FAILED_INTERNAL_ERROR){
                             if(retryAdvertisement(allowName,split))return;
                         }
+                        if(log!=null)log.event(now(),"ADV_FAIL","status="+code);
                         listener.onEvent("ADV_ERROR");
                         error("无法开启蓝牙广播，系统返回 "+code+"。请关闭其他蓝牙广播后重试");
                     });
@@ -757,6 +770,7 @@ final class Virtual implements OutputPort {
             retired=done;
             boolean observed=prospective!=null;
             retiring=peer;
+            if(log!=null)log.event(now(),"RETIRE","owner="+(retiring!=null?1:0));
             try{stopAdvert();}catch(RuntimeException failure){stopError=true;}
             resetLink(true);mtus.clear();
             if(server==null || retiring==null){
@@ -771,6 +785,7 @@ final class Virtual implements OutputPort {
         private void cancelOwner(){
             if(retiring==null || retired==null || server==null)return;
             ++stopAttempts;
+            if(log!=null)log.event(now(),"CANCEL","n="+stopAttempts);
             try{server.cancelConnection(retiring);requestError=false;}
             catch(RuntimeException error){requestError=true;}
         }
@@ -799,7 +814,9 @@ final class Virtual implements OutputPort {
             dispatch.removeCallbacks(limitCancel);
             String profile=ownerProfile(owner);
             closeServer();
-            done.accept(result+"_"+stopAttempts+(stopError?"_CLEANUP_ERROR":"")+profile);
+            String resultCode=result+"_"+stopAttempts+(stopError?"_CLEANUP_ERROR":"")+profile;
+            if(log!=null)log.event(now(),"RELEASE",resultCode);
+            done.accept(resultCode);
         }
         private void closeServer(){
             BluetoothGattServer old=server;server=null;
@@ -830,6 +847,10 @@ final class Virtual implements OutputPort {
             staged=retrying=mtuBlocked=null;
             discardQueue();
             beforeSubscribe.clear();
+            if(log!=null){
+                pendingWrites.clear();requestLine=0;
+                if(disconnect)flightLine=0;
+            }
             if(boardMode && !disconnect)((GanTwo)out).pauseCarryNotifications();
             else out.newSession();
             if (disconnect) {
@@ -847,6 +868,13 @@ final class Virtual implements OutputPort {
             if (peer!=null) return peer.equals(d);
             if (advert==null || setState==PARKED || setState==DISABLING) return false;
             peer=d;
+            if(log!=null){
+                if(!d.equals(prospective)){
+                    if(log.link!=0)log.down(now(),"other_owner");
+                    log.connected(now(),"via=ATT");
+                }
+                log.event(now(),"OWNER","via=service");
+            }
             Integer initialMtu=mtus.get(d);
             mtu=initialMtu==null ? 23 : initialMtu;
             if(currentSet!=null && canResume() && setState==ON){
@@ -879,14 +907,20 @@ final class Virtual implements OutputPort {
                 // Inspect retirement on the same looper as stop, even if this event
                 // was posted just before stop. Do not restart the old advertisement.
                 if(retired!=null){
-                    if(newState==BluetoothProfile.STATE_DISCONNECTED && device!=null && device.equals(retiring))
+                    if(newState==BluetoothProfile.STATE_DISCONNECTED && device!=null && device.equals(retiring)){
+                        if(log!=null)log.down(now(),"status="+status+" owner=1");
                         finishRetirement("ACK_"+(status&65535));
+                    }
                     return;
                 }
                 run(() -> connectionChanged(device,status,newState));
             });
         }
         void connectionChanged(BluetoothDevice device,int status,int newState){
+                // A failed pre-ATT callback may be unrelated to the user's tap.
+                // Record only anonymous status codes, never its name or address.
+                if(log!=null && status!=GATT_SUCCESS && peer==null && prospective==null && advert!=null)
+                    log.event(now(),"UNCLAIMED_STATUS","status="+status+" state="+newState);
                 if (newState==BluetoothProfile.STATE_CONNECTED && status==GATT_SUCCESS &&
                         advert!=null && peer==null && prospective==null && setState!=PARKED && setState!=DISABLING) {
                     // Log the link even if the client times out before its first
@@ -894,10 +928,13 @@ final class Virtual implements OutputPort {
                     if(updating!=null){server.cancelConnection(device);return;}
                     addressWindow(false);
                     prospective=device;
+                    if(log!=null)log.connected(now(),"via=callback status="+status);
                     listener.onEvent("PEER_UP");
                     listener.onPhase("CONNECTED","蓝牙链路已建立，等待平板访问服务");
                 } else if (newState==BluetoothProfile.STATE_DISCONNECTED) {
                     mtus.remove(device);
+                    if(log!=null && (device.equals(peer)||device.equals(prospective)))
+                        log.down(now(),"status="+status+" owner="+(device.equals(peer)?1:0));
                     if (device.equals(prospective)) {
                         prospective=null;
                         if (wcu()) listener.onEvent("PEER_STATUS_"+(status&65535));
@@ -921,6 +958,8 @@ final class Virtual implements OutputPort {
             post(() -> {
                 if (value<23 || value>517) return;
                 mtus.put(device,value);
+                if(log!=null && (device.equals(prospective)||device.equals(peer)))
+                    log.event(now(),"MTU","value="+value);
                 if (device.equals(peer)) {
                     mtu=value;
                     if(subscribed)listener.onEvent("MTU_"+mtu);
@@ -931,13 +970,21 @@ final class Virtual implements OutputPort {
             });
         }
         void respond(BluetoothDevice device,int request,int status,int offset,byte[] data) {
-            if (!server.sendResponse(device,request,status,offset,data) && device.equals(peer)) {
+            int line=0;
+            if(log!=null && device.equals(peer))
+                line=log.put(now(),"ATT_REPLY",requestLine,"request="+request+" status="+status+" off="+offset,data);
+            boolean ok=server.sendResponse(device,request,status,offset,data);
+            if(line!=0)log.put(now(),ok?"ATT_ACCEPT":"ATT_REJECT",line,"",null);
+            if (!ok && device.equals(peer)) {
                 listener.onEvent("RESPONSE_FAIL");
                 disconnect("蓝牙应答失败，等待重新连接");
             }
         }
-        void read(BluetoothDevice d,int req,int off,byte[] value) {
-            if (value==null || !claim(d)) { respond(d,req,GATT_READ_NOT_PERMITTED,0,null); return; }
+        void read(BluetoothDevice d,int req,int off,byte[] value,UUID characteristic,UUID descriptor) {
+            boolean allowed=value!=null && claim(d);
+            requestLine=log==null || !d.equals(peer)?0:log.put(now(),descriptor==null?"READ":"DESC_READ",0,
+                "request="+req+" off="+off+" uuid="+characteristic+(descriptor==null?"":" desc="+descriptor),null);
+            if (!allowed) { respond(d,req,GATT_READ_NOT_PERMITTED,0,null); return; }
             if (off<0 || off>value.length) { respond(d,req,GATT_INVALID_OFFSET,0,null); return; }
             respond(d,req,GATT_SUCCESS,off,Arrays.copyOfRange(value,off,Math.min(value.length,off+mtu-1)));
         }
@@ -951,7 +998,7 @@ final class Virtual implements OutputPort {
                 if(gan && data!=null && off==0 && (d.equals(peer) || claim(d)))
                     listener.onEvent(mainRead?"GAN_VALUE_READ":"GAN_DIS_READ");
                 if (data!=null && d.equals(peer)) queue.barrier();
-                read(d,req,off,data);
+                read(d,req,off,data,u,null);
             });
         }
         @Override public void onDescriptorReadRequest(BluetoothDevice d,int req,int off,BluetoothGattDescriptor desc) {
@@ -960,11 +1007,12 @@ final class Virtual implements OutputPort {
                 byte[] value=null;
                 if (desc.getUuid().equals(DESC)) value=descriptions.get(c);
                 if (desc.getUuid().equals(CCCD)) value=(layout.notify.equals(c)?subscribed:auxSubscribed) ? ENABLE : DISABLE;
-                read(d,req,off,value);
+                read(d,req,off,value,c,desc.getUuid());
             });
         }
         @Override public void onDescriptorWriteRequest(BluetoothDevice d,int req,BluetoothGattDescriptor desc,
                 boolean prepare,boolean response,int off,byte[] data) {
+            final long arrival=log==null?0:now();
             final byte[] value=data==null ? EMPTY : data.clone();
             post(() -> {
                 boolean enable=Arrays.equals(value,ENABLE);
@@ -976,12 +1024,19 @@ final class Virtual implements OutputPort {
                 else if (prepare) status=GATT_REQUEST_NOT_SUPPORTED;
                 else if (off!=0) status=GATT_INVALID_OFFSET;
                 else if (!enable && !Arrays.equals(value,DISABLE)) status=GATT_INVALID_ATTRIBUTE_LENGTH;
+                requestLine=0;
+                if(log!=null && d.equals(peer) && desc.getUuid().equals(CCCD) &&
+                        desc.getCharacteristic()!=null && desc.getCharacteristic().getUuid().equals(layout.notify)){
+                    requestLine=log.put(arrival,"CCCD",0,"request="+req+" uuid="+layout.notify+" desc="+CCCD+
+                            " off="+off+" prep="+(prepare?1:0)+" rsp="+(response?1:0)+" status="+status,value);
+                }
                 if (response) respond(d,req,status,0,null);
                 if (status!=GATT_SUCCESS || closing) return;
                 if (!desc.getCharacteristic().getUuid().equals(layout.notify)) { auxSubscribed=enable; return; }
                 if (subscribed==enable) return;
                 if (enable) subscribe();
                 else {
+                    if(log!=null)log.unsubscribe(now());
                     resetLink(false);
                     listener.onEvent("UNSUBSCRIBE");
                     listener.onPhase("CONNECTED","平板已取消订阅");
@@ -991,6 +1046,7 @@ final class Virtual implements OutputPort {
 
         @Override public void onCharacteristicWriteRequest(BluetoothDevice d,int req,
                 BluetoothGattCharacteristic c,boolean prepare,boolean response,int off,byte[] data) {
+            final long arrival=log==null?0:now();
             final byte[] bytes=data==null ? EMPTY : data.clone();
             post(() -> {
                 boolean stub=qiyi && c.getUuid().equals(shortId(0xfff5));
@@ -1012,6 +1068,10 @@ final class Virtual implements OutputPort {
                 } else if (off!=0) status=GATT_INVALID_OFFSET;
                 else if (!out.validLength(bytes.length)) status=GATT_INVALID_ATTRIBUTE_LENGTH;
                 else if (staged!=null) status=GATT_REQUEST_NOT_SUPPORTED;
+                requestLine=0;
+                if(log!=null && d.equals(peer) && layout.write.equals(c.getUuid()))
+                    requestLine=log.put(arrival,"WRITE",0,"request="+req+" uuid="+layout.write+
+                            " off="+off+" prep="+(prepare?1:0)+" rsp="+(response?1:0)+" status="+status,bytes);
                 if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH && d.equals(peer)){
                     lease.unknown();listener.onEvent("GAN_BAD_LENGTH");
                 }
@@ -1030,6 +1090,8 @@ final class Virtual implements OutputPort {
                 if(gan && status==GATT_INVALID_ATTRIBUTE_LENGTH){
                     lease.unknown();listener.onEvent("GAN_BAD_LENGTH");
                 }
+                if(log!=null)requestLine=log.put(now(),"EXECUTE",0,"request="+req+" execute="+(execute?1:0)+
+                        " status="+status,execute?bytes:null);
                 respond(d,req,status,0,null);
                 if (execute && status==GATT_SUCCESS && !closing) receive(bytes);
             });
@@ -1039,6 +1101,7 @@ final class Virtual implements OutputPort {
             subscribed=true;
             lease.resetEvidence();
             handshake.subscribe();
+            if(log!=null)log.subscribed(now(),mtu);
             sentSerial=-1;
             listener.onEvent("MTU_"+mtu);
             listener.onEvent("SUBSCRIBE");
@@ -1177,6 +1240,7 @@ final class Virtual implements OutputPort {
                 for (byte[] old : beforeSubscribe) if (Arrays.equals(old,frame)) return;
                 if (beforeSubscribe.size()>=16) { listener.onEvent("HOLD_FULL"); return; }
             }
+            if(log!=null && beforeSubscribe.size()<16)pendingWrites.put(frame,requestLine);
             if (subscribed && handshake.warming && !hold) {
                 beforeSubscribe.add(frame);
                 openGan();
@@ -1188,6 +1252,17 @@ final class Virtual implements OutputPort {
         void process(byte[] frame,boolean early) {
             queue.barrier(); // A command can also be ACK-only, with no reply in the FIFO.
             OutputCodec.Reply reply=out.command(frame,now());
+            // A requested state is distinct from a proactive startup even
+            // with byte recording disabled. -1 is a query without a journal.
+            int cause=gan && reply.stateQuery ? -1 : NO_CAUSE;
+            if(log!=null){
+                Integer from=pendingWrites.remove(frame);
+                cause=from==null?0:from;
+                String event=reply.ignored?"UNKNOWN":reply.stateQuery?"ASK_STATE":reply.info?"ASK_INFO":
+                        reply.history?"ASK_HISTORY":reply.query?"ASK_POWER":reply.reset?"ASK_RESET":
+                        reply.close?"ASK_CLOSE":"CONTROL";
+                log.put(now(),event,cause,"early="+(early?1:0)+" responses="+reply.data.size(),null);
+            }
             if (reply.localOnly!=null) { listener.onEvent(reply.localOnly);return; }
             if (reply.ignored) { listener.onEvent("RX_INVALID");handshake.unknown();lease.unknown();return; }
             if (reply.passive) {
@@ -1228,7 +1303,7 @@ final class Virtual implements OutputPort {
                 if(reply.stateQuery || qiyi)deferState=false;
                 if(!reply.stateQuery)deferPower=false;
             }
-            for(byte[] data:reply.data)enqueue(data,handshake.kind(data,reply),-1);
+            for(byte[] data:reply.data)enqueue(data,handshake.kind(data,reply),-1,-1,cause);
             if (closing) return;
             if (reply.reset) {
                 if (early || !out.ready()) { listener.onEvent("RX_INVALID"); return; }
@@ -1265,10 +1340,13 @@ final class Virtual implements OutputPort {
             enqueue(frame,kind,queuedAt,-1);
         }
         void enqueue(byte[] frame,Kind kind,long queuedAt,int action) {
+            enqueue(frame,kind,queuedAt,action,NO_CAUSE);
+        }
+        void enqueue(byte[] frame,Kind kind,long queuedAt,int action,int cause) {
             if (!subscribed || closing) return;
             if (wcu() && queue.size()==48) listener.onEvent("QUEUE_HIGH");
             if (kind==Kind.TURN && queue.pending()==3)listener.onEvent(qiyi?"QY_BACKLOG":gan?"GAN_BACKLOG":"MY32_BACKLOG");
-            if ((wcu() && queue.size()>=128) || !queue.add(frame,kind,queuedAt,action)) {
+            if ((wcu() && queue.size()>=128) || !queue.add(frame,kind,queuedAt,action,cause)) {
                 listener.onEvent("QUEUE_FULL");
                 disconnect("平板接收速度不足，重新连接后同步当前状态");
                 return;
@@ -1334,12 +1412,28 @@ final class Virtual implements OutputPort {
             }
             final long submit=now();
             boolean ok;
-            if (Build.VERSION.SDK_INT>=33) {
-                int result=server.notifyCharacteristicChanged(peer,notifyChar,false,f);
-                ok=result==android.bluetooth.BluetoothStatusCodes.SUCCESS;
-                if (!ok) listener.onEvent("REJECT_STATUS_"+(result&65535));
-            } else {
-                ok=notifyChar.setValue(f) && server.notifyCharacteristicChanged(peer,notifyChar,false);
+            int line=0,platform=-1;
+            if(log!=null && checked!=null)
+                line=log.put(submit,"NOTIFY",submission.last.cause,"kind="+checked.channel+
+                    " serial="+checked.serial+" value="+checked.value+" uuid="+layout.notify+
+                    " mtu="+mtu+" queued="+queue.size(),f);
+            try{
+                if (Build.VERSION.SDK_INT>=33) {
+                    platform=server.notifyCharacteristicChanged(peer,notifyChar,false,f);
+                    ok=platform==android.bluetooth.BluetoothStatusCodes.SUCCESS;
+                    if (!ok) listener.onEvent("REJECT_STATUS_"+(platform&65535));
+                } else {
+                    boolean set=notifyChar.setValue(f);
+                    ok=set && server.notifyCharacteristicChanged(peer,notifyChar,false);
+                    if(!set)platform=-2;
+                }
+            }catch(RuntimeException failure){
+                if(line!=0)log.put(now(),"NOTIFY_ERROR",line,"",null);
+                throw failure;
+            }
+            if(line!=0){
+                log.put(now(),ok?"ACCEPT":platform==-2?"VALUE_REJECT":"REJECT",line,"apiStatus="+platform,null);
+                if(ok)flightLine=line;
             }
             if (!ok) {
                 if (retrying!=head.data) { retrying=head.data; retries=0; }
@@ -1411,7 +1505,15 @@ final class Virtual implements OutputPort {
             post(() -> {
                 if (!d.equals(peer) || inFlight==null || closing) return;
                 Kind completed=flight.last.kind;
+                boolean answer=gan && flight.last.cause!=0 && completed==Kind.BASE;
                 GanBridge.Notification checked=checkedFlight;
+                if(log!=null && flightLine!=0 && checked!=null){
+                    boolean stale=flightEpoch!=epoch;
+                    log.put(callback,stale?"CALLBACK_STALE":status==GATT_SUCCESS?"CALLBACK_OK":"CALLBACK_ERROR",
+                        flightLine,"kind="+checked.channel+" status="+status+" elapsed="+Math.max(0,callback-submittedAt)+
+                        " stateReply="+(answer?1:0),null);
+                    flightLine=0;
+                }
                 checkedFlight=null;
                 flight=null;
                 long submitted=sentTurnAt;
@@ -1436,6 +1538,8 @@ final class Virtual implements OutputPort {
                 }
                 callbackErrors=0;
                 if(checked!=null)listener.onGanFrame(checked);
+                if(answer && checked!=null && checked.channel==GanBridge.Channel.STATE)
+                    listener.onEvent("GAN_STATE_REPLY_OK");
                 if(inFlightRevision==baselineRevision){
                     // An explicit query, manual sync or correction can already have
                     // covered this burst. Never let an older in-flight state cancel

@@ -80,7 +80,8 @@ public final class G2mBleTest {
         if (!forward) feed(wire.makeWcuBattery(64));
         assert count("READY")>=1;
     }
-    void subscribe() {
+    void subscribe() {subscribe(true);}
+    void subscribe(boolean initialise) {
         server=context.manager.server;
         BluetoothLeAdvertiser ad=adapter.radio;
         assert ad.advertising() && !server.closed;
@@ -121,6 +122,7 @@ public final class G2mBleTest {
         server.cb.onConnectionStateChange(selected.d,0,0);
         Handler.run(0);
         assert count("PEER")==afterPeer && count("DOWN")==afterDown && count("SUB")==afterSub;
+        if (!initialise)return;
         if (forward) write(frame(0xa3));
         flush();
         assert server.sent.stream().map(this::decode).anyMatch(b->(b[0]&255)==(forward?0xa3:0xed));
@@ -374,7 +376,37 @@ public final class G2mBleTest {
         stop();
         System.out.println("API "+Build.VERSION.SDK_INT+" "+(forward?"GAN -> MY22 ":"MY22 -> GAN ")+counts);
     }
+    // Distinguish a CCCD write, a reply to a device-info query and the live
+    // state synchronization that actually releases A5 in this WCU profile.
+    void stateGate(){
+        subscribe(false);
+        turn(1);Handler.run(300);
+        assert count("MOVE")==1 && server.sent.isEmpty();
+        write(frame(0xa1));flush();Handler.run(280);turn(2);Handler.run(10);
+        assert server.sent.size()==1 && (decode(server.sent.get(0))[0]&255)==0xa1;
+        write(frame(0xa3));
+        assert server.pending && server.sent.size()==2;
+        byte[] state=decode(server.sent.get(1));
+        assert (state[0]&255)==0xa3 && (state[10]&255)==2;
+        turn(3);Handler.run(450);
+        assert server.sent.size()==2;
+        server.ack(peer,0);Handler.run(249);
+        assert server.sent.size()==2;
+        Handler.run(1);assert server.sent.size()==3;
+        byte[] last=decode(server.sent.get(2));
+        assert (last[0]&255)==0xa5 && (last[13]&255)==3;
+        flush();
+        server.cb.onDescriptorWriteRequest(peer,9,rx.descriptor,false,true,0,new byte[]{0,0});
+        Handler.run(0);turn(4);Handler.run(80);
+        assert server.sent.size()==3;
+        stop();
+        System.out.println("G2M MY22 gate API "+Build.VERSION.SDK_INT+" CCCD 0, A1 1, A3 2, pending 2, ack+249 2, ack+250 3; unsubscribe 3");
+    }
     public static void main(String[] args) {
+        for(int api:new int[]{26,31,33,35}){
+            Build.VERSION.SDK_INT=api;
+            new G2mBleTest(true,false).stateGate();
+        }
         for (int sdk:new int[]{26,33}) for (boolean direction:new boolean[]{true,false}) {
             Build.VERSION.SDK_INT=sdk;
             new G2mBleTest(direction,false).readThrough();

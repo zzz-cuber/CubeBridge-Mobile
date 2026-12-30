@@ -22,6 +22,11 @@
  <span id="stopText"></span>
  <button class="link" id="stopReport" data-cmd="report">查看摘要</button>
 </div>
+<div id="packetBar" hidden>
+ <span id="packetText" role="status"></span>
+ <div><button id="packetMark" data-cmd="markAttempt" class="link" hidden>标记连接尝试</button>
+ <button id="packetOpen" data-cmd="packets" class="link">逐包日志</button></div>
+</div>
 <section class="hero">
  <div id="drawing"></div><div id="mode">手机转译</div>
  <h1><span id="left">魔域</span><span id="arrow">→</span><span id="right">魔方星球</span></h1>
@@ -226,6 +231,9 @@
 </details>
 <section class="box diagnostics">
  <div class="row" id="feedbackRow"><h3>测试与反馈</h3><button id="report" data-cmd="report" class="link">查看连接摘要</button></div>
+ <div class="row" id="packetRow" hidden><span>魔方星球排查</span>
+  <button class="link" id="packetStart" data-cmd="packets">逐包日志</button>
+ </div>
  <button class="link" id="assistGan" data-cmd="assistGan" aria-describedby="assistHelp" hidden>协助手机核对广播</button>
  <p id="assistHelp" hidden>协助端不用搜索魔方。能跟转就不用核对。</p>
  <div id="observerBox" hidden>
@@ -282,7 +290,7 @@
  <button class="link" data-cmd="about" id="about">关于作者、签名与开源许可</button>
 </section>
 <button type="button" class="light" id="viewSimple" data-cmd="viewSimple">切换至原生简易界面</button>
-<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.27　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
+<footer><b>制作者：z的三次方</b><br>CubeBridge Mobile 0.2.0-beta.28　·　测试版<br>github.com/zzz-cuber/CubeBridge-Mobile</footer>
 </main>
 <dialog id="qiPolicy" aria-modal="true" aria-labelledby="qiTitle" aria-describedby="qiExplain">
  <span class="qiTag">奇艺 · Smart Player Pro</span>

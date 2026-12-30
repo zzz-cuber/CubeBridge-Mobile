@@ -27,6 +27,9 @@ public final class RelayService extends Service {
     void fourAction(String action,String stamp){
         if(!canCheckTurns())return;
         if(four.act(action,stamp,generation,cube,SystemClock.elapsedRealtime(),lastTurn)){
+            if(recording!=null)recording.note(SystemClock.elapsedRealtime(),"SCREEN",
+                    "result="+("stepsYes".equals(action)?"YES":"stepsNo".equals(action)?"NO":
+                              "stepsBegin".equals(action)?"START":"CANCEL"));
             if("stepsYes".equals(action))trace("SCREEN_CONFIRMED_BY_USER");
             else if("stepsNo".equals(action))trace("SCREEN_FAILED_BY_USER");
             changedNow();
@@ -90,7 +93,7 @@ public final class RelayService extends Service {
     }
     private void recordDirect(){
         if(!scTarget() || directVerified || !namedAdv || ganBound || ganReuse ||
-           !ganStateAsked || !ganStateSent || !linkReport.exchanged || linkReport.errors!=0 ||
+           !ganStateAsked || !ganStateSent || linkReport.stateReplyOk==0 || !linkReport.exchanged || linkReport.errors!=0 ||
            !"SUBSCRIBED".equals(stage))return;
         directVerified=true;
         String k=broadcastKey();
@@ -195,7 +198,9 @@ public final class RelayService extends Service {
                 "四步未跟转。请先保存摘要，停手后点「重开并核对广播」。":
                 "四步未跟转。请保存摘要，核对型号和本次广播。";
         if(ganOpeningIssue())return "目标端的写入尚未识别。发送回执不能证明魔方星球读到了面转。";
-        return "本次订阅的手机发送回执。"+(ganStateAsked?"已收到图案查询。":"尚未收到图案查询。")+"请在练习页核对。";
+        if(linkReport.stateReplyOk>0)return "已收到图案查询，对应回复有系统回调。请核对练习页画面。";
+        if(ganStateAsked)return "已收到图案查询，尚未收到该回复的成功回调。";
+        return "本次订阅尚未收到图案查询。主动图案回执不代表对方已采用。";
     }
     private long lastGanSync;
     private boolean scTarget(){
@@ -626,6 +631,7 @@ public final class RelayService extends Service {
     }
     void choose(String b,String a,String p,int size){
         if(running||(size==2 && b.equals(a))||!InputProfile.route(size,b,a)||!("A".equals(p)||"B".equals(p)))return;
+        if(!brand.equals(b)||!app.equals(a)||order!=size)packetsArmed=false;
         brand=b;app=a;profile=p;order=size;saveChoice();
         phase="IDLE";detail="";outDetail="";stage="OFF";alias="";resetMessage="";notice="";
         changedNow();
@@ -652,6 +658,51 @@ public final class RelayService extends Service {
         reportOrder=order;sourceOfReport=brand;targetOfReport=local?(brand.equals(app)?"local":"local/"+app):app;profileOfReport=order==2?"G2M":app.equals("gan")&&!brand.equals(app)?
                 (scFour()?"GAN Gen4 (i4)":scI3()?"GAN Gen2 (i3)":"GAN Gen2 (iCarry)"):local||!app.equals("moyu")?"":profile;
     }
+    // Session state is main-thread only. The recording is RAM-only and survives
+    // service rebinds in this process until the user erases or replaces it.
+    private static PacketTrace lastPackets;
+    private PacketTrace recording,finishing,reportPackets;
+    private boolean packetsArmed;
+    boolean canArmPackets(){
+        return !running && !destroying && pendingStops==0 && scTarget() &&
+                (lastPackets==null || lastPackets.complete());
+    }
+    boolean armPackets(PacketTrace previous){
+        if(!canArmPackets() || lastPackets!=previous)return false;
+        packetsArmed=true;changedNow();return true;
+    }
+    void disarmPackets(){packetsArmed=false;changedNow();}
+    boolean packetsArmed(){return packetsArmed;}
+    static PacketTrace lastPackets(){return lastPackets;}
+    boolean clearPackets(PacketTrace selected){
+        if(selected==null || selected!=lastPackets || !selected.complete())return false;
+        selected.erase();lastPackets=null;
+        if(reportPackets==selected)reportPackets=null;
+        changedNow();return true;
+    }
+    int markAttempt(){
+        return recording==null || !running?0:recording.mark(SystemClock.elapsedRealtime());
+    }
+    String packetMode(){
+        if(packetsArmed)return "armed";
+        if(recording!=null)return "active";
+        if(lastPackets!=null)return lastPackets.complete()?"ready":"waiting";
+        return canArmPackets()?"off":"";
+    }
+    private void startPackets(boolean local){
+        reportPackets=null;
+        boolean start=packetsArmed && !local && canArmPackets();
+        packetsArmed=false;
+        if(!start)return;
+        if(lastPackets!=null)lastPackets.erase();
+        recording=reportPackets=lastPackets=new PacketTrace(started,Build.VERSION.SDK_INT,"moyu".equals(brand));
+    }
+    private void sealPackets(){
+        if(finishing==null || pendingStops!=0)return;
+        finishing.finish(SystemClock.elapsedRealtime());finishing=null;
+        if(!destroying)changedNow();
+    }
+
     private int pendingStops,waitingOutput=-1;
     private boolean destroying,manualStop;
     private String lastClose="",stopWarning="",carryStyle="",closeState="";
@@ -668,6 +719,7 @@ public final class RelayService extends Service {
     private void releaseFinished(){
         if(pendingStops>0)--pendingStops;
         if(pendingStops!=0)return;
+        sealPackets();
         if(destroying){if(radioThread!=null)radioThread.quitSafely();return;}
         if(!running){stopSelf();return;}
         int token=waitingOutput;
@@ -846,6 +898,7 @@ public final class RelayService extends Service {
         if(!tempName.pending())nameStatus="";
         prepareMode(local);
         started=SystemClock.elapsedRealtime();lastTurn=lastQuery=quietSince=0;
+        startPackets(local);
         running=true;stage="OFF";phase="SCAN";outDetail=detail=alias=notice=resetMessage="";
         final int session=++generation;
         try{
@@ -856,6 +909,7 @@ public final class RelayService extends Service {
                 @Override public boolean checkBeforeResync(){return live() && order==3;}
                 @Override public void onIdentity(String protocol,boolean ad) {
                     if(!live())return;
+                    if(recording!=null)recording.note(SystemClock.elapsedRealtime(),"INPUT_READY","advertised="+(ad?1:0));
                     motion.entered(protocol,ad);
                     trace(ad?"INPUT_ADV_ID":"INPUT_FALLBACK_ID");
                     changed();
@@ -921,6 +975,8 @@ public final class RelayService extends Service {
                     else if(!writing)resetMessage="";
                     lastTurn=SystemClock.elapsedRealtime();turns+=turn==1?2:1;
                     meter.received(lastTurn,turn==1?2:1);
+                    if(recording!=null)recording.note(lastTurn,"INPUT_MOVE","face="+"URFDLB".charAt(face)+
+                            " quarter="+(turn+1)+" total="+turns);
                     rawCube.move(face,turn);cube.move(face,turn);observedTurn(face,turn);
                     if(history.size()==9)history.removeFirst();
                     history.addLast("URFDLB".substring(face,face+1)+(turn==1?"2":turn==2?"′":""));
@@ -974,6 +1030,10 @@ public final class RelayService extends Service {
         String target=row.model.order==2?("gan".equals(row.model.brand)?"moyu":"gan"):row.model.target(brand,app);
         if(!InputProfile.route(row.model.order,row.model.brand,target) ||
                 (!solo && row.model.brand.equals(target)))return;
+        if(recording!=null && (!brand.equals(row.model.brand)||order!=row.model.order||!app.equals(target))){
+            recording.note(SystemClock.elapsedRealtime(),"ROUTE_CHANGE","");
+            recording.finish(SystemClock.elapsedRealtime());recording=reportPackets=null;
+        }
         brand=row.model.brand;order=row.model.order;app=target;
         devices.changedRoute();
         saveChoice();
@@ -1062,7 +1122,9 @@ public final class RelayService extends Service {
             final boolean board=carryRoute() && boardChoice();
             carryStyle=carryRoute()?(board?"开发板顺序":"兼容补图"):"";
             if(!carryStyle.isEmpty())trace(board?"CARRY_BOARD":"CARRY_COMPAT");
+            final PacketTrace runLog=recording;
             output=livePort(new OutputPort.Listener(){
+                @Override public PacketTrace packetTrace(){return runLog;}
                 @Override public boolean carryBoard(){return board;}
                 @Override public long carryOriginMs(){return my3Clock;}
                 private boolean closeStuck;
@@ -1121,6 +1183,10 @@ public final class RelayService extends Service {
                 @Override public void onEvent(String e){
                     if(!live())return;
                     count("OUT_"+e);linkReport.event(e);
+                    if(runLog!=null && ("ADV_ERROR".equals(e)||"ADV_TIMEOUT".equals(e)||"ADV_RETRY".equals(e)||
+                            "TX_TIMEOUT".equals(e)||"TX_ERROR".equals(e)||"QUEUE_FULL".equals(e)||
+                            "GAN_FRAME_REJECTED".equals(e)||"MTU_SMALL".equals(e)))
+                        runLog.note(SystemClock.elapsedRealtime(),e,"");
                     if("UNSUBSCRIBE".equals(e)||"PEER_DOWN".equals(e))clearCheck();
                     if("TX_ERROR".equals(e)||"TX_TIMEOUT".equals(e)||"QUEUE_FULL".equals(e))
                         four.interrupted("蓝牙发送遇到异常，请等连接稳定后再试。");
@@ -1203,6 +1269,7 @@ public final class RelayService extends Service {
                     if("GAN_REUSE_STALE".equals(e) || "GAN_SET_FALLBACK".equals(e))trace("OUT_"+e);
                     if("GAN_ADDRESS_FAILED".equals(e))trace("OUT_GAN_ADDRESS_FAILED");
                     if("GAN_CONTROL".equals(e) && ++ganControls==1)trace("OUT_GAN_CONTROL");
+                    if("GAN_STATE_REPLY_OK".equals(e) && linkReport.stateReplyOk==1)trace("OUT_GAN_STATE_REPLY_OK");
                     if("GAN_STATE_TX".equals(e)){ganStateSent=true;trace("OUT_GAN_STATE_TX");}
                     if("GAN_STATE_QUERY".equals(e) && !ganStateAsked){ganStateAsked=true;trace("OUT_GAN_STATE_QUERY");}
                     if("GAN_BAD_LENGTH".equals(e) && ++ganBadLength==1)trace("OUT_GAN_BAD_LENGTH");
@@ -1388,7 +1455,12 @@ public final class RelayService extends Service {
             pendingStops++;
             if(!radio.post(()->ui.post(this::releaseFinished)))releaseFinished();
         }
+        if(recording!=null){
+            recording.note(SystemClock.elapsedRealtime(),"STOP","inputSteps="+turns);
+            finishing=recording;recording=null;
+        }
         closeOutput();liveModel=null;Physical previous=input;input=null;
+        sealPackets();
         if(previous!=null)try{previous.stop();}catch(RuntimeException ignored){}
         if(leaseActive || tempName.pending())restoreName();
         devices.clear();selected="";level=-1;cube=null;alias="";resetMessage="";
@@ -1441,7 +1513,7 @@ public final class RelayService extends Service {
         if(wcuTarget())wcu.event("INPUT_CLOSED",SystemClock.elapsedRealtime(),turns,linkMoves);
     }
     String report(){
-        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.27 · 本机诊断\n制作者：z的三次方\n");
+        StringBuilder s=new StringBuilder("CubeBridge Mobile 0.2.0-beta.28 · 本机诊断\n制作者：z的三次方\n");
         s.append("Android API ").append(Build.VERSION.SDK_INT).append("  蓝牙 ").append(capability(this)).append('\n');
         if(sourceOfReport==null)return s.append("还没有开始测试。\n").toString();
         s.append(reportOrder).append("×").append(reportOrder).append("  ").append(sourceOfReport).append(" → ").append(targetOfReport).append("   ").append(profileOfReport).append('\n');
@@ -1459,6 +1531,8 @@ public final class RelayService extends Service {
             for(Map.Entry<String,Integer> e:counts.entrySet())s.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
             return s.toString();
         }
+        if(reportPackets!=null && reportPackets==lastPackets)s.append("逐包日志（整轮计数）  ")
+            .append(reportPackets.brief()).append("\n原始字节仅在单独保存的 TXT 中。\n");
         if(!carryStyle.isEmpty())s.append("iCarry 发送方式  ").append(carryStyle).append('\n');
         if("gan".equals(targetOfReport)){
             s.append("主动读取  通知特征 ").append(counts.getOrDefault("OUT_GAN_VALUE_READ",0))
@@ -1497,6 +1571,9 @@ public final class RelayService extends Service {
                     .append("  未识别指令 ").append(ganInvalid).append('\n');
         }
         if("gan".equals(targetOfReport)){
+            if(!ganPort.isEmpty())s.append("图案问答  查询 ").append(linkReport.stateQueries)
+                .append(" 次，对应回复成功回调 ").append(linkReport.stateReplyOk)
+                .append(" 次（不含主动图案）\n");
             if(!ganPort.isEmpty())s.append("GAN 通知 ").append(ganPort)
                     .append("  回执  面转 ").append(ganTurns).append("  图案 ").append(ganPictures)
                     .append("  电量 ").append(ganLevels).append("  姿态 ").append(ganPoses)
@@ -1543,6 +1620,7 @@ public final class RelayService extends Service {
         JSONObject data=new JSONObject();
         try{
             data.put("g2mLog",order==2 && brand.equals(sourceOfReport)?String.join("\n",g2mLog):"");
+            data.put("packetMode",packetMode());
             data.put("closeState",!running&&!notice.isEmpty()?closeState:"");
             data.put("carryBoard",boardChoice()).put("carryRoute",carryRoute()).put("carryStyle",running?carryStyle:"");
             data.put("scAuto",scTarget() && "auto".equals(ganMode()))
@@ -1568,7 +1646,7 @@ public final class RelayService extends Service {
               .put("ganStale",ganStale && scTarget() && running).put("forgetTicket",forgetTicket());
             data.put("scI3",scI3()).put("ganControls",ganControls).put("ganBound",ganBound)
               .put("ganTicket",ganTicket!=0 && addressAllowed(Long.toString(ganTicket))?Long.toString(ganTicket):"")
-              .put("scFour",scFour()).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
+              .put("scFour",scFour()).put("ganStateReplies",linkReport.stateReplyOk).put("ganStateSent",ganStateSent).put("ganStateAsked",ganStateAsked)
               .put("ganBadLength",ganBadLength).put("rescueTicket",rescueTicket())
               .put("exchange",linkReport.exchanged).put("infoSent",linkReport.infoSent)
               .put("stateSent",linkReport.stateSent).put("lateInfo",linkReport.lateInfo)

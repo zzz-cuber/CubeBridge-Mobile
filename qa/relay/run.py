@@ -271,7 +271,7 @@ stubs[server] = stubs[server].replace('disconnectDelay=-1;', 'disconnectDelay=30
 source = root/'src/cn/cubebridge/mobile'
 files = [p for p in source.glob('*.java') if p.stem not in
          ('MainActivity','G2mHost','BroadcastDialog','SelfCheck','BuddySetup')]
-files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','ControlFlow','TurnCheckFlow','QiyiTiming','BuddyFlow','DirectFlow','StopFlow')]
+files += [Path(__file__).with_name(n+'.java') for n in ('RelayFlow','ControlFlow','TurnCheckFlow','QiyiTiming','BuddyFlow','DirectFlow','StopFlow','PacketFlow')]
 with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     stage = Path(td)
     for name, body in stubs.items():
@@ -282,4 +282,7 @@ with tempfile.TemporaryDirectory(prefix='cb-flow-') as td:
     # Keep command lines short on Windows.
     (stage/'inputs.txt').write_text('\n'.join('"'+p.as_posix()+'"' for p in files), encoding='utf8')
     subprocess.run([jdk/'javac','-J-Dfile.encoding=UTF-8','--release','8','-Xlint:-options','-encoding','UTF-8','-d','.', '@inputs.txt'],cwd=td,check=True)
-    subprocess.run([jdk/'java','-ea','-cp','.', 'cn.cubebridge.mobile.RelayFlow', *sys.argv[2:]],cwd=td,check=True)
+    if len(sys.argv)<3 or sys.argv[2]=='packets':
+        subprocess.run([jdk/'java','-ea','-cp','.', 'cn.cubebridge.mobile.PacketFlow'],cwd=td,check=True)
+    if len(sys.argv)<3 or sys.argv[2]!='packets':
+        subprocess.run([jdk/'java','-ea','-cp','.', 'cn.cubebridge.mobile.RelayFlow', *sys.argv[2:]],cwd=td,check=True)

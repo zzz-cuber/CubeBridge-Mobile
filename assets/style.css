@@ -332,3 +332,16 @@ header>svg{flex:none}
 #ganOpening #retryDirect,#ganOpening #retryDirectModel,#ganOpening #rescueGan{margin-top:5px}
 #ganOpening #rescueGan{background:white;color:#194c9b;border:1px solid #bacdea}
 #ganOpening #retryDirectModel{background:#eef4ff;color:#194c9b}
+
+/* Recording is opt-in and stays visible while active or awaiting export. */
+#packetRow{margin-top:7px;font-size:14px;color:#465a73}
+#packetBar{background:#e5f1fc;border:1px solid #c9e1f4;border-radius:13px;padding:9px 13px;margin-bottom:12px;color:#1d4a77;font-size:14px;line-height:1.5}
+#packetBar:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+#packetBar[data-mode=active]{color:#135845;background:#e4f7ee;border-color:#b9e2d3}
+#packetBar[data-mode=ready]{color:#794518;background:#fff2df;border-color:#f7d9ae}
+#packetBar>div{display:flex;flex-wrap:wrap;gap:4px 14px;max-width:100%}
+#packetBar button,#packetRow button{min-height:42px;padding:6px 2px}
+@media(max-height:720px),(max-width:340px){
+ .simple.idle #packetBar:not([hidden])~.hero{display:none}
+ .simple.idle #packetBar{margin-bottom:6px;padding:3px 10px;gap:0 8px}
+}

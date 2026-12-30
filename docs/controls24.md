@@ -1,8 +1,8 @@
 # 二阶、三阶复原同步与原厂 App 按钮
 
-**CubeBridge Mobile 0.2.0-beta.27 · 构建 32 · 制作者 z的三次方**
+**CubeBridge Mobile 0.2.0-beta.28 · 构建 33 · 制作者 z的三次方**
 
-[下载安卓 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.27/CubeBridge-Mobile-0.2.0-beta.27.apk)　·　[安装与升级](install.md)　·　[二阶操作](g2m.txt)　·　[三阶复测](retest.txt)　·　[验证记录](../验证记录.md)
+[下载安卓 APK](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/download/v0.2.0-beta.28/CubeBridge-Mobile-0.2.0-beta.28.apk)　·　[安装与升级](install.md)　·　[二阶操作](g2m.txt)　·　[三阶复测](retest.txt)　·　[验证记录](../验证记录.md)
 
 ## 手里的魔方已复原，手机还显示打乱
 
@@ -36,7 +36,7 @@
 
 选择 Smart Player Pro 会弹出说明。GAN 或魔域三阶统一用奇艺 SC。转动一面会同步，整体翻转不会改变屏幕朝向。默认每次 90° 只发当前步，180° 分两步。原有计时历史选项保留。即使之前选过带姿态的方案，本版也不会向奇艺发送姿态。
 
-本版所有目标都暂停转发空间姿态。实物有传感器时照样可以拧面。魔方星球显示电量或转向，但拧面不动时，见[面转核对](gan27.md)。
+本版所有目标都暂停转发空间姿态。实物有传感器时照样可以拧面。魔方星球显示电量或转向，但拧面不动时，见[面转核对](gan28.md)。
 
 遇到打乱出错、闪屏或反应慢，建议先在练习页测试。快速转动期间保留第一次图案答复，将密集重复查询合并，停手后用最新图案刷新。此优化不合并真实转动。按 [24 步对照](qiyi-timing.txt) 测试，保留首次异常动作、待提交峰值、手机回调时间和原厂 App 版本。当前没有证明原厂界面闪屏的单一原因，也没有真机端到端延时结论。
 

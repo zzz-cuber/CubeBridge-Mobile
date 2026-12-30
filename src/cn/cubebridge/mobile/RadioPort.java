@@ -21,6 +21,7 @@ final class RadioPort implements OutputPort {
         this.radio=radio;this.ui=ui;this.owner=owner;
         boolean fast=owner.fastMode(), history=owner.qiyiHistory(), primaryService=owner.serviceFirst();
         int advertised=owner.previousLayouts();
+        PacketTrace packets=owner.packetTrace();
         boolean board=owner.carryBoard();
         long origin=owner.carryOriginMs();
         byte[] saved=owner.savedBroadcast();
@@ -42,6 +43,7 @@ final class RadioPort implements OutputPort {
             public boolean serviceFirst(){return primaryService;}
             public int previousLayouts(){return advertised;}
             public boolean fastMode(){return fast;}
+            public PacketTrace packetTrace(){return packets;}
             public boolean carryBoard(){return board;}
             public long carryOriginMs(){return origin;}
             public boolean qiyiHistory(){return history;}

@@ -27,7 +27,8 @@ final class RelayFlow {
     QiyiTiming timer;
     int seen,orientations,replies,submitted,completed;
     String override="auto";
-    boolean forceOff, qyHistory;
+    boolean forceOff, qyHistory, recordPackets;
+    final List<byte[]> receivedWrites=new ArrayList<>();
     long ackAt=-1;
     Cube cube=new Cube(),target=new Cube();
     final ArrayDeque<Integer> fifo=new ArrayDeque<>();
@@ -46,6 +47,7 @@ final class RelayFlow {
     int num(String key){return ((Number)field(key)).intValue();}
     boolean yes(String key){return Boolean.TRUE.equals(field(key));}
     void send(byte[] request) {
+        if(recordPackets)receivedWrites.add(request.clone());
         peripheral.cb.onCharacteristicWriteRequest(client,++replies,writeToApp,false,true,0,request);
         Handler.run(0);
         check(peripheral.response==0,"write failed");
@@ -124,6 +126,7 @@ final class RelayFlow {
             check(!yes("qyHistory"),"unrelated route changed QiYi settings");
         }
         if(!"auto".equals(override))app.scMode(override);
+        if(recordPackets)check(app.armPackets(RelayService.lastPackets()),"cannot arm");
         app.scan(false);
         app.qiyiHistory(!qyHistory);
         check(yes("qyHistory")==qyHistory,"setting locked while scanning");
@@ -218,7 +221,7 @@ final class RelayFlow {
         displayId=id.clone();displayVersion=type.generation;
         display=new InputCodec(to,type.generation,id,false);
         peripheral.cb.onConnectionStateChange(client,0,2);run(1);
-        peripheral.cb.onMtuChanged(client,185);run(1);
+        peripheral.cb.onMtuChanged(client,recordPackets?23:185);run(1);
         peripheral.cb.onDescriptorWriteRequest(client,1,subscription,false,true,0,new byte[]{1,0});run(2);
         check(yes("ready")&&"SUBSCRIBED".equals(str("stage")),"subscription");
         if(badStart){

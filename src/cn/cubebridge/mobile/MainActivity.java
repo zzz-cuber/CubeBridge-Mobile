@@ -155,6 +155,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        Object state=getLastNonConfigurationInstance();
+        if(state instanceof PacketTrace)saveTarget=(PacketTrace)state;
         buddy=new BuddySetup(this,()->here && service!=null && service.canAssist(),this::requestBuddy);
         base=new android.widget.FrameLayout(this);
         supportsMini=getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
@@ -519,6 +521,97 @@ public final class MainActivity extends Activity {
             }catch(IOException e){toast("未能读取许可，请查看项目主页。");}
         }).setPositiveButton("关闭",null).show();
     }
+    private static final int SAVE_GATT=281;
+    private PacketTrace saveTarget;
+    private boolean writingTrace;
+
+    // No raw payload enters the JavaScript bridge. UI strings can only request
+    // these native confirmation dialogs. The user selects the destination.
+    private void confirmTrace(RelayService owner,PacketTrace old){
+        if(!owner.canArmPackets())return;
+        new AlertDialog.Builder(this).setTitle("只记录下一轮双机转译？")
+            .setMessage("用于三阶转魔方星球。记录中继收到的原始写入、订阅、读取与回复、通知字节、系统回调和实体转动步骤。不会记录其他应用的通信。\n\n"+
+                    "原始字节可能包含设备标识。请在私人环境测试，避免公开上传。内容暂存在内存，停止转译后手动保存 TXT。进程退出或重启会丢失未保存的记录。"+
+                    (old==null?"":"\n\n开始新一轮时将替换上次内存里的记录。"))
+            .setPositiveButton("仅下一轮",(d,w)->{
+                if(here && service==owner && !writingTrace && saveTarget==null && owner.armPackets(old))
+                    toast("已准备。请点「双机转译」。");
+                else toast("连接状态已变化，请重新确认。");
+            }).setNegativeButton("取消",null).show();
+    }
+    private void packetDialog(){
+        if(writingTrace || saveTarget!=null){toast("正在保存逐包日志。");return;}
+        final RelayService owner=service;
+        final PacketTrace selected=RelayService.lastPackets();
+        if(owner.packetsArmed()){
+            new AlertDialog.Builder(this).setTitle("即将记录一次")
+                .setMessage("点「双机转译」开始记录。切换品牌、阶数或启动单机跟转会取消本次准备。")
+                .setPositiveButton("保留",null).setNegativeButton("取消记录",(d,w)->owner.disarmPackets()).show();
+        }else if(selected!=null && selected.complete()){
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("逐包日志 · 上次已记录")
+                .setMessage(selected.brief()+"\n\n仅存内存。请选择本机文件夹保存 TXT。数据可能含设备信息，请私下发送。清除记录不会删除已导出的文件。")
+                .setPositiveButton("保存 TXT",(d,w)->chooseTraceFile(selected))
+                .setNegativeButton("清除",(d,w)->new AlertDialog.Builder(this)
+                    .setTitle("清除这份内存记录？").setMessage("清除后无法恢复。已经保存的文件会保留。")
+                    .setPositiveButton("确认清除",(a,b)->{
+                        if(service==owner && owner.clearPackets(selected))toast("已清除内存记录。");
+                    }).setNegativeButton("取消",null).show());
+            if(owner.canArmPackets())dialog.setNeutralButton("再录一轮",(d,w)->confirmTrace(owner,selected));
+            dialog.show();
+        }else if(selected!=null){
+            new AlertDialog.Builder(this).setTitle("本轮逐包日志")
+                .setMessage(selected.brief()+"\n\n停手后点「停止转译」，约两秒后可保存 TXT。")
+                .setPositiveButton("知道了",null).show();
+        }else confirmTrace(owner,null);
+    }
+    private void chooseTraceFile(PacketTrace selected){
+        if(writingTrace||saveTarget!=null||selected!=RelayService.lastPackets()||!selected.complete())return;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"CubeBridge-GATT-beta28.txt");
+        try{saveTarget=selected;startActivityForResult(intent,SAVE_GATT);}
+        catch(RuntimeException unavailable){saveTarget=null;toast("系统文件选择器不可用，请启用文件管理后重试。");}
+    }
+    @Override public Object onRetainNonConfigurationInstance(){return saveTarget;}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=SAVE_GATT)return;
+        final PacketTrace selected=saveTarget;saveTarget=null;
+        if(result!=RESULT_OK)return;
+        final Uri file=data==null?null:data.getData();
+        if(selected==null || selected!=RelayService.lastPackets() || !selected.complete() ||
+                file==null || !"content".equals(file.getScheme())){
+            toast("记录或文件位置已变更，未保存。");return;
+        }
+        writingTrace=true;
+        new Thread(()->{
+            try{
+                final String report=selected.export();
+                try(OutputStream stream=getContentResolver().openOutputStream(file,"w")){
+                    if(stream==null)throw new IOException();
+                    stream.write(report.getBytes(StandardCharsets.UTF_8));
+                }
+                runOnUiThread(()->savedTrace(file));
+            }catch(IOException|RuntimeException e){
+                runOnUiThread(()->{writingTrace=false;
+                    if(!isDestroyed())toast("未能写完日志。请先保留记录，换本机文件夹重新保存。");});
+            }
+        },"CubeBridge-Save-GATT").start();
+    }
+    private void savedTrace(Uri file){
+        writingTrace=false;
+        if(isFinishing()||isDestroyed())return;
+        new AlertDialog.Builder(this).setTitle("TXT 已保存")
+            .setMessage("可在聊天中直接添加这份文件。不含账号栏或手机名称栏，原始字节仍可能含设备标识。请勿发到公开群。")
+            .setNegativeButton("完成",null)
+            .setPositiveButton("选择分享方式",(d,w)->{
+                Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM,file)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri("CubeBridge",file));
+                try{startActivity(Intent.createChooser(send,"私下分享逐包日志"));}
+                catch(RuntimeException unavailable){toast("请从刚才保存的位置选择文件。");}
+            }).show();
+    }
+
     private void report(){
         final String value=service.report()+"本机自检  "+(health.isEmpty()?"未测":health)+"\n";
         new AlertDialog.Builder(this).setTitle("本次连接摘要")
@@ -690,6 +783,12 @@ public final class MainActivity extends Activity {
             case "reset":service.requestReset(true);break;
             case "reject":service.sync(false,argument);break;
             case "approve":service.sync(true,argument);break;
+            case "packets":packetDialog();break;
+            case "markAttempt":{
+                int mark=service.markAttempt();
+                if(mark>0)toast("已标记第 "+mark+" 次尝试。请在魔方星球点连接。");
+                break;
+            }
             case "report":report();break;
             case "viewDrop":
             case "copyDrop":

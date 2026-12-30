@@ -202,6 +202,8 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
  }else if(['stepsBegin','stepsYes','stepsNo','stepsStop'].includes(cmd)){
    if(!current||!current.fourKey||!current.running||current.solo||current.stage!=='SUBSCRIBED'||b.disabled||b.hidden||!b.getClientRects().length)return;
    b.disabled=true;send(cmd,String(current.fourKey));
+ }else if(cmd==='packets'||cmd==='markAttempt'){
+   if(current&&!b.disabled&&!b.hidden&&b.getClientRects().length)send(cmd);
  }else if(['mini'].includes(cmd)){
    if(current&&current.running&&current.ready&&!b.hidden&&!b.disabled)send(cmd,String(current.session));
  }else if(cmd==='tempName'){
@@ -541,7 +543,7 @@ const inSession=r&&first&&!v.approval&&!v.writing&&!v.recovering;
  if(delayed&&!$('queueAlert').hidden)txt('queueAlert','待提交 '+v.queued+' 步，请稍候。');
  $('out').classList.toggle('normalLink',!!(!two&&third&&!v.recovering&&!invalid&&!busy&&!qiSmall&&!v.wcuBusy));
  const awaiting=!!(sc&&v.stage==='NAME');
- const normalGan=!!(sc&&third&&v.ganStateAsked&&v.exchange&&v.ganStateSent&&!v.recovering&&!scInvalid);
+ const normalGan=!!(sc&&third&&v.ganStateAsked&&v.exchange&&v.ganStateSent&&v.ganStateReplies!==0&&!v.recovering&&!scInvalid);
  $('out').classList.toggle('awaitName',awaiting);
  $('out').classList.toggle('ganReady',normalGan);
  const stored=!!(sc&&v.ganVerified&&v.ganSaved);
@@ -749,6 +751,17 @@ const inSession=r&&first&&!v.approval&&!v.writing&&!v.recovering;
  $('stopReport').disabled=!stopped||!v.lastTest;
  const notice=[stopped?'':v.note,v.permissionHint].filter(Boolean).join(' ');
  txt('msg',v.phase==='ERROR'&&v.detail&&!r?v.detail:notice||(!r&&v.cap==='SCAN_ONLY'?'当前手机未提供广播，可使用单机跟转。':''));
+ const packetState=v.packetMode||'';
+ const packetsBar=['armed','active','waiting','ready'].includes(packetState);
+ show('packetRow',packetState==='off');
+ $('packetStart').disabled=packetState!=='off';
+ show('packetBar',packetsBar);
+ $('packetBar').dataset.mode=packetState;
+ txt('packetText',({armed:'下一轮将记录逐包日志',active:'逐包记录中 · 停止转译后可保存',waiting:'正在收尾 · 等待断开结果',ready:'上次逐包日志仅存内存'})[packetState]||'');
+ txt('packetOpen',({armed:'取消记录',active:'查看计数',waiting:'请稍候',ready:'保存逐包日志'})[packetState]||'逐包日志');
+ $('packetOpen').disabled=!packetsBar||packetState==='waiting';
+ show('packetMark',packetState==='active');
+ $('packetMark').disabled=packetState!=='active';
  show('savedDrop',!!v.hasDrop);
  $('feedbackRow').classList.toggle('empty',!v.lastTest&&!v.health);
  $('healthRow').classList.toggle('empty',!v.health&&!v.checkingOffline);

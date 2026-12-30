@@ -165,6 +165,16 @@ public class NativePanelTest {
         v.put("carryRoute",false).put("scFour",true).put("note","");paint();
         assertNull(find(panel,"兼容补图",true));
     }
+    @Test public void optionalPacketLog()throws Exception{
+        v.put("brand","moyu").put("app","gan").put("packetMode","off");paint();
+        click("逐包日志","packets=");assertNull(find(panel,"标记连接尝试"));
+        v.put("packetMode","armed");paint();click("取消记录","packets=");
+        v.put("packetMode","active");active();
+        click("标记连接尝试","markAttempt=");click("查看计数","packets=");
+        v.put("packetMode","waiting").put("running",false).put("stage","OFF");paint();
+        assertNotNull(find(panel,"等待断开结果"));assertNull(find(panel,"保存逐包日志"));
+        v.put("packetMode","ready");paint();click("保存逐包日志","packets=");
+    }
     @Test public void feedbackRecovery()throws Exception{
         v.put("lastTest",true).put("hasDrop",true).put("restorable",true);paint();
         click("恢复原蓝牙名","restoreName=");click("查看上次断连","viewDrop=");click("查看连接摘要","report=");

@@ -120,6 +120,26 @@ async function run(){
   assert(await shown('carryOptions') && await loc('carryBoard').getAttribute('aria-pressed')==='true');
   assert.match(await loc('speedHint').innerText(),/等待安卓回调/);
   await snap('carry-default');
+  await paint({carryRoute:true,carryBoard:true,packetMode:'off'});
+  assert(await shown('packetStart') && !await shown('packetBar'));
+  await snap('packet-select');await tap('packetStart',['packets','']);
+  await paint({carryRoute:true,carryBoard:true,packetMode:'armed'});
+  assert(await shown('packetBar') && !await shown('packetMark'));
+  await snap('packet-armed');await tap('packetOpen',['packets','']);
+  await paint({...live,packetMode:'active',ganStateReplies:0});
+  assert(await shown('packetMark'));assert(!await p.locator('#out.ganReady').count());
+  await paint({...live,packetMode:'active',ganStateReplies:1,tx:30});
+  assert.equal(await p.locator('#out.ganReady').count(),1);
+  await paint({...invalid,packetMode:'active',ganStateReplies:0,brand:'moyu',protocol:'魔域 MY3',
+    selected:{...device,brand:'moyu',name:'WCU_MY3_1234'},turns:4,submitted:4,linkMoves:4,tx:7,
+    ganInvalid:2,ganBeforeFirst:2,carryRoute:true,carryBoard:true});
+  assert(!/undefined|NaN/.test(await p.locator('body').innerText()));
+  await snap('packet-live');await tap('packetMark',['markAttempt','']);await tap('packetOpen',['packets','']);
+  await paint({lastTest:true,packetMode:'waiting'});assert(await loc('packetOpen').isDisabled());
+  await paint({note:'转译已停，安卓已报告目标设备断开。',closeState:'ack',lastTest:true,packetMode:'ready'});
+  assert(!await shown('packetMark') && await shown('packetOpen'));
+  await snap('packet-save');await tap('packetOpen',['packets','']);
+  await paint({carryRoute:true,carryBoard:true});
   await tap('carryCompat',['carryStyle','compat']);
   await paint({carryRoute:true,carryBoard:false});
   assert.match(await loc('carryHint').innerText(),/2\.5/);
@@ -374,6 +394,7 @@ async function run(){
    assert.deepEqual(result.actions,Array.from({length:64},(_,i)=>['panel',i%2===0?'full':'simple']));
   }
   const fixtures=cubeApps.flatMap(brand=>cubeApps.map(app=>({brand,app}))).concat([
+   {packetMode:'off'},{packetMode:'armed'},{...live,packetMode:'active'},{packetMode:'waiting'},{packetMode:'ready'},
    g2m,{...g2m,brand:'moyu',app:'gan'},scan,broadcast,invalid,live,g2mlive,qi,remembered,ready,waiting,help,expired,pending,fresh,alternate,failed,proof,other,{...broadcast,ganStale:true},{...invalid,ganReuse:true,buddyRole:1},
    {...live,approval:true,ticket:95},{...live,queued:10},{...scan,devices:[{...device,name:'QY-'+('x'.repeat(56))}]},
    {brand:'qiyi',app:'gan',autoMotion:false,scAuto:false,scI3:true,fast:false},{carryRoute:true,carryBoard:true},{carryRoute:true,carryBoard:false,scAuto:false},checked,
@@ -397,7 +418,7 @@ async function run(){
       const art=el('drawing').getBoundingClientRect(),heading=el('right').getBoundingClientRect();
       const overlap=art.width>0&&heading.right>art.left+1&&heading.top<art.bottom&&heading.bottom>art.top;
       if(overflow>0||overlap)throw new Error(JSON.stringify({simple,n,w:innerWidth,overflow,overlap,art,heading}));
-      if(simple&&n<=10&&innerHeight>=568&&(cta>innerHeight||cta<1))throw Error('primary action below fold '+JSON.stringify([n,innerWidth,cta]));
+      if(simple&&(n<9||n===14||n===15||(!v.running&&v.packetMode))&&innerHeight>=568&&(cta>innerHeight||cta<1))throw Error('primary action below fold '+JSON.stringify([n,innerWidth,cta]));
       if(simple&&v.running&&el('stop').offsetHeight<44)throw Error('stop is inaccessible');
       if(el('simplePanel').offsetHeight<40||el('fullPanel').offsetHeight<40)throw Error('panel choice too small');
       if(n===1)rows.push({height:document.documentElement.scrollHeight,cta});

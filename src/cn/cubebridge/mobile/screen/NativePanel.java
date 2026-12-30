@@ -108,7 +108,7 @@ final class NativePanel extends ScrollView {
         "solo cap permissionHint ready writing approval recovering match suggestion restorable leased naming "+
         "ganIssue ganOpenTitle ganOpenHelp canMini ganTicket directTicket directModelTicket rescueTicket wcuTicket forgetTicket "+
         "fourPhase fourKey fourCount fourHint health hasDrop lastTest poseModel scAuto scFour scI3 carryRoute carryBoard carryStyle "+
-        "checkingOffline nameStatus buddyRole buddyWaiting canReset").split(" ");
+        "checkingOffline nameStatus buddyRole buddyWaiting canReset packetMode").split(" ");
     void render(JSONObject v){
         current=v;
         String next=signature(v);
@@ -252,13 +252,22 @@ final class NativePanel extends ScrollView {
             if(v.optInt("buddyRole")>0&&!v.optBoolean("buddyWaiting"))action("重试协助","buddyRetry","");
         }
         if(!issue&&(running||v.optBoolean("lastTest")))action("查看连接摘要","report","");
+        switch(v.optString("packetMode")){
+            case "off":action("逐包日志","packets","");break;
+            case "armed":hint("仅下一轮双机转译会记录。");action("取消记录","packets","");break;
+            case "active":
+                hint("逐包记录中，停止转译后可保存。");
+                action("标记连接尝试","markAttempt","");action("查看计数","packets","");break;
+            case "waiting":hint("正在收尾，等待断开结果。");break;
+            case "ready":hint("上次逐包日志仅存内存。");action("保存逐包日志","packets","");break;
+        }
         if(v.optBoolean("hasDrop"))action("查看上次断连","viewDrop","");
         if(!running){
             if(!v.optBoolean("checkingOffline"))action("离线自检","self","");
             hint(v.optString("health"));action("恢复常规界面","viewRegular","");
         }
         action("关于、来源与许可","about","");
-        label(box,"制作者：z的三次方  ·  0.2.0-beta.27",12,GRAY,false,14).setGravity(Gravity.CENTER);
+        label(box,"制作者：z的三次方  ·  0.2.0-beta.28",12,GRAY,false,14).setGravity(Gravity.CENTER);
     }
     private void devices(JSONObject v,int size,String brand){
         JSONArray list=v.optJSONArray("devices");

@@ -1,8 +1,12 @@
 # 来源与许可
 
-**CubeBridge Mobile 0.2.0-beta.27 · 魔友测试版**
+**CubeBridge Mobile 0.2.0-beta.28 · 魔友测试版**
 
-Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 30 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.27)核对版本和附件。
+Android 版移植与开发由 **z的三次方**（[zzz-cuber](https://github.com/zzz-cuber)）完成。项目主页为 [zzz-cuber/CubeBridge-Mobile](https://github.com/zzz-cuber/CubeBridge-Mobile)。本文件记录 2026 年 12 月 30 日的修改。可在[项目发布页](https://github.com/zzz-cuber/CubeBridge-Mobile/releases/tag/v0.2.0-beta.28)核对版本和附件。
+
+## beta.28 · 三阶转魔方星球的逐包日志
+
+z的三次方增加可选的单轮 GATT 日志、连接尝试标记、收发与回调关联、文本导出及离线核对。记录范围为本程序的三阶转魔方星球路径，默认关闭。本版沿用下方列出的作者署名与许可。对照 [hjleva 的 G2M Bridge V1.1](https://github.com/hjleva/G2M-Bridge/tree/d0496d137f6bde7da33d2f322a49b163c7f985f7) 区分订阅、初始图案回复和面转，未把 WCU 指令加入 iCarry 协议。未包含个人日志、原厂应用或第三方安装包。
 
 ## beta.27 · iCarry 发送顺序与停止回执
 

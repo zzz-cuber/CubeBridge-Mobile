@@ -8,11 +8,11 @@ package cn.cubebridge.mobile;
  */
 final class SessionReport {
     int infoQueries,stateQueries,powerQueries,historyQueries,infoSent,stateSent;
-    int unknownBeforeFirst,errors,lateInfo;
+    int unknownBeforeFirst,errors,lateInfo,stateReplyOk;
     boolean moved,exchanged;
     void reset(){
         infoQueries=stateQueries=powerQueries=historyQueries=infoSent=stateSent=0;
-        unknownBeforeFirst=errors=lateInfo=0;
+        unknownBeforeFirst=errors=lateInfo=stateReplyOk=0;
         moved=exchanged=false;
     }
     void event(String e){
@@ -22,6 +22,7 @@ final class SessionReport {
             case "GAN_STATE_QUERY":case "MY32_STATE_QUERY":stateQueries++;break;
             case "GAN_POWER_QUERY":case "MY32_POWER_QUERY":powerQueries++;break;
             case "GAN_HISTORY_QUERY":case "MY32_HISTORY_QUERY":historyQueries++;break;
+            case "GAN_STATE_REPLY_OK":stateReplyOk++;break;
             case "GAN_INFO_TX":case "MY32_INFO_TX":infoSent++;break;
             case "GAN_STATE_TX":case "MY32_STATE_TX":stateSent++;break;
             case "GAN_EXCHANGE":case "MY32_EXCHANGE":exchanged=true;break;
